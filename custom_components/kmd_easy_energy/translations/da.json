@@ -161,6 +161,7 @@
           "outdoor_temp_entity": "Dit eget udetermometer (temperatursensor med langtidsstatistik, state_class measurement). Døgnmiddel læses lokalt fra recorderen. Dage fra før sensoren fandtes, hentes fra Open-Meteo. Lad feltet stå tomt for kun at bruge Open-Meteo.",
           "latitude": "Lad feltet stå tomt for at bruge Home Assistants hjemmelokation (Indstillinger → System → Generelt). Udfyld kun, hvis Open-Meteo skal bruge et andet sted. Værkets placering bruges kun, hvis Home Assistant ikke har en hjemmelokation.",
           "longitude": "Udfyldes sammen med breddegrad – eller lad begge stå tomme.",
+          "aconto_dkk_per_year": "Indtast kun din årlige varme-aconto ved årsafregning (1/1–31/12). Kræver at alle faste bidrag (areal-/effektbidrag og evt. målerabonnement) først er udfyldt — ellers sammenlignes kun variabel varme med din fulde aconto. Ved kvartals- eller månedsafregning (f.eks. Kredsløb og Frederikshavn) findes ingen samlet års-aconto.",
           "kmd_supply": "Hvis Min Forsyning har flere kundeforhold (fx el og fjernvarme+vand), skal du vælge Varme. Listen vises efter første synkronisering. El (E17) vælges aldrig automatisk."
         }
       }

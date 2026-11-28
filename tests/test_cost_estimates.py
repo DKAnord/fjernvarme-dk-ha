@@ -365,3 +365,34 @@ def test_estimate_variable_costs_odder_uses_annual_avg_for_ytd_and_forecast() ->
     assert yr_s.extra_state_attributes["effective_price_dkk_per_kwh"] == est["effective_price_dkk_per_kwh"]
     assert yr_s.extra_state_attributes["annual_return_temp"] == 35.4
     assert yr_s.extra_state_attributes["adjustment_pct"] == 1.2
+
+
+def test_estimate_variable_costs_m3_volume_and_midyear_tariffs() -> None:
+    est = estimate_variable_costs(
+        price_dkk_per_kwh=0.3375,
+        price_dkk_per_m3=6.48,
+        bonus_temp=30.0,
+        penalty_temp=40.0,
+        motivation_rate=None,
+        current_return_temp=35.0,
+        daily={"days": {"26": 50.0}, "latest_complete": True, "month": "November 2026", "latest_date": "2026-11-26"},
+        daily_m3_by_iso={"2026-11-26": 2.0},
+        monthly_cur_year={"Jan": 2000.0, "Nov": 1000.0},
+        monthly_m3_cur_year={"Jan": 80.0, "Nov": 40.0},
+        monthly_base_prices={"Jan": 0.40, "Nov": 0.3375},
+        return_temp_monthly={"Jan": 35.0, "Nov": 35.0},
+        today=date(2026, 11, 27),
+        annual_fixed_fee_dkk=5000.0,
+        fixed_fees_complete=True,
+        forecast_annual_kwh=12000.0,
+    )
+    assert est["excludes_fixed_fees"] is False
+    assert est["excludes_m3_cost"] is False
+    assert est["volume_price_dkk_per_m3"] == 6.48
+    # Latest day: 50 * 0.3375 + 2.0 * 6.48 + 5000/365
+    assert est["latest_day_dkk"] == int(round(50.0 * 0.3375 + 2.0 * 6.48 + 5000.0 / 365))
+    # Jan uses mid-year price 0.40 + 80 * 6.48 + 31/365 * 5000
+    assert est["monthly_dkk"]["Jan"] == int(round(2000.0 * 0.40 + 80.0 * 6.48 + 5000.0 * (31 / 365)))
+    # Forecast scales m³/kWh ratio (120 / 3000 = 0.04 m³/kWh -> 480 m³ * 6.48 = 3110.4 kr)
+    assert est["forecast_annual_variable_dkk"] == int(round(12000.0 * 0.3375 + 480.0 * 6.48))
+    assert est["forecast_annual_dkk"] == int(round(12000.0 * 0.3375 + 480.0 * 6.48 + 5000.0))

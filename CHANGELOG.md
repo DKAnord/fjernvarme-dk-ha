@@ -2,6 +2,21 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.5.1] - 2026-11-28
+
+### Rettet & Sikret (økonomiske beregninger mod falsk "Til gode")
+- **Streng spærre på manuel `Restbeløb vs. aconto` (Model B — aldrig æbler mod pærer):**
+  - På KMD, Watts On og ved manuel prisoverstyring beregnes `Restbeløb til fakturering` / `"Til gode"` **kun**, når alle værkets kendte faste bidrag (både arealbidrag inkl. boligareal og evt. fast målerabonnement `suggested_fixed_fee_dkk_per_year`) og evt. `m³`-gennemstrømningsafgift er fuldt udfyldt/dækket. Mangler dele af de faste bidrag eller `m³`-data, holdes `excludes_fixed_fees: true` / `settlement` skjult (samt med hjælpenote om årsagen), og eventuelle gamle `settlement`-entiteter fjernes automatisk fra entitetsregistret.
+  - Fjernet 1-klik genvejsknappen `↳ Brug faktureret i <år>` i kortet på KMD samt fjernet koblingen fra KMD's kontoudtog (`billing.total_<år>_kr`) ind i aconto-modregningen, så kvartalsafregning (f.eks. Kredsløb), månedsafregning (10-post vindue) og multiforsyningsregninger (vand/spildevand/affald) ikke kan give falske besparelser. Kort og sensor markerer tydeligt `kalenderårs-estimat 1/1–31/12`.
+- **Graddagsprognose forankret til seneste komplette aflæsning:**
+  - `forecast_annual` og `kwh_per_hdd` forankres nu til **seneste komplette aflæsningsdato** (`degree_day.as_of_date`) frem for dagens dato på uret, og `daily.days` bruger måned/år fra selve `daily`-datasættet — så manglende MitID-synkronisering i november/december aldrig får den forventede årsudgift til at krympe dag for dag.
+- **`m³`-volumenpris & takstskift midt på året i udgiftsestimater og Energy-statistik:**
+  - `estimate_variable_costs()` og `statistics.build_cost_buckets()` medregner nu `price_dkk_per_m3` for værker med gennemstrømningsafgift (bl.a. Greve, Kerteminde, Brøndby, Helsingør, Envafors, Fredericia, Lolland, Vordingborg og Kalundborg), og månedlige/ÅTD-estimater tager højde for takstskift midt på året i `utilities.json`.
+- **Hærdet E|Forsyning `api/getberegnregnskab`:**
+  - Bevarer eksakt fortegn på `linieType 18/20`, beregner manglende `Total inkl. moms` fra `Total ekskl. moms + Moms` og krydstjekker `Total inkl. moms - Aconto == Restbeløb` (modstridende bundlinjer afvises sikkert frem for at gætte).
+  - I varmeårets første 30 dage (`settlement.early_period: true`) vises en rolig gul advarsel (`🟡 Tidligt i varmeåret (usikker prognose)` / `(tidligt i varmeåret)`), så tidlig udsving aldrig ligner en sikker gevinst.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.5.1`.
+
 ## [1.5.0] - 2026-11-28
 
 ### Tilføjet

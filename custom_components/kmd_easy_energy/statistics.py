@@ -199,6 +199,18 @@ def build_cost_buckets(
         cost_est.get("annual_return_temp"),
         cost_est.get("current_return_temp"),
     )
+    m3_by_start = dict(
+        hourly_points_to_buckets(
+            state.get("hourly_m3") or state.get("daily_stat_m3") or [],
+            complete_only=True,
+        )
+    )
+    daily_m3 = (
+        state.get("daily_m3_history")
+        if isinstance(state.get("daily_m3_history"), Mapping)
+        else {}
+    )
+    daily_m3_used: set[str] = set()
 
     tariff_cache: dict[tuple[date, float | None, float | None], ResolvedTariff] = {}
     out: list[tuple[datetime, float]] = []
@@ -282,7 +294,19 @@ def build_cost_buckets(
             or 0.0
         )
         effective_price = max(0.0, float(base_price) + adj)
-        out.append((start, max(0.0, float(kwh) * effective_price)))
+        m3_cost = 0.0
+        m3_price = _pos_num(tariff.price_dkk_per_m3)
+        if m3_price is not None:
+            m3_val: float | None = None
+            if m3_by_start:
+                m3_val = _num(m3_by_start.get(start))
+            elif day_iso not in daily_m3_used:
+                m3_val = _num(daily_m3.get(day_iso))
+                if m3_val is not None:
+                    daily_m3_used.add(day_iso)
+            if m3_val is not None and m3_val > 0.0:
+                m3_cost = max(0.0, m3_val * m3_price)
+        out.append((start, max(0.0, float(kwh) * effective_price) + m3_cost))
 
     return out
 

@@ -822,7 +822,7 @@ efSetupCard.shadowRoot.getElementById("efAcontoYearInput").value = "13200";
 efSetupCard.shadowRoot.getElementById("saveTariffBtn").listeners.click();
 assert.strictEqual(efCalls.pop()[2].aconto_dkk_per_year, 13200, "efAcontoYearInput saved via configure_utility");
 
-// KMD onboarding useBilledAcontoBtn + completeNowBtn saves aconto_dkk_per_year
+// KMD onboarding: no dangerous 1-click billed shortcut; manual aconto saves cleanly + Model B hints & warnings
 const kmdCalls = [];
 const curYrStr = String(new Date().getFullYear());
 const kmdSetupCard = render({
@@ -831,10 +831,67 @@ const kmdSetupCard = render({
   billing: { [`total_${curYrStr}_kr`]: 11400 },
   capabilities: ["mitid", "daily", "billing"],
 }, kmdCalls);
-kmdSetupCard.shadowRoot.getElementById("useBilledAcontoBtn").listeners.click();
-assert.strictEqual(kmdSetupCard.shadowRoot.getElementById("acontoYearInput").value, "11400", "1-click billed aconto populates input");
+assert.strictEqual(kmdSetupCard.shadowRoot.getElementById("useBilledAcontoBtn"), null, "1-click billed aconto shortcut removed for safety");
+kmdSetupCard.shadowRoot.getElementById("acontoYearInput").value = "11400";
 kmdSetupCard.shadowRoot.getElementById("completeNowBtn").listeners.click();
 assert.strictEqual(kmdCalls.pop()[2].aconto_dkk_per_year, 11400, "acontoYearInput saved via completeNowBtn");
+
+// 23) Model B guardrails: blocked hint, manual_aconto calendar note, early_period amber guard, partial fixed fees
+const kmdBlockedHtml = render({
+  backend: "kmd",
+  capabilities: ["daily", "monthly", "cost"],
+  cost_estimate: { effective_price_dkk_per_kwh: 0.668, excludes_fixed_fees: true, annual_fixed_fee_dkk: 0 },
+  settlement: { source: "manual_aconto_blocked", blocked_reason: "missing_fixed_fees", aconto_total_dkk: 12000 },
+  daily: { month: "Nov", days: { "1": 40 } },
+}, []).shadowRoot.innerHTML;
+assert.ok(kmdBlockedHtml.includes('data-hint-key="settlement_blocked"') && kmdBlockedHtml.includes("Udfyld faste bidrag ⚙️"), "shows Model B blocked fixed-fee hint");
+assert.ok(!kmdBlockedHtml.includes('data-kpi="settlement"'), "hides settlement KPI while blocked");
+
+const kmdCalendarStlHtml = render({
+  backend: "kmd",
+  capabilities: ["daily", "monthly", "cost", "settlement"],
+  settlement: {
+    remaining_dkk: -350,
+    status: "credit",
+    expected_total_dkk: 11650,
+    aconto_total_dkk: 12000,
+    excludes_fixed_fees: false,
+    source: "manual_aconto",
+    period_basis: "calendar_year",
+    subannual_billing_period: "01.10.2026 - 31.12.2026",
+  },
+}, []).shadowRoot.innerHTML;
+assert.ok(kmdCalendarStlHtml.includes("kalenderårs-estimat 1/1–31/12 (værket afregner 01.10.2026 - 31.12.2026)"), "manual aconto shows calendar-year and quarterly caveat");
+
+const efEarlyHtml = render({
+  backend: "eforsyning",
+  data_source: "E|Forsyning",
+  capabilities: ["auto_sync", "daily", "monthly", "settlement"],
+  settlement: {
+    remaining_dkk: -900,
+    status: "credit",
+    expected_total_dkk: 9100,
+    aconto_total_dkk: 10000,
+    excludes_fixed_fees: false,
+    early_period: true,
+    source: "eforsyning",
+  },
+}, []).shadowRoot.innerHTML;
+assert.ok(efEarlyHtml.includes('<div class="k-val warn">-900 kr.</div>'), "early heating-year credit uses amber warn instead of green");
+assert.ok(efEarlyHtml.includes("🟡 Tidligt i varmeåret (usikker prognose)"), "early heating-year shows uncertainty label");
+
+const partialFixedHtml = render({
+  backend: "eforsyning",
+  capabilities: ["auto_sync", "daily", "monthly", "cost"],
+  cost_estimate: {
+    effective_price_dkk_per_kwh: 0.9312,
+    annual_fixed_fee_dkk: 5467.5,
+    excludes_fixed_fees: true,
+    forecast_annual_dkk: 16642,
+    forecast_annual_kwh: 12000,
+  },
+}, []).shadowRoot.innerHTML;
+assert.ok(partialFixedHtml.includes("Inkl. delvist fast bidrag (5.468 kr./år) · mangler måler-/arealbidrag"), "partial fixed fees warn clearly in cost panel legend");
 
 // 22) Forecast KPI renders signed delta and settlement period (#24)
 const fcPeriodDaHtml = render({

@@ -902,9 +902,11 @@ async def test_hedensted_coordinator_fixed_fee_and_annual_forecast_cost(
     coord.entry.options = {"heated_area_m2": 162.0}
     state = await coord._async_update_data()
 
+    # Partial fixed fee (area fee only; Hedensted meter fee 787.50 not entered yet)
     assert state["tariff"]["fixed_fee_dkk_per_m2_year"] == 33.75
     assert state["tariff"]["annual_fixed_fee_dkk"] == 5467.5
-    assert state["cost_estimate"]["excludes_fixed_fees"] is False
+    assert state["tariff"]["fixed_fees_complete"] is False
+    assert state["cost_estimate"]["excludes_fixed_fees"] is True
     assert state["cost_estimate"]["annual_fixed_fee_dkk"] == 5467.5
     assert state["cost_estimate"]["forecast_annual_kwh"] == state["degree_day"]["forecast_annual_kwh"]
     expected_total = int(
@@ -916,6 +918,14 @@ async def test_hedensted_coordinator_fixed_fee_and_annual_forecast_cost(
     )
     assert state["cost_estimate"]["forecast_annual_dkk"] == expected_total
     assert state["degree_day"]["forecast_annual_dkk"] == float(expected_total)
+
+    # Full fixed fees (area + Hedensted meter subscription) mark excludes_fixed_fees=False
+    coord.entry.options = {"heated_area_m2": 162.0, "fixed_fee_dkk_per_year": 787.5}
+    state_full = await coord._async_update_data()
+    assert state_full["tariff"]["fixed_fees_complete"] is True
+    assert state_full["tariff"]["annual_fixed_fee_dkk"] == 6255.0
+    assert state_full["cost_estimate"]["excludes_fixed_fees"] is False
+    assert state_full["cost_estimate"]["annual_fixed_fee_dkk"] == 6255.0
 
 
 def _make_ikast_kmd_client(*, extra_units=None, cooling_side_effect=None, balance_val=None):
@@ -1367,7 +1377,7 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
         "weather": {"daily_temp": {f"2026-11-{d:02d}": 7.0 for d in range(1, 27)}},
         "billing": {"total_2026_kr": 9000.0, "saldo_kr": 0.0},
     }
-    coord, _, _, _ = make_coordinator(tmp_path, store=FakeStore(dict(base_state)))
+    coord, _, _, store_kmd = make_coordinator(tmp_path, store=FakeStore(dict(base_state)))
     with (
         patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
         patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
@@ -1377,7 +1387,7 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
     assert state_no["settlement"] == {}
     assert "settlement" not in state_no["capabilities"]
 
-    # 2) KMD with manual aconto (no heated area -> excludes_fixed_fees=True)
+    # 2) KMD with manual aconto (no fixed fees -> Model B blocks settlement!)
     coord.entry.options = {"aconto_dkk_per_year": 12000.0}
     with (
         patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
@@ -1386,14 +1396,18 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
     ):
         state_kmd = await coord._async_update_data()
     stl_kmd = state_kmd["settlement"]
-    assert stl_kmd["source"] == "manual_aconto"
+    assert stl_kmd["source"] == "manual_aconto_blocked"
+    assert stl_kmd["blocked_reason"] == "missing_fixed_fees"
     assert stl_kmd["excludes_fixed_fees"] is True
-    assert stl_kmd["aconto_paid_dkk"] == 9000.0
-    assert stl_kmd["ytd_vs_paid_dkk"] is None
-    assert stl_kmd["remaining_dkk"] == round(state_kmd["cost_estimate"]["forecast_annual_dkk"] - 12000.0, 2)
-    assert "settlement" in state_kmd["capabilities"]
+    assert "remaining_dkk" not in stl_kmd
+    assert "settlement" not in state_kmd["capabilities"]
 
-    # 3) KMD with heated_area_m2 -> excludes_fixed_fees=False and ytd_vs_paid_dkk computed
+    # 3) KMD with complete fixed fees -> unlocks manual_aconto without KMD ledger contamination
+    store_kmd.data["settlement_period"] = {
+        "DateFrom": "2026-10-01T00:00:00Z",
+        "DateTo": "2026-12-31T00:00:00Z",
+    }
+    coord.data = None
     coord.entry.options = {"aconto_dkk_per_year": 12000.0, "heated_area_m2": 150.0, "fixed_fee_dkk_per_m2_year": 30.0}
     with (
         patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
@@ -1401,14 +1415,25 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
         patch("kmd_easy_energy.tariff.copenhagen_today", return_value=dt.date(2026, 11, 27)),
     ):
         state_kmd_fixed = await coord._async_update_data()
-    assert state_kmd_fixed["settlement"]["excludes_fixed_fees"] is False
-    assert state_kmd_fixed["settlement"]["ytd_vs_paid_dkk"] == round(
-        state_kmd_fixed["cost_estimate"]["ytd_dkk"] - 9000.0, 2
-    )
+    stl_fixed = state_kmd_fixed["settlement"]
+    assert stl_fixed["source"] == "manual_aconto"
+    assert stl_fixed["excludes_fixed_fees"] is False
+    assert stl_fixed["aconto_paid_dkk"] is None
+    assert stl_fixed["ytd_vs_paid_dkk"] is None
+    assert stl_fixed["period_basis"] == "calendar_year"
+    assert stl_fixed["period"] == "01.01.2026 - 31.12.2026"
+    assert stl_fixed["subannual_billing_period"] == "01.10.2026 - 31.12.2026"
+    assert stl_fixed["remaining_dkk"] == round(state_kmd_fixed["cost_estimate"]["forecast_annual_dkk"] - 12000.0, 2)
+    assert "settlement" in state_kmd_fixed["capabilities"]
 
     # 4) E|Forsyning automatic vs manual aconto override vs manual price override
     ef_state = dict(base_state)
     ef_state["eforsyning"] = {
+        "year_marker": {
+            "aarsmaerke": 2026,
+            "aarsmaerke_start": "01-01-2026",
+            "aarsmaerke_slut": "31-12-2026",
+        },
         "billing_summary": {
             "remaining_dkk": -320.5,
             "expected_total_dkk": 9679.5,
@@ -1417,7 +1442,7 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
             "aconto_upcoming_dkk": 2500.0,
             "energy_ytd_kwh": 8000.0,
             "energy_forecast_kwh": 9500.0,
-        }
+        },
     }
     coord_ef, _, _, _ = make_coordinator(
         tmp_path,
@@ -1435,6 +1460,8 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
     assert s_auto["settlement"]["source"] == "eforsyning"
     assert s_auto["settlement"]["status"] == "credit"
     assert s_auto["settlement"]["remaining_dkk"] == -320.5
+    assert s_auto["settlement"]["period_basis"] == "utility_year"
+    assert s_auto["settlement"]["early_period"] is False
 
     coord_ef.entry.options = {"aconto_dkk_per_year": 9000.0}
     with (
@@ -1453,10 +1480,19 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
         patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
         patch("kmd_easy_energy.tariff.copenhagen_today", return_value=dt.date(2026, 11, 27)),
     ):
+        s_man_price_blocked = await coord_ef._async_update_data()
+    assert s_man_price_blocked["settlement"]["source"] == "manual_aconto_blocked"
+
+    coord_ef.entry.options = {"aconto_dkk_per_year": 9000.0, "price_dkk_per_kwh": 0.9, "heated_area_m2": 140.0}
+    with (
+        patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+        patch("kmd_easy_energy.tariff.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+    ):
         s_man_price = await coord_ef._async_update_data()
     assert s_man_price["settlement"]["source"] == "manual_aconto"
 
-    # 5) Watts On with manual aconto
+    # 5) Watts On (Aalborg has m2 + suggested meter fee -> needs BOTH to unlock)
     coord_w, _, _, _ = make_coordinator(
         tmp_path,
         store=FakeStore(dict(base_state)),
@@ -1464,7 +1500,21 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
         utility="Aalborg Forsyning",
         utility_id="aalborg-forsyning",
     )
-    coord_w.entry.options = {"aconto_dkk_per_year": 11000.0}
+    coord_w.entry.options = {"aconto_dkk_per_year": 11000.0, "heated_area_m2": 140.0}
+    with (
+        patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+        patch("kmd_easy_energy.tariff.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+    ):
+        s_w_partial = await coord_w._async_update_data()
+    assert s_w_partial["settlement"]["source"] == "manual_aconto_blocked"
+    assert "settlement" not in s_w_partial["capabilities"]
+
+    coord_w.entry.options = {
+        "aconto_dkk_per_year": 11000.0,
+        "heated_area_m2": 140.0,
+        "fixed_fee_dkk_per_year": 1220.0,
+    }
     with (
         patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
         patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
@@ -1558,3 +1608,125 @@ async def test_fetch_from_kmd_prefers_unrounded_total_on_mwh_meter(tmp_path: Pat
     assert state["forecast"]["expected_kwh"] == 1100
     assert state["forecast"]["budget_kwh"] == 224
     assert state["forecast"]["period"] == "01.11.2026 - 30.11.2026"
+
+
+@pytest.mark.asyncio
+async def test_stale_november_sync_in_december_does_not_lose_winter_days(
+    tmp_path: Path,
+) -> None:
+    """Anchors HDD forecast and daily_kwh month to latest reading date when MitID sync is stale."""
+    import datetime as dt
+    from kmd_easy_energy.insights import DK_TZ
+
+    store = FakeStore(
+        {
+            "annual": {"2026": 9000.0},
+            "monthly": {"2026": {"Jan": 2000.0, "Okt": 1100.0}},
+            "daily": {
+                "month": "November 2026",
+                "days": {str(d): 40.0 for d in range(1, 6)},
+                "total": 200.0,
+                "latest_complete": True,
+                "latest_date": "2026-11-05",
+            },
+            "daily_kwh_history": {
+                **{f"2026-10-{d:02d}": 35.0 for d in range(1, 32)},
+                **{f"2026-11-{d:02d}": 40.0 for d in range(1, 6)},
+            },
+            "weather": {
+                "daily_temp": {
+                    **{f"2026-10-{d:02d}": 7.0 for d in range(1, 32)},
+                    **{f"2026-11-{d:02d}": 7.0 for d in range(1, 6)},
+                    **{f"2026-12-{d:02d}": 1.0 for d in range(1, 20)},
+                }
+            },
+        }
+    )
+    coord, _, _, _ = make_coordinator(tmp_path, store=store)
+    with (
+        patch(
+            "kmd_easy_energy.coordinator.dt_util.now",
+            return_value=dt.datetime(2026, 12, 20, 12, 0, tzinfo=DK_TZ),
+        ),
+        patch(
+            "kmd_easy_energy.coordinator.copenhagen_today",
+            return_value=dt.date(2026, 12, 20),
+        ),
+        patch(
+            "kmd_easy_energy.coordinator.tariff.copenhagen_today"
+            if False
+            else "kmd_easy_energy.tariff.copenhagen_today",
+            return_value=dt.date(2026, 12, 20),
+        ),
+    ):
+        state = await coord._async_update_data()
+
+    assert state["degree_day"]["as_of_date"] == "2026-11-05"
+    assert state["degree_day"]["kwh_per_hdd"] is not None
+    # Remaining HDD must reflect Nov 6 - Dec 31 (> 700 HDD), NOT just Dec 21 - Dec 31 (< 200 HDD).
+    assert state["degree_day"]["remaining_hdd_estimate"] > 700.0
+    assert state["degree_day"]["forecast_annual_kwh"] > 11000.0
+
+
+@pytest.mark.asyncio
+async def test_m3_tariff_blocks_without_readings_and_computes_with_m3(
+    tmp_path: Path,
+) -> None:
+    """Utilities charging price_dkk_per_m3 block settlement when m³ is absent and add m³ costs when present."""
+    import datetime as dt
+    from kmd_easy_energy.insights import DK_TZ
+
+    base = {
+        "annual": {"2026": 10000.0},
+        "monthly": {"2026": {"Jan": 2000.0, "Nov": 1000.0}},
+        "daily": {
+            "month": "November 2026",
+            "days": {"26": 40.0},
+            "total": 1000.0,
+            "latest_complete": True,
+            "latest_date": "2026-11-26",
+        },
+        "daily_kwh_history": {f"2026-11-{d:02d}": 40.0 for d in range(1, 27)},
+        "weather": {"daily_temp": {f"2026-11-{d:02d}": 7.0 for d in range(1, 27)}},
+    }
+    coord, _, _, store_m3 = make_coordinator(
+        tmp_path,
+        store=FakeStore(dict(base)),
+        backend="eforsyning",
+        utility="Greve Fjernvarme",
+        utility_id="greve-fjernvarme",
+        portal_url="https://eforsyning.dk/greve/",
+    )
+    coord.entry.options = {
+        "heated_area_m2": 140.0,
+        "fixed_fee_dkk_per_year": 375.0,
+        "aconto_dkk_per_year": 14000.0,
+    }
+    fixed_now = dt.datetime(2026, 11, 27, 12, 0, tzinfo=DK_TZ)
+    with (
+        patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+        patch("kmd_easy_energy.tariff.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+    ):
+        state_no_m3 = await coord._async_update_data()
+
+    assert state_no_m3["cost_estimate"]["excludes_m3_cost"] is True
+    assert state_no_m3["settlement"]["source"] == "manual_aconto_blocked"
+    assert state_no_m3["settlement"]["blocked_reason"] == "missing_m3_volume"
+    assert "settlement" not in state_no_m3["capabilities"]
+
+    # Provide m³ history -> unlocks and adds 6.48 kr/m³ across YTD & forecast
+    store_m3.data["daily_m3_history"] = {f"2026-11-{d:02d}": 1.5 for d in range(1, 27)}
+    coord.data = None
+    with (
+        patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+        patch("kmd_easy_energy.tariff.copenhagen_today", return_value=dt.date(2026, 11, 27)),
+    ):
+        state_m3 = await coord._async_update_data()
+
+    assert state_m3["cost_estimate"]["excludes_m3_cost"] is False
+    assert state_m3["cost_estimate"]["volume_price_dkk_per_m3"] == 6.48
+    assert state_m3["cost_estimate"]["forecast_annual_dkk"] > state_no_m3["cost_estimate"]["forecast_annual_dkk"] + 1500
+    assert state_m3["settlement"]["source"] == "manual_aconto"
+    assert "settlement" in state_m3["capabilities"]

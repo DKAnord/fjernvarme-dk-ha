@@ -68,6 +68,7 @@ class ResolvedTariff:
     motivation_penalty_pct_per_k: float | None = None
     suggested_fixed_fee_dkk_per_year: float | None = None
     aconto_dkk_per_year: float | None = None
+    fixed_fees_complete: bool = False
 
 
 def _parse_forward_curve(raw: Any) -> list[list[float]] | None:
@@ -415,6 +416,19 @@ def resolve_tariff(
         else 0.0
     )
     annual_fixed_fee = round(annual_area_fee + (fixed_fee_year or 0.0), 2)
+    has_missing_m2_area = (
+        fixed_fee_per_m2 is not None and fixed_fee_per_m2 > 0 and heated_area is None
+    )
+    has_missing_flat_fee = (
+        suggested_fixed_fee_year is not None
+        and suggested_fixed_fee_year > 0
+        and fixed_fee_year is None
+    )
+    fixed_fees_complete = (
+        annual_fixed_fee > 0.0
+        and not has_missing_m2_area
+        and not has_missing_flat_fee
+    )
     opt_aconto = _opt_float(entry, CONF_ACONTO_DKK_PER_YEAR, None)
     aconto_dkk_per_year = (
         round(opt_aconto, 2) if (opt_aconto is not None and opt_aconto > 0) else None
@@ -447,4 +461,5 @@ def resolve_tariff(
         motivation_penalty_pct_per_k=penalty_pct,
         suggested_fixed_fee_dkk_per_year=suggested_fixed_fee_year,
         aconto_dkk_per_year=aconto_dkk_per_year,
+        fixed_fees_complete=fixed_fees_complete,
     )

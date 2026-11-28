@@ -42,6 +42,7 @@ from .const import (
     SIGNAL_MITID_CHALLENGE,
     WS_TYPE_MITID_SUBSCRIBE,
 )
+from .capabilities import CAP_SETTLEMENT
 from .coordinator import KMDEasyEnergyCoordinator
 from .frontend_card import (
     async_ensure_lovelace_card_resource,
@@ -396,7 +397,8 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Could not refresh outdoor temperatures: %s", err)
     await coord.async_request_refresh()
-    if set(coord.backend_capabilities) - prev_caps:
+    new_caps = set(coord.backend_capabilities)
+    if (new_caps - prev_caps) or (CAP_SETTLEMENT in (prev_caps - new_caps)):
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
 

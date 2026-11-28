@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import calendar
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 from statistics import mean, pstdev
-from typing import Any, Iterable
+from typing import Any
 from zoneinfo import ZoneInfo
 
 DK_TZ = ZoneInfo("Europe/Copenhagen")
@@ -449,8 +450,14 @@ def estimate_variable_costs(
     annual_return_temp: float | None = None,
     daily_return_temp: dict[str, Any] | None = None,
     expected_return_daily: dict[str, Any] | None = None,
+    price_dkk_per_m3: float | None = None,
+    daily_m3_by_iso: Mapping[str, Any] | None = None,
+    monthly_m3_cur_year: Mapping[str, Any] | None = None,
+    current_month_m3: float | None = None,
+    monthly_base_prices: Mapping[str, float] | None = None,
+    fixed_fees_complete: bool | None = None,
 ) -> dict[str, Any]:
-    """Estimate heating cost in DKK (variable + optional prorated fixed fees)."""
+    """Estimate heating cost in DKK (variable + volume + optional prorated fixed fees)."""
     if price_dkk_per_kwh is None or price_dkk_per_kwh <= 0:
         return {}
     today = today or copenhagen_today()
@@ -459,6 +466,12 @@ def estimate_variable_costs(
 
     def _is_num(val: Any) -> bool:
         return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+    m3_price = (
+        float(price_dkk_per_m3)
+        if (_is_num(price_dkk_per_m3) and float(price_dkk_per_m3) > 0)
+        else 0.0
+    )
 
     def _calc_adj(rt: float | None, b_temp: float, p_temp: float) -> float:
         return (
@@ -471,6 +484,31 @@ def estimate_variable_costs(
                 allow_bonus=allow_bonus,
                 bonus_rate=bonus_rate,
                 penalty_rate=penalty_rate,
+            )
+            or 0.0
+        )
+
+    def _calc_adj_for(
+        rt: float | None, b_temp: float, p_temp: float, ref_base: float = base_price
+    ) -> float:
+        if ref_base == base_price or base_price <= 0:
+            return _calc_adj(rt, b_temp, p_temp)
+        scale = ref_base / base_price
+        ref_max = (
+            ref_base * (float(max_pct) / 100.0)
+            if (max_pct is not None and max_pct > 0)
+            else None
+        )
+        return (
+            motivation_dkk_per_kwh(
+                rt,
+                b_temp,
+                p_temp,
+                (motivation_rate * scale) if motivation_rate is not None else None,
+                max_dkk_per_kwh=ref_max,
+                allow_bonus=allow_bonus,
+                bonus_rate=(bonus_rate * scale) if bonus_rate is not None else None,
+                penalty_rate=(penalty_rate * scale) if penalty_rate is not None else None,
             )
             or 0.0
         )
@@ -489,6 +527,9 @@ def estimate_variable_costs(
 
     annual_fixed = round(max(0.0, float(annual_fixed_fee_dkk or 0.0)), 2)
     has_fixed = annual_fixed > 0.0
+    is_fixed_complete = (
+        bool(fixed_fees_complete) if fixed_fees_complete is not None else has_fixed
+    ) and has_fixed
     days_in_year = 366 if calendar.isleap(today.year) else 365
     daily_fixed = (annual_fixed / days_in_year) if has_fixed else 0.0
 
@@ -561,7 +602,13 @@ def estimate_variable_costs(
         day_price = max(0.0, base_price + day_adj)
         latest_day_effective_price = round(day_price, 4)
         latest_day_return_temp = round(float(day_rt), 1) if day_rt is not None else None
-        latest_day_dkk = int(round(day_kwh * day_price + daily_fixed))
+        raw_day_m3 = (daily_m3_by_iso or {}).get(latest_day_iso) if latest_day_iso else None
+        day_m3_var = (
+            float(raw_day_m3) * m3_price
+            if (m3_price > 0 and _is_num(raw_day_m3) and float(raw_day_m3) >= 0)
+            else 0.0
+        )
+        latest_day_dkk = int(round(day_kwh * day_price + day_m3_var + daily_fixed))
         month_name = str(daily_obj.get("month") or cur_label).strip()
         latest_day_label = f"{day_num}. {month_name}"
 
@@ -572,17 +619,31 @@ def estimate_variable_costs(
 
     rt_map = return_temp_monthly or {}
     monthly_map = monthly_cur_year or {}
+    m3_mon_map = monthly_m3_cur_year or {}
+    base_mon_map = monthly_base_prices or {}
     monthly_dkk: dict[str, int] = {}
     monthly_variable_dkk: dict[str, int] = {}
     monthly_fixed_total = 0.0
     current_month_fixed = 0.0
     ytd_kwh_sum = 0.0
+    ytd_m3_sum = 0.0
+    ytd_m3_covered_kwh = 0.0
+    ytd_annual_rt_energy_sum = 0.0
+    midyear_base_differs = False
     current_month_effective_price: float | None = None
     current_month_return_temp: float | None = None
     for month_idx, label in enumerate(MONTH_LABELS_DA, start=1):
         raw_kwh = monthly_map.get(label)
         if not _is_num(raw_kwh):
             continue
+        raw_m_base = base_mon_map.get(label)
+        m_base = (
+            float(raw_m_base)
+            if (_is_num(raw_m_base) and float(raw_m_base) > 0)
+            else base_price
+        )
+        if m_base != base_price:
+            midyear_base_differs = True
         raw_rt = rt_map.get(label)
         m_rt = float(raw_rt) if _is_num(raw_rt) else annual_ref_rt
         raw_exp = (expected_return_monthly or {}).get(label)
@@ -592,10 +653,19 @@ def estimate_variable_costs(
         else:
             m_bonus = bonus_temp if allow_bonus else 0.0
             m_penalty = penalty_temp
-        m_adj = _calc_adj(m_rt, m_bonus, m_penalty)
-        m_price = max(0.0, base_price + m_adj)
-        var_m = float(raw_kwh) * m_price
+        m_adj = _calc_adj_for(m_rt, m_bonus, m_penalty, m_base)
+        m_price = max(0.0, m_base + m_adj)
+        raw_m3 = m3_mon_map.get(label)
+        m_m3 = float(raw_m3) if (_is_num(raw_m3) and float(raw_m3) >= 0) else None
+        if m_m3 is not None:
+            ytd_m3_sum += m_m3
+            ytd_m3_covered_kwh += float(raw_kwh)
+        m3_var_m = (m_m3 * m3_price) if (m3_price > 0 and m_m3 is not None) else 0.0
+        var_m = float(raw_kwh) * m_price + m3_var_m
         ytd_kwh_sum += float(raw_kwh)
+        if has_annual_rt:
+            ann_m_adj = _calc_adj_for(annual_ref_rt, bonus_temp, penalty_temp, m_base)
+            ytd_annual_rt_energy_sum += float(raw_kwh) * max(0.0, m_base + ann_m_adj)
         dim = calendar.monthrange(today.year, month_idx)[1]
         m_days = cur_month_elapsed_days if month_idx == today.month else dim
         fix_m = (annual_fixed * (m_days / days_in_year)) if has_fixed else 0.0
@@ -629,12 +699,23 @@ def estimate_variable_costs(
         cur_m_price = max(0.0, base_price + cur_m_adj)
         current_month_effective_price = round(cur_m_price, 4)
         current_month_return_temp = round(float(cur_m_rt), 1) if cur_m_rt is not None else None
-        current_month_dkk = int(round(current_month_kwh * cur_m_price + current_month_fixed))
+        cur_m3_var = (
+            float(current_month_m3) * m3_price
+            if (m3_price > 0 and _is_num(current_month_m3) and float(current_month_m3) >= 0)
+            else 0.0
+        )
+        current_month_dkk = int(round(current_month_kwh * cur_m_price + cur_m3_var + current_month_fixed))
 
+    ytd_m3_dkk = (ytd_m3_sum * m3_price) if m3_price > 0 else 0.0
     if monthly_dkk:
         if has_annual_rt:
-            ytd_variable_dkk: int | None = int(round(ytd_kwh_sum * annual_effective_price_raw))
-            ytd_dkk: int | None = int(round(ytd_kwh_sum * annual_effective_price_raw + monthly_fixed_total))
+            ytd_energy_var = (
+                ytd_annual_rt_energy_sum
+                if midyear_base_differs
+                else (ytd_kwh_sum * annual_effective_price_raw)
+            )
+            ytd_variable_dkk: int | None = int(round(ytd_energy_var + ytd_m3_dkk))
+            ytd_dkk: int | None = int(round(ytd_energy_var + ytd_m3_dkk + monthly_fixed_total))
         else:
             ytd_dkk = int(sum(monthly_dkk.values()))
             ytd_variable_dkk = int(sum(monthly_variable_dkk.values()))
@@ -643,11 +724,29 @@ def estimate_variable_costs(
         ytd_variable_dkk = None
     ytd_fixed_dkk = int(round(monthly_fixed_total)) if (has_fixed and monthly_dkk) else 0
 
+    excludes_m3_cost = False
     if _is_num(forecast_annual_kwh) and float(forecast_annual_kwh) > 0:
         fc_kwh: float | None = round(float(forecast_annual_kwh), 1)
-        fc_var_dkk: int | None = int(round(fc_kwh * effective_price))
-        fc_total_dkk: int | None = int(round(fc_kwh * effective_price + annual_fixed))
+        fc_m3_var = 0.0
+        if m3_price > 0:
+            if ytd_m3_sum > 0 and ytd_m3_covered_kwh > 0:
+                fc_m3 = fc_kwh * (ytd_m3_sum / ytd_m3_covered_kwh)
+                fc_m3_var = fc_m3 * m3_price
+            elif (
+                _is_num(current_month_m3)
+                and float(current_month_m3) > 0
+                and current_month_kwh is not None
+                and current_month_kwh > 0
+            ):
+                fc_m3 = fc_kwh * (float(current_month_m3) / current_month_kwh)
+                fc_m3_var = fc_m3 * m3_price
+            else:
+                excludes_m3_cost = True
+        fc_var_dkk: int | None = int(round(fc_kwh * effective_price + fc_m3_var))
+        fc_total_dkk: int | None = int(round(fc_kwh * effective_price + fc_m3_var + annual_fixed))
     else:
+        if m3_price > 0 and ytd_m3_sum <= 0 and not (_is_num(current_month_m3) and float(current_month_m3) > 0):
+            excludes_m3_cost = True
         fc_kwh = None
         fc_var_dkk = None
         fc_total_dkk = None
@@ -656,6 +755,8 @@ def estimate_variable_costs(
         "year": today.year,
         "base_price_dkk_per_kwh": round(base_price, 4),
         "effective_price_dkk_per_kwh": effective_price,
+        "volume_price_dkk_per_m3": round(m3_price, 4) if m3_price > 0 else None,
+        "excludes_m3_cost": excludes_m3_cost,
         "adjustment_dkk_per_kwh": round(adj, 5),
         "adjustment_pct": adjustment_pct,
         "current_return_temp": round(float(current_return_temp), 1)
@@ -676,7 +777,7 @@ def estimate_variable_costs(
         "current_month_return_temp": current_month_return_temp,
         "ytd_dkk": ytd_dkk,
         "monthly_dkk": monthly_dkk,
-        "excludes_fixed_fees": not has_fixed,
+        "excludes_fixed_fees": not is_fixed_complete,
         "annual_fixed_fee_dkk": annual_fixed,
         "daily_fixed_fee_dkk": round(daily_fixed, 2),
         "current_month_fixed_dkk": int(round(current_month_fixed))

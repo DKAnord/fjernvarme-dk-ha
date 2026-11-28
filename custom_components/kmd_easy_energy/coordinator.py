@@ -318,6 +318,7 @@ def _compute_weather_and_insights(
 # (it is outdoor temperature, not consumption).
 _CONSUMPTION_CACHE_KEYS = (
     "monthly",
+    "monthly_m3",
     "annual",
     "daily",
     "daily_m3",
@@ -799,6 +800,11 @@ def _apply_kmd_cooling_monthly(
     if rt_monthly or fwd_monthly:
         state["return_temp"] = rt_dict
 
+    if flow_monthly:
+        mon_m3 = dict(state.get("monthly_m3") or {})
+        mon_m3[yr_s] = dict(flow_monthly)
+        state["monthly_m3"] = mon_m3
+
     cur_mk = M_KEYS[mo - 1]
     if (
         cur_mk in flow_monthly
@@ -1069,12 +1075,6 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rem = stl.get("remaining_dkk") if isinstance(stl, Mapping) else None
             if isinstance(rem, (int, float)) and not isinstance(rem, bool):
                 detected.add(CAP_SETTLEMENT)
-        raw_aconto = self._opt(CONF_ACONTO_DKK_PER_YEAR)
-        try:
-            if raw_aconto is not None and raw_aconto != "" and float(raw_aconto) > 0:
-                detected.add(CAP_SETTLEMENT)
-        except (TypeError, ValueError):
-            pass
         return sorted(detected) if detected else None
 
     @property
@@ -1716,17 +1716,23 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if built_exp:
                     exp_daily = built_exp
 
+        daily_month_start = self._parse_daily_month_start(state.get("daily"), today)
         daily_kwh = daily_kwh_from_history(
             state.get("daily_kwh_history"),
             (state.get("daily") or {}).get("days"),
-            today.replace(day=1),
+            daily_month_start,
         )
         weather = state.get("weather") or {}
         daily_hdd = daily_hdd_from_temps(weather.get("daily_temp"))
         state["daily_hdd"] = {d.isoformat(): v for d, v in daily_hdd.items()}
 
+        forecast_as_of = self._latest_complete_reading_date(state, daily_kwh, today)
         insights = dict(state.get("insights") or {})
-        window_kwh_hdd = kwh_per_hdd(daily_kwh, daily_hdd, end=today - dt_mod.timedelta(days=1))
+        window_kwh_hdd = kwh_per_hdd(
+            daily_kwh,
+            daily_hdd,
+            end=min(today - dt_mod.timedelta(days=1), forecast_as_of),
+        )
         yearly = insights.get("kwh_per_hdd") or {}
         if isinstance(yearly, dict) and yearly:
             # Prefer the latest complete-year figure when the short window is thin.
@@ -1739,7 +1745,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Sum history for the current year when the annual map is empty.
             ytd_sum = sum(v for d, v in daily_kwh.items() if d.year == today.year)
             ytd = round(ytd_sum, 2) if ytd_sum else None
-        forecast = forecast_annual(ytd, kph, tariff.normal_hdd_year, today)
+        forecast = forecast_annual(ytd, kph, tariff.normal_hdd_year, forecast_as_of)
+        forecast["as_of_date"] = forecast_as_of.isoformat()
         state["degree_day"] = forecast
 
         ef_summary = (state.get("eforsyning") or {}).get("billing_summary")
@@ -1755,6 +1762,65 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raw_ef_fc = ef_summary.get("energy_forecast_kwh")
             if isinstance(raw_ef_fc, (int, float)) and not isinstance(raw_ef_fc, bool) and raw_ef_fc > 0:
                 forecast_kwh = float(raw_ef_fc)
+
+        daily_m3_by_iso: dict[str, float] = {}
+        for k, v in (state.get("daily_m3_history") or {}).items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) >= 0:
+                daily_m3_by_iso[str(k)[:10]] = float(v)
+        hourly_m3_daily: dict[str, float] = {}
+        for pt in state.get("hourly_m3") or []:
+            if not isinstance(pt, Mapping) or not pt.get("IsComplete"):
+                continue
+            val = pt.get("Value")
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or float(val) < 0:
+                continue
+            parsed_m3_dt = parse_iso_dt(str(pt.get("DateFrom") or ""))
+            if parsed_m3_dt is None:
+                continue
+            d_iso = hour_start_local(parsed_m3_dt).date().isoformat()
+            hourly_m3_daily[d_iso] = hourly_m3_daily.get(d_iso, 0.0) + float(val)
+        for d_iso, d_val in hourly_m3_daily.items():
+            daily_m3_by_iso.setdefault(d_iso, round(d_val, 3))
+
+        monthly_m3_cur: dict[str, float] = {}
+        raw_mon_m3 = (state.get("monthly_m3") or {}).get(yr_s)
+        if isinstance(raw_mon_m3, Mapping):
+            for mk, mv in raw_mon_m3.items():
+                if isinstance(mv, (int, float)) and not isinstance(mv, bool) and float(mv) >= 0:
+                    monthly_m3_cur[str(mk)] = float(mv)
+        daily_m3_mon_sums: dict[str, float] = {}
+        for d_iso, d_val in daily_m3_by_iso.items():
+            if not d_iso.startswith(f"{yr_s}-"):
+                continue
+            try:
+                m_idx = int(d_iso[5:7])
+                mk = M_KEYS[m_idx - 1]
+            except (ValueError, IndexError):
+                continue
+            daily_m3_mon_sums[mk] = daily_m3_mon_sums.get(mk, 0.0) + d_val
+        for mk, m_sum in daily_m3_mon_sums.items():
+            monthly_m3_cur.setdefault(mk, round(m_sum, 3))
+        cur_m_m3 = (state.get("daily_m3") or {}).get("total")
+        current_month_m3 = (
+            float(cur_m_m3)
+            if isinstance(cur_m_m3, (int, float)) and not isinstance(cur_m_m3, bool) and float(cur_m_m3) >= 0
+            else monthly_m3_cur.get(M_KEYS[today.month - 1])
+        )
+        if current_month_m3 is not None:
+            monthly_m3_cur.setdefault(M_KEYS[today.month - 1], current_month_m3)
+
+        utilities_for_prices = cached_utilities()
+        if utilities_for_prices is None:
+            utilities_for_prices = load_utilities()
+        monthly_base_prices: dict[str, float] = {}
+        for m_idx, mk in enumerate(M_KEYS, start=1):
+            m_tariff = resolve_tariff(
+                self.entry,
+                today=dt_mod.date(today.year, m_idx, 15),
+                utilities=utilities_for_prices,
+            )
+            if m_tariff.price_dkk_per_kwh is not None and m_tariff.price_dkk_per_kwh > 0:
+                monthly_base_prices[mk] = m_tariff.price_dkk_per_kwh
 
         state["cost_estimate"] = estimate_variable_costs(
             price_dkk_per_kwh=tariff.price_dkk_per_kwh,
@@ -1776,6 +1842,12 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             annual_return_temp=annual_return_temp,
             daily_return_temp=state.get("daily_return_temp"),
             expected_return_daily=exp_daily,
+            price_dkk_per_m3=tariff.price_dkk_per_m3,
+            daily_m3_by_iso=daily_m3_by_iso or None,
+            monthly_m3_cur_year=monthly_m3_cur or None,
+            current_month_m3=current_month_m3,
+            monthly_base_prices=monthly_base_prices or None,
+            fixed_fees_complete=tariff.fixed_fees_complete,
         )
         if state["cost_estimate"].get("forecast_annual_dkk") is not None:
             state["degree_day"]["forecast_annual_dkk"] = float(
@@ -1841,6 +1913,70 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return float(val)
         return None
 
+    @staticmethod
+    def _parse_any_date(raw: Any) -> dt_mod.date | None:
+        if not raw:
+            return None
+        text = str(raw).strip()
+        if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+            try:
+                return dt_mod.date.fromisoformat(text[:10])
+            except ValueError:
+                pass
+        match = re.match(r"^(\d{2})[-.](\d{2})[-.](\d{4})", text)
+        if match:
+            try:
+                return dt_mod.date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+            except ValueError:
+                pass
+        return None
+
+    @classmethod
+    def _parse_daily_month_start(
+        cls, daily_obj: Mapping[str, Any] | None, today: dt_mod.date
+    ) -> dt_mod.date:
+        if isinstance(daily_obj, Mapping):
+            latest_d = cls._parse_any_date(daily_obj.get("latest_date"))
+            if latest_d is not None:
+                return latest_d.replace(day=1)
+            raw_mon = str(daily_obj.get("month") or "").strip()
+            parts = raw_mon.split()
+            if len(parts) >= 2 and parts[-1].isdigit():
+                yr = int(parts[-1])
+                mon_low = parts[0].lower()
+                for idx, (full_name, short_name) in enumerate(zip(M_FULL, M_KEYS), start=1):
+                    if mon_low in (full_name.lower(), short_name.lower()):
+                        return dt_mod.date(yr, idx, 1)
+        return today.replace(day=1)
+
+    @classmethod
+    def _latest_complete_reading_date(
+        cls,
+        state: Mapping[str, Any],
+        daily_kwh: Mapping[dt_mod.date, float],
+        today: dt_mod.date,
+    ) -> dt_mod.date:
+        year_days = [d for d in daily_kwh if d.year == today.year and d <= today]
+        if year_days:
+            latest = max(year_days)
+            daily_obj = state.get("daily")
+            if (
+                isinstance(daily_obj, Mapping)
+                and daily_obj.get("latest_complete") is False
+                and str(daily_obj.get("latest_date") or "")[:10] == latest.isoformat()
+                and latest > dt_mod.date(today.year, 1, 1)
+            ):
+                latest = latest - dt_mod.timedelta(days=1)
+            return latest
+        monthly_cur = (state.get("monthly") or {}).get(str(today.year))
+        if isinstance(monthly_cur, Mapping):
+            for m_idx in range(12, 0, -1):
+                val = monthly_cur.get(M_KEYS[m_idx - 1])
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    dim = calendar.monthrange(today.year, m_idx)[1]
+                    return min(dt_mod.date(today.year, m_idx, dim), today)
+        return today
+
     @classmethod
     def _build_settlement(
         cls,
@@ -1851,8 +1987,12 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today: dt_mod.date,
     ) -> dict[str, Any]:
         """Compute expected year-end settlement balance against aconto."""
-        ef_raw = (state.get("eforsyning") or {}).get("billing_summary")
+        ef_node = state.get("eforsyning")
+        ef_raw = ef_node.get("billing_summary") if isinstance(ef_node, Mapping) else None
         ef_summary = ef_raw if isinstance(ef_raw, Mapping) else {}
+        ym = ef_node.get("year_marker") if isinstance(ef_node, Mapping) else {}
+        if not isinstance(ym, Mapping):
+            ym = {}
         cost_est = state.get("cost_estimate")
         cost_map = cost_est if isinstance(cost_est, Mapping) else {}
 
@@ -1871,7 +2011,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         aconto_paid_dkk: float | None = None
         aconto_upcoming_dkk: float | None = None
         excludes_fixed_fees = False
+        excludes_m3_cost = bool(cost_map.get("excludes_m3_cost", False))
         source = ""
+        period: str | None = None
+        period_basis: str | None = None
+        period_days_elapsed: int | None = None
+        early_period = False
+        subannual_billing_period: str | None = None
 
         if manual_aconto is None and ef_rem is not None:
             remaining_dkk = round(ef_rem, 2)
@@ -1894,24 +2040,55 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             excludes_fixed_fees = False
             source = "eforsyning_manual_aconto"
         elif manual_aconto is not None:
+            excludes_fixed_fees = bool(cost_map.get("excludes_fixed_fees", True))
             fc_dkk = cls._opt_num(cost_map.get("forecast_annual_dkk"))
-            if fc_dkk is None:
-                return {}
+            # Model B: refuse to expose settlement vs. aconto without complete
+            # fixed fees and required volume charges (prevents fake refunds).
+            if excludes_fixed_fees or excludes_m3_cost or fc_dkk is None:
+                return {
+                    "status": (
+                        "incomplete_fixed_fees"
+                        if excludes_fixed_fees
+                        else ("incomplete_m3_cost" if excludes_m3_cost else "unavailable")
+                    ),
+                    "blocked_reason": (
+                        "missing_fixed_fees"
+                        if excludes_fixed_fees
+                        else ("missing_m3_volume" if excludes_m3_cost else "missing_forecast")
+                    ),
+                    "aconto_total_dkk": round(manual_aconto, 2),
+                    "excludes_fixed_fees": excludes_fixed_fees,
+                    "excludes_m3_cost": excludes_m3_cost,
+                    "source": "manual_aconto_blocked",
+                }
             expected_total_dkk = round(fc_dkk, 2)
             aconto_total_dkk = round(manual_aconto, 2)
             remaining_dkk = round(expected_total_dkk - aconto_total_dkk, 2)
-            bill_paid = cls._opt_num((state.get("billing") or {}).get(f"total_{today.year}_kr"))
-            if bill_paid is not None and bill_paid > 0:
-                aconto_paid_dkk = round(bill_paid, 2)
-            elif ef_aconto_paid is not None:
+            if ef_aconto_paid is not None:
                 aconto_paid_dkk = round(ef_aconto_paid, 2)
             aconto_upcoming_dkk = (
                 round(ef_aconto_upcoming, 2) if ef_aconto_upcoming is not None else None
             )
-            excludes_fixed_fees = bool(cost_map.get("excludes_fixed_fees", True))
             source = "manual_aconto"
+            period_basis = "calendar_year"
+            period = f"01.01.{today.year} - 31.12.{today.year}"
+            sp = state.get("settlement_period")
+            if isinstance(sp, Mapping):
+                sp_start = cls._parse_any_date(sp.get("DateFrom"))
+                sp_end = cls._parse_any_date(sp.get("DateTo"))
+                if sp_start is not None and sp_end is not None and (sp_end - sp_start).days < 330:
+                    subannual_billing_period = f"{sp_start:%d.%m.%Y} - {sp_end:%d.%m.%Y}"
         else:
             return {}
+
+        if source in ("eforsyning", "eforsyning_manual_aconto"):
+            period_basis = "utility_year"
+            ym_start = cls._parse_any_date(ym.get("aarsmaerke_start"))
+            ym_end = cls._parse_any_date(ym.get("aarsmaerke_slut"))
+            if ym_start is not None and ym_end is not None:
+                period = f"{ym_start:%d.%m.%Y} - {ym_end:%d.%m.%Y}"
+                period_days_elapsed = max(0, (min(today, ym_end) - ym_start).days)
+                early_period = period_days_elapsed < 30
 
         status = "credit" if remaining_dkk < -50 else ("debit" if remaining_dkk > 50 else "balanced")
         ytd_cost_dkk = cls._opt_num(cost_map.get("ytd_dkk"))
@@ -1927,7 +2104,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if energy_forecast_kwh is None:
             energy_forecast_kwh = cls._opt_num(cost_map.get("forecast_annual_kwh"))
 
-        return {
+        out: dict[str, Any] = {
             "remaining_dkk": remaining_dkk,
             "status": status,
             "expected_total_dkk": expected_total_dkk,
@@ -1939,15 +2116,27 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "energy_ytd_kwh": energy_ytd_kwh,
             "energy_forecast_kwh": energy_forecast_kwh,
             "excludes_fixed_fees": excludes_fixed_fees,
+            "excludes_m3_cost": excludes_m3_cost,
             "source": source,
+            "period": period,
+            "period_basis": period_basis,
+            "period_days_elapsed": period_days_elapsed,
+            "early_period": early_period,
+            "subannual_billing_period": subannual_billing_period,
         }
+        return out
 
     def _schedule_reload_if_capabilities_grew(
         self, state: Mapping[str, Any], before: set[str]
     ) -> None:
         after = set(entity_capabilities(self.backend, self._detected_capabilities_for(state)))
         registered = getattr(self, "registered_entity_capabilities", None)
-        if (after - before) or (registered is not None and (after - registered)):
+        grew = (after - before) or (registered is not None and (after - registered))
+        lost_stl = (
+            CAP_SETTLEMENT in (before - after)
+            or (registered is not None and CAP_SETTLEMENT in (registered - after))
+        )
+        if grew or lost_stl:
             self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
 
     def _cost_statistics_signature(self, state: Mapping[str, Any]) -> str:
@@ -1970,6 +2159,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for key in (
                     "utility_id",
                     "price_dkk_per_kwh",
+                    "price_dkk_per_m3",
                     "bonus_temp",
                     "penalty_temp",
                     "forward_temp",

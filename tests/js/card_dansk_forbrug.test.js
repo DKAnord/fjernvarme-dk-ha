@@ -292,7 +292,7 @@ async function run() {
   await flush();
 
   const html3 = card3.shadowRoot.innerHTML;
-  assert.strictEqual(card3._attrs["data-kmd-card-version"], "1.5.0", "sets version attribute");
+  assert.strictEqual(card3._attrs["data-kmd-card-version"], "1.5.1", "sets version attribute");
   assert.strictEqual(wsCalls.length, 2, "issues hour and day WS queries");
   const hourCall = wsCalls.find((c) => c.period === "hour");
   assert.deepStrictEqual(hourCall.units, { energy: "kWh" }, "requests energy statistics normalized to kWh (#88)");
@@ -524,6 +524,52 @@ async function run() {
   };
   await flush();
   assert.ok(cardStl.shadowRoot.innerHTML.includes("~920 kr. til gode"), "DanskForbrugCard shows settlement credit suffix");
+
+  cardStl.hass = {
+    ...cardStl.hass,
+    states: {
+      "sensor.soroe_overview": {
+        entity_id: "sensor.soroe_overview",
+        state: "8000",
+        attributes: {
+          utility: "Sorø Fjernvarme",
+          backend: "eforsyning",
+          capabilities: ["daily", "monthly", "cost", "settlement"],
+          cost_estimate: { ytd_dkk: 5600 },
+          settlement: { remaining_dkk: -920, status: "credit", early_period: true },
+          daily: { month: "November 2026", days: { "10": 40 }, latest_complete: true },
+        },
+      },
+    },
+  };
+  await flush();
+  assert.ok(
+    cardStl.shadowRoot.innerHTML.includes("~-920 kr. mod aconto (tidligt i varmeåret)"),
+    "DanskForbrugCard avoids claiming early savings in first 30 days"
+  );
+
+  cardStl.hass = {
+    ...cardStl.hass,
+    states: {
+      "sensor.soroe_overview": {
+        entity_id: "sensor.soroe_overview",
+        state: "8000",
+        attributes: {
+          utility: "Kredsløb",
+          backend: "kmd",
+          capabilities: ["daily", "monthly", "cost", "settlement"],
+          cost_estimate: { ytd_dkk: 5600 },
+          settlement: { remaining_dkk: -920, status: "credit", source: "manual_aconto" },
+          daily: { month: "November 2026", days: { "10": 40 }, latest_complete: true },
+        },
+      },
+    },
+  };
+  await flush();
+  assert.ok(
+    cardStl.shadowRoot.innerHTML.includes("årsestimat ~920 kr. til gode"),
+    "DanskForbrugCard qualifies manual_aconto with årsestimat"
+  );
 
   // 7) SaveEye Wh sensor discovery in getStubConfig & DanskForbrugCardEditor (#88)
   const whStates = {

@@ -1405,6 +1405,44 @@ def test_parse_billing_summary_variants_and_pii_safety() -> None:
     assert parse_billing_summary(fx.NO_DATA_ERROR) == {}
     assert parse_billing_summary({"faktlini": []}) == {}
 
+    # 5) Sign preservation on positive linieType 18/20 + cross-check rejection on contradictory lines
+    reversed_aconto = parse_billing_summary(
+        fx.billing_response(
+            [
+                {"linieType": "12", "tekst": "Total før moms", "ialt": "3.200,00"},
+                {"linieType": "10", "tekst": "Moms", "ialt": "800,00"},
+                {"linieType": "18", "tekst": "Aconto tilbageførsel", "ialt": "500,00"},
+            ]
+        )
+    )
+    assert reversed_aconto["expected_total_dkk"] == 4000.0
+    assert reversed_aconto["aconto_paid_dkk"] == -500.0
+    assert reversed_aconto["remaining_dkk"] == 4500.0
+
+    contradictory = parse_billing_summary(
+        fx.billing_response(
+            [
+                {"linieType": "12", "tekst": "Total med moms", "ialt": "10.000,00"},
+                {"linieType": "18", "tekst": "Opkrævet aconto", "ialt": "-6.000,00"},
+                {"linieType": "12", "tekst": "Til udbetaling", "ialt": "2.000,00"},
+            ]
+        )
+    )
+    assert contradictory["expected_total_dkk"] == 10000.0
+    assert contradictory["aconto_total_dkk"] == 6000.0
+    assert "remaining_dkk" not in contradictory
+
+    inverted_neutral = parse_billing_summary(
+        fx.billing_response(
+            [
+                {"linieType": "12", "tekst": "Total med moms", "ialt": "8.000,00"},
+                {"linieType": "18", "tekst": "Opkrævet aconto", "ialt": "-9.000,00"},
+                {"linieType": "12", "tekst": "Årets forventede resultat", "ialt": "1.000,00"},
+            ]
+        )
+    )
+    assert inverted_neutral["remaining_dkk"] == -1000.0
+
 
 @pytest.mark.asyncio
 async def test_eforsyning_billing_summary_aktivnr_fallback_and_reload(tmp_path: Path) -> None:
@@ -1442,3 +1480,24 @@ async def test_eforsyning_billing_summary_aktivnr_fallback_and_reload(tmp_path: 
         await coord.async_sync_eforsyning()
     hass.config_entries.async_schedule_reload.assert_not_called()
     assert store.data["settlement"]["remaining_dkk"] == 1011.45
+
+    # Early period guard: < 30 days into heating year flags early_period=True
+    early_fetch = dict(out)
+    early_fetch["year_marker"] = {
+        "aarsmaerke": 2026,
+        "aarsmaerke_start": "01-11-2026",
+        "aarsmaerke_slut": "31-10-2027",
+    }
+    early_fetch["billing_summary"] = {
+        **out["billing_summary"],
+        "remaining_dkk": -800.0,
+        "expected_total_dkk": 7200.0,
+        "aconto_total_dkk": 8000.0,
+    }
+    with patch("kmd_easy_energy.coordinator.EforsyningClient.async_fetch", AsyncMock(return_value=early_fetch)), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=date(2026, 11, 15)
+    ), patch("kmd_easy_energy.coordinator.async_get_clientsession"):
+        await coord.async_sync_eforsyning()
+    assert store.data["settlement"]["early_period"] is True
+    assert store.data["settlement"]["period_days_elapsed"] == 14
+    assert store.data["settlement"]["period"] == "01.11.2026 - 31.10.2027"

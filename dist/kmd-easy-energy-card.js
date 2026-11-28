@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.5.0";
+  const VER = "1.5.1";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -403,7 +403,7 @@
       const syncSt = statusEnt ? (hass?.states?.[statusEnt]?.state || "") : "";
       const capsSig = Array.isArray(st?.attributes?.capabilities) ? st.attributes.capabilities.join(",") : "";
       const sig = st
-        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
+        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
         : "none";
       if (sig === this._lastSig) return;
       this._lastSig = sig;
@@ -1105,8 +1105,8 @@
                     <input id="efFixedYearInput" type="number" step="0.01" value="${esc(wizEfFixedYear)}" placeholder="${stdFixedTxt !== null ? `Standard ${stdFixedTxt} kr./år (valgfri)` : "f.eks. 787.5 (0 = ingen)"}" />
                     ${(suggestedFixedYear !== null && !(Number(curFixedYear) > 0)) ? `<button type="button" class="link-btn" id="useEfStdFixedYearBtn" style="align-self:flex-start;font-size:11px">↳ Brug standard (${esc(stdFixedTxt)} kr./år)</button>` : ""}
                   </div>
-                  <label class="ob-field">Årlig aconto inkl. moms (kr./år)
-                    <input id="efAcontoYearInput" type="number" step="1" value="${esc(wizEfAcontoYear)}" placeholder="${backend === "eforsyning" ? (typeof stl.aconto_total_dkk === "number" && stl.aconto_total_dkk > 0 ? `Auto (${fmtInt(stl.aconto_total_dkk)} kr./år fra E|Forsyning)` : "Auto fra E|Forsyning (0 = auto)") : "f.eks. 12000 (0 = skjul)"}" />
+                  <label class="ob-field">Årlig varme-aconto inkl. moms (kr./år — kun årsafregning 1/1–31/12)
+                    <input id="efAcontoYearInput" type="number" step="1" value="${esc(wizEfAcontoYear)}" placeholder="${backend === "eforsyning" ? (typeof stl.aconto_total_dkk === "number" && stl.aconto_total_dkk > 0 ? `Auto (${fmtInt(stl.aconto_total_dkk)} kr./år fra E|Forsyning)` : "Auto fra E|Forsyning (0 = auto)") : "f.eks. 12000 (kræver faste bidrag, 0 = skjul)"}" />
                   </label>
                 </div>
                 <div class="tb-actions">
@@ -1129,6 +1129,19 @@
               ? "Estimated cost is hidden because no heat price is set — enter your heat price (DKK/kWh) manually to show costs."
               : "Estimeret udgift er skjult, fordi varmeprisen ikke er kendt endnu — indtast varmepris (kr./kWh) manuelt for at få udgifter vist.",
             btn: isEn ? "Enter price ⚙️" : "Indtast pris ⚙️",
+          };
+        } else if (stl.source === "manual_aconto_blocked") {
+          const isM3Block = stl.blocked_reason === "missing_m3_volume";
+          manualHint = {
+            key: "settlement_blocked",
+            text: isEn
+              ? (isM3Block
+                ? "Settlement vs. aconto is hidden because your utility bills by m³ volume and no m³ readings are available yet."
+                : "Settlement vs. aconto is hidden until all fixed fees (area/capacity fee and any meter subscription) are filled in — otherwise variable heat alone would be compared against your full aconto and show a false refund.")
+              : (isM3Block
+                ? "Restbeløb mod aconto er skjult, fordi dit værk opkræver m³-takst, og der ikke findes m³-aflæsninger endnu."
+                : "Restbeløb mod aconto er skjult, indtil alle faste bidrag (areal-/effektbidrag og evt. målerabonnement) er udfyldt — ellers sammenlignes kun variabel varme med din fulde aconto og giver et falsk 'Til gode'."),
+            btn: isEn ? "Enter fixed fees ⚙️" : "Udfyld faste bidrag ⚙️",
           };
         } else if (hasDynamicCurve && showReturnTempKpi && fwdTemp === null) {
           manualHint = {
@@ -1453,9 +1466,8 @@
                   ${(suggestedFixedYear !== null && !(Number(curFixedYear) > 0)) ? `<button type="button" class="link-btn" id="useStdFixedYearBtn" style="align-self:flex-start;font-size:11px">↳ Brug standard (${esc(stdFixedTxt)} kr./år)</button>` : ""}
                 </div>
                 <div class="ob-field">
-                  <label for="acontoYearInput">Årlig aconto inkl. moms (kr./år)</label>
-                  <input id="acontoYearInput" type="number" step="1" value="${esc(wizAcontoYear)}" placeholder="f.eks. 12000 (0 = skjul)" />
-                  ${(hasBillTotal && billTotalRaw > 0 && !(Number(curAcontoYear) > 0)) ? `<button type="button" class="link-btn" id="useBilledAcontoBtn" style="align-self:flex-start;font-size:11px">↳ Brug faktureret i ${esc(curYr)} (${esc(fmtInt(billTotalRaw))} kr./år)</button>` : ""}
+                  <label for="acontoYearInput">Årlig varme-aconto inkl. moms (kr./år — kun årsafregning 1/1–31/12)</label>
+                  <input id="acontoYearInput" type="number" step="1" value="${esc(wizAcontoYear)}" placeholder="f.eks. 12000 (kræver faste bidrag, 0 = skjul)" />
                 </div>
               </div>
             </details>
@@ -1562,19 +1574,28 @@
             </div>` : ""}
             ${hasSettlementKpi ? (() => {
               const rem = Number(stl.remaining_dkk);
-              const cls = rem < -50 ? "good" : (rem > 50 ? "bad" : "");
+              const isEarly = stl.early_period === true;
+              const isManualAconto = stl.source === "manual_aconto";
+              const cls = isEarly
+                ? (rem > 50 ? "bad" : "warn")
+                : (rem < -50 ? "good" : (rem > 50 ? "bad" : ""));
               const valTxt = rem < 0
                 ? `-${fmtInt(Math.abs(rem))} kr.`
                 : (rem > 0 ? `+${fmtInt(rem)} kr.` : "0 kr.");
-              const statusLbl = rem < -50
-                ? (lang === "en" ? "🟢 Est. refund" : "🟢 Til gode")
-                : (rem > 50
-                  ? (lang === "en" ? "🔴 Est. extra bill" : "🔴 Efterbetaling")
-                  : (lang === "en" ? "🟢 On target" : "🟢 Passer med aconto"));
+              const statusLbl = isEarly
+                ? (lang === "en" ? "🟡 Early in heating year (early forecast)" : "🟡 Tidligt i varmeåret (usikker prognose)")
+                : (rem < -50
+                  ? (lang === "en" ? "🟢 Est. refund" : "🟢 Til gode")
+                  : (rem > 50
+                    ? (lang === "en" ? "🔴 Est. extra bill" : "🔴 Efterbetaling")
+                    : (lang === "en" ? "🟢 On target" : "🟢 Passer med aconto")));
               const hasPair = typeof stl.expected_total_dkk === "number" && Number.isFinite(stl.expected_total_dkk)
                 && typeof stl.aconto_total_dkk === "number" && Number.isFinite(stl.aconto_total_dkk);
               const pairTxt = hasPair
                 ? ` · ${lang === "en" ? "est." : "regning"} ~${fmtInt(stl.expected_total_dkk)} ${lang === "en" ? "vs. aconto" : "mod aconto"} ${fmtInt(stl.aconto_total_dkk)} kr.`
+                : "";
+              const basisNote = isManualAconto
+                ? `${lang === "en" ? " · est. calendar year Jan–Dec" : " · kalenderårs-estimat 1/1–31/12"}${stl.subannual_billing_period ? ` (${lang === "en" ? "utility bills" : "værket afregner"} ${stl.subannual_billing_period})` : ""}`
                 : "";
               const fixedNote = stl.excludes_fixed_fees === true
                 ? ` (${lang === "en" ? "excl. fixed fees" : "ekskl. faste bidrag"})`
@@ -1582,7 +1603,7 @@
               return `<div class="kpi" data-kpi="settlement">
                 <div class="k-lbl">${esc(t.kpi_stl)}</div>
                 <div class="k-val ${cls}">${esc(valTxt)}</div>
-                <div class="k-sub">${esc(statusLbl + pairTxt + fixedNote)}</div>
+                <div class="k-sub">${esc(statusLbl + pairTxt + basisNote + fixedNote)}</div>
               </div>`;
             })() : ""}
           </div>` : ""}
@@ -1594,9 +1615,13 @@
             || typeof costEst.forecast_annual_dkk === "number"
             || typeof costEst.effective_price_dkk_per_kwh === "number"
           )) ? (() => {
-            const hasFixedFee = costEst.excludes_fixed_fees === false
+            const hasCompleteFixedFee = costEst.excludes_fixed_fees === false
               && typeof costEst.annual_fixed_fee_dkk === "number"
               && costEst.annual_fixed_fee_dkk > 0;
+            const hasPartialFixedFee = costEst.excludes_fixed_fees !== false
+              && typeof costEst.annual_fixed_fee_dkk === "number"
+              && costEst.annual_fixed_fee_dkk > 0;
+            const hasFixedFee = hasCompleteFixedFee || hasPartialFixedFee;
             const hasAnnualRt = typeof costEst.annual_return_temp === "number";
             const useAnnualBasis = costEst.return_temp_basis === "annual" && hasAnnualRt;
             const basisTxt = useAnnualBasis
@@ -1619,14 +1644,20 @@
             const fcBasisTxt = hasAnnualRt
               ? `${(typeof costEst.forecast_annual_kwh === "number" || hasFixedFee) ? " · " : ""}${lang === "en" ? `at YTD ${fmtDec(costEst.annual_return_temp, 1)} °C (${fcAdjTxt})` : `v/ ÅTD ${fmtDec(costEst.annual_return_temp, 1)} °C (${fcAdjTxt})`}`
               : "";
-            const panelTitle = hasFixedFee
+            const panelTitle = hasCompleteFixedFee
               ? (lang === "en" ? `💰 Estimated cost (${curYr})` : `💰 Estimeret udgift (${curYr})`)
-              : (lang === "en" ? `💰 Estimated variable cost (${curYr})` : `💰 Estimeret forbrug i kr. (${curYr})`);
-            const panelLegend = hasFixedFee
+              : (hasPartialFixedFee
+                ? (lang === "en" ? `💰 Estimated cost (partial fixed fees, ${curYr})` : `💰 Estimeret udgift (delvise faste bidrag, ${curYr})`)
+                : (lang === "en" ? `💰 Estimated variable cost (${curYr})` : `💰 Estimeret forbrug i kr. (${curYr})`));
+            const panelLegend = hasCompleteFixedFee
               ? (lang === "en"
                 ? `Incl. fixed fee (${fmtInt(costEst.annual_fixed_fee_dkk)} DKK/yr) · estimate, not invoice`
                 : `Inkl. fast bidrag (${fmtInt(costEst.annual_fixed_fee_dkk)} kr./år) · estimat, ikke regningen`)
-              : (lang === "en" ? "Excl. fixed fees · estimate, not invoice" : "Ekskl. faste afgifter · estimat, ikke regningen");
+              : (hasPartialFixedFee
+                ? (lang === "en"
+                  ? `Incl. partial fixed fee (${fmtInt(costEst.annual_fixed_fee_dkk)} DKK/yr) · missing meter/area fee`
+                  : `Inkl. delvist fast bidrag (${fmtInt(costEst.annual_fixed_fee_dkk)} kr./år) · mangler måler-/arealbidrag`)
+                : (lang === "en" ? "Excl. fixed fees · estimate, not invoice" : "Ekskl. faste afgifter · estimat, ikke regningen"));
             const monthFixedTxt = (hasFixedFee && typeof costEst.current_month_fixed_dkk === "number" && costEst.current_month_fixed_dkk > 0)
               ? ` · ${lang === "en" ? "incl." : "inkl."} ${fmtInt(costEst.current_month_fixed_dkk)} kr. ${lang === "en" ? "fixed" : "fast"}`
               : "";
@@ -1917,15 +1948,6 @@
           });
         }
       });
-      const useBilledAcontoBtn = this.shadowRoot.getElementById("useBilledAcontoBtn");
-      if (useBilledAcontoBtn && hasBillTotal && billTotalRaw > 0) {
-        useBilledAcontoBtn.addEventListener("click", () => {
-          const valStr = String(Math.round(billTotalRaw));
-          this._wizAcontoYear = valStr;
-          const inp = this.shadowRoot.getElementById("acontoYearInput");
-          if (inp) inp.value = valStr;
-        });
-      }
       const saveTariffBtn = this.shadowRoot.getElementById("saveTariffBtn");
       if (saveTariffBtn && this._hass) {
         saveTariffBtn.addEventListener("click", () => {
@@ -2496,7 +2518,7 @@
       }).join("|");
       const ha = heatSt?.attributes || {};
       const heatSig = heatSt
-        ? `${heatSt.entity_id}|${heatSt.state}|${ha.updated || ""}|${ha.cost_estimate?.current_month_kwh ?? ""}|${ha.daily?.latest_complete ?? ""}|${ha.settlement?.remaining_dkk ?? ""}|${(ha.capabilities || []).join(",")}`
+        ? `${heatSt.entity_id}|${heatSt.state}|${ha.updated || ""}|${ha.cost_estimate?.current_month_kwh ?? ""}|${ha.cost_estimate?.excludes_fixed_fees ?? ""}|${ha.daily?.latest_complete ?? ""}|${ha.settlement?.remaining_dkk ?? ""}|${ha.settlement?.early_period ?? ""}|${ha.settlement?.source ?? ""}|${ha.settlement?.blocked_reason ?? ""}|${(ha.capabilities || []).join(",")}`
         : "noheat";
       return `${VER}|${cfg.language || "da"}|${this._activeDetail || ""}|${this._hass?.user?.id || ""}|${Boolean(this._hass?.user?.is_admin)}|${this._statsCacheKey || ""}|${this._statsRev}|${Boolean(this._statsLoading)}|${heatSig}|${watchSig}`;
     }
@@ -3780,9 +3802,19 @@
           ? (() => {
             const rem = Number(kStl.remaining_dkk);
             const remAbs = fmtNum(Math.abs(rem), 0);
-            if (rem < -50) return ` · ${isEn ? `est. -${remAbs} kr. refund` : `~${remAbs} kr. til gode`}`;
-            if (rem > 50) return ` · ${isEn ? `est. +${remAbs} kr. extra` : `~+${remAbs} kr. efterbetaling`}`;
-            return ` · ${isEn ? "on target vs. aconto" : "passer med aconto"}`;
+            const isEarly = kStl.early_period === true;
+            const prefix = kStl.source === "manual_aconto"
+              ? (isEn ? "annual est. " : "årsestimat ")
+              : "";
+            const earlyNote = isEarly
+              ? (isEn ? " (early in heating year)" : " (tidligt i varmeåret)")
+              : "";
+            if (isEarly && rem < -50) {
+              return ` · ${prefix}${isEn ? `~-${remAbs} kr. vs. aconto` : `~-${remAbs} kr. mod aconto`}${earlyNote}`;
+            }
+            if (rem < -50) return ` · ${prefix}${isEn ? `est. -${remAbs} kr. refund` : `~${remAbs} kr. til gode`}${earlyNote}`;
+            if (rem > 50) return ` · ${prefix}${isEn ? `est. +${remAbs} kr. extra` : `~+${remAbs} kr. efterbetaling`}${earlyNote}`;
+            return ` · ${prefix}${isEn ? "on target vs. aconto" : "passer med aconto"}${earlyNote}`;
           })()
           : "";
 

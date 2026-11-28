@@ -161,6 +161,7 @@
           "outdoor_temp_entity": "Your own outdoor thermometer (temperature sensor with long-term statistics, state_class measurement). Daily means are read locally from the recorder. Days from before the sensor existed fall back to Open-Meteo. Leave empty to use Open-Meteo only.",
           "latitude": "Leave empty to use the Home Assistant home location (Settings → System → General). Only fill in to use another place for Open-Meteo. The utility's location is only used if Home Assistant has no home location.",
           "longitude": "Fill in together with latitude, or leave both empty.",
+          "aconto_dkk_per_year": "Only enter your annual heating advance payment (aconto) for full-year billing (1 Jan–31 Dec). Requires all fixed fees (area/capacity fee and any meter subscription) to be filled in first — otherwise variable heat alone would be compared against your full aconto. Utilities billing quarterly or monthly (e.g. Kredsløb, Frederikshavn) have no annual aconto settlement.",
           "kmd_supply": "If Min Forsyning has several customer relationships (e.g. electricity and district heating + water), choose Heat (Varme). The list appears after the first sync. Electricity (E17) is never selected automatically."
         }
       }

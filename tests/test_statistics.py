@@ -428,3 +428,30 @@ async def test_base_sums_anchoring_and_kinds_filter() -> None:
         side_effect=KeyError("missing"),
     ):
         assert await async_get_statistics_base_sums(hass, entry, state) == {}
+
+
+def test_cost_statistics_include_volume_m3_price() -> None:
+    greve_entry = SimpleNamespace(
+        entry_id="gr1",
+        title="Greve",
+        data={CONF_UTILITY_ID: "greve-fjernvarme"},
+        options={},
+    )
+    state = {
+        "hourly_kwh": [
+            {"DateFrom": "2026-11-01T11:00:00Z", "Value": 10.0, "IsComplete": True},
+        ],
+        "hourly_m3": [
+            {"DateFrom": "2026-11-01T11:00:00Z", "Value": 0.5, "IsComplete": True},
+        ],
+    }
+    energy_buckets = [
+        (datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc).astimezone(), 10.0)
+    ]
+    from kmd_easy_energy.insights import hourly_points_to_buckets
+
+    eb = hourly_points_to_buckets(state["hourly_kwh"], complete_only=True)
+    cost = build_cost_buckets(greve_entry, state, eb)
+    assert len(cost) == 1
+    # 10.0 kWh * 0.3375 + 0.5 m³ * 6.48 = 3.375 + 3.24 = 6.615 DKK
+    assert cost[0][1] == pytest.approx(6.615)

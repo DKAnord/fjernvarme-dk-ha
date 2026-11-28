@@ -222,3 +222,25 @@ def test_settlement_sensor_and_translations() -> None:
 
     pos = KMDSettlementSensor(_coord({"settlement": {"remaining_dkk": 650.0, "status": "debit"}}), _entry())
     assert pos.native_value == 650.0
+    assert sensor.extra_state_attributes["excludes_m3_cost"] is False
+    assert "period" in sensor.extra_state_attributes
+    assert "blocked_reason" in sensor.extra_state_attributes
+
+
+def test_async_setup_entry_prunes_stale_settlement_entity() -> None:
+    import asyncio
+    from unittest.mock import patch
+    from kmd_easy_energy.sensor import async_setup_entry
+
+    coord = _coord()
+    coord.backend_capabilities = frozenset({"daily", "monthly", "cost"})
+    entry = _entry()
+    hass = MagicMock()
+    hass.data = {"kmd_easy_energy": {entry.entry_id: coord}}
+
+    fake_reg = MagicMock()
+    fake_reg.async_get_entity_id.return_value = "sensor.kredslob_restbelob_til_fakturering"
+    added = []
+    with patch("homeassistant.helpers.entity_registry.async_get", return_value=fake_reg):
+        asyncio.run(async_setup_entry(hass, entry, added.extend))
+    fake_reg.async_remove.assert_called_once_with("sensor.kredslob_restbelob_til_fakturering")

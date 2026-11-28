@@ -30,6 +30,18 @@ async def async_setup_entry(
 ) -> None:
     """Set up KMD Easy Energy sensors."""
     coordinator: KMDEasyEnergyCoordinator = hass.data[DOMAIN][entry.entry_id]
+    if CAP_SETTLEMENT not in coordinator.backend_capabilities:
+        try:
+            from homeassistant.helpers import entity_registry as er
+
+            ent_reg = er.async_get(hass)
+            ent_id = ent_reg.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_settlement"
+            )
+            if ent_id:
+                ent_reg.async_remove(ent_id)
+        except Exception:  # noqa: BLE001
+            pass
     async_add_entities(sensors_for(coordinator, entry))
 
 
@@ -92,6 +104,7 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "mitid_qr_svg",
             "annual",
             "monthly",
+            "monthly_m3",
             "daily",
             "hourly",
             "hourly_kwh",
@@ -401,7 +414,14 @@ class KMDSettlementSensor(KMDBaseSensor):
             "energy_ytd_kwh": stl.get("energy_ytd_kwh"),
             "energy_forecast_kwh": stl.get("energy_forecast_kwh"),
             "excludes_fixed_fees": stl.get("excludes_fixed_fees", False),
+            "excludes_m3_cost": stl.get("excludes_m3_cost", False),
             "source": stl.get("source"),
+            "blocked_reason": stl.get("blocked_reason"),
+            "period": stl.get("period"),
+            "period_basis": stl.get("period_basis"),
+            "early_period": stl.get("early_period", False),
+            "period_days_elapsed": stl.get("period_days_elapsed"),
+            "subannual_billing_period": stl.get("subannual_billing_period"),
         }
 
 

@@ -708,15 +708,9 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
             elif any(kw in tekst_low for kw in _BILLING_RESULT_KW):
                 neutral_result_val = ialt
 
-    aconto_paid_dkk: float | None = (
-        (round(-paid_signed, 2) if paid_signed < 0 else round(paid_signed, 2))
-        if saw_paid
-        else None
-    )
+    aconto_paid_dkk: float | None = round(-paid_signed, 2) if saw_paid else None
     aconto_upcoming_dkk: float | None = (
-        (round(-upcoming_signed, 2) if upcoming_signed < 0 else round(upcoming_signed, 2))
-        if saw_upcoming
-        else None
+        round(-upcoming_signed, 2) if saw_upcoming else None
     )
     aconto_total_dkk: float | None = (
         round((aconto_paid_dkk or 0.0) + (aconto_upcoming_dkk or 0.0), 2)
@@ -724,17 +718,40 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
         else None
     )
 
+    if expected_total_dkk is None and total_ex_vat_dkk is not None and saw_vat:
+        expected_total_dkk = round(total_ex_vat_dkk + vat_dkk, 2)
+
+    rem_from_neutral = False
     if neutral_result_val is not None:
         if remaining_dkk is not None and expected_total_dkk is None:
             expected_total_dkk = round(neutral_result_val, 2)
         elif expected_total_dkk is not None or saw_paid or saw_upcoming or neutral_result_val < 0:
             if remaining_dkk is None:
                 remaining_dkk = round(neutral_result_val, 2)
+                rem_from_neutral = True
         elif expected_total_dkk is None:
             expected_total_dkk = round(neutral_result_val, 2)
 
     if remaining_dkk is None and expected_total_dkk is not None and aconto_total_dkk is not None:
         remaining_dkk = round(expected_total_dkk - aconto_total_dkk, 2)
+
+    if expected_total_dkk is not None and aconto_total_dkk is not None:
+        computed_rem = round(expected_total_dkk - aconto_total_dkk, 2)
+        if (
+            rem_from_neutral
+            and remaining_dkk is not None
+            and abs(remaining_dkk - computed_rem) > 5.0 >= abs((-remaining_dkk) - computed_rem)
+        ):
+            remaining_dkk = computed_rem
+        elif remaining_dkk is not None and abs(remaining_dkk - computed_rem) > 5.0:
+            _LOGGER.warning(
+                "E|Forsyning billing cross-check rejected contradictory balance "
+                "(remaining=%.2f vs expected_total=%.2f - aconto=%.2f)",
+                remaining_dkk,
+                expected_total_dkk,
+                aconto_total_dkk,
+            )
+            remaining_dkk = None
 
     if remaining_dkk is None and expected_total_dkk is None:
         return {}

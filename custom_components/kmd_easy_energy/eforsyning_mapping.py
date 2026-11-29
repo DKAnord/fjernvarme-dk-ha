@@ -187,6 +187,8 @@ def apply_eforsyning_data(
     }
     if merged_mt:
         ef_meta["monthly_temps"] = merged_mt
+    if fetched.get("billing_checked") or prev_ef.get("billing_checked"):
+        ef_meta["billing_checked"] = True
     if billing_summary:
         ef_meta["billing_summary"] = billing_summary
     state["eforsyning"] = ef_meta

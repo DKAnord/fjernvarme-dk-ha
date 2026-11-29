@@ -822,6 +822,22 @@ efSetupCard.shadowRoot.getElementById("efAcontoYearInput").value = "13200";
 efSetupCard.shadowRoot.getElementById("saveTariffBtn").listeners.click();
 assert.strictEqual(efCalls.pop()[2].aconto_dkk_per_year, 13200, "efAcontoYearInput saved via configure_utility");
 
+// Manual aconto on E|Forsyning shows 1-click reset button back to automatic 0
+const efManualCard = render({
+  backend: "eforsyning",
+  data_source: "E|Forsyning",
+  utility: "Sorø Fjernvarme",
+  utility_id: "soroe-fjernvarme",
+  initial_setup_complete: false,
+  tariff: { aconto_dkk_per_year: 13200 },
+  settlement: { source: "eforsyning_manual_aconto", remaining_dkk: 500, expected_total_dkk: 13700, aconto_total_dkk: 13200 },
+  capabilities: ["auto_sync", "daily", "settlement"],
+}, []);
+const resetAutoBtn = efManualCard.shadowRoot.getElementById("resetEfAutoAcontoBtn");
+assert.ok(resetAutoBtn, "shows 1-click reset button when manual aconto overrides E|Forsyning");
+resetAutoBtn.listeners.click();
+assert.strictEqual(efManualCard.shadowRoot.getElementById("efAcontoYearInput").value, "0", "1-click reset restores 0 (auto)");
+
 // KMD onboarding: no dangerous 1-click billed shortcut; manual aconto saves cleanly + Model B hints & warnings
 const kmdCalls = [];
 const curYrStr = String(new Date().getFullYear());
@@ -879,6 +895,7 @@ const efEarlyHtml = render({
 }, []).shadowRoot.innerHTML;
 assert.ok(efEarlyHtml.includes('<div class="k-val warn">-900 kr.</div>'), "early heating-year credit uses amber warn instead of green");
 assert.ok(efEarlyHtml.includes("🟡 Tidligt i varmeåret (usikker prognose)"), "early heating-year shows uncertainty label");
+assert.ok(efEarlyHtml.includes("· fra E|Forsyning"), "E|Forsyning settlement KPI notes data source");
 
 const partialFixedHtml = render({
   backend: "eforsyning",

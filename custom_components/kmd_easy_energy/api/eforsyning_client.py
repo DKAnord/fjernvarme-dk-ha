@@ -567,6 +567,10 @@ _BILLING_TOTAL_INC_VAT_KW = (
     "total inkl. moms",
     "i alt inkl. moms",
     "samlet udgift inkl. moms",
+    "samlet inkl. moms",
+    "ialt inkl. moms",
+    "ialt med moms",
+    "i alt med moms",
 )
 _BILLING_CREDIT_KW = (
     "til udbetaling",
@@ -574,6 +578,8 @@ _BILLING_CREDIT_KW = (
     "for meget opkrævet",
     "forventet tilbagebetaling",
     "beløb til udbetaling",
+    "udbetales",
+    "tilgodehavende",
 )
 _BILLING_DEBIT_KW = (
     "til indbetaling",
@@ -581,12 +587,15 @@ _BILLING_DEBIT_KW = (
     "efterbetaling",
     "beløb til opkrævning",
     "restbeløb",
+    "opkræves",
+    "skyldig",
 )
 _BILLING_RESULT_KW = (
     "årets forventede resultat",
     "forventet årsresultat",
     "forventet resultat",
 )
+_BILLING_ARREARS_KW = ("restance", "ikke betalt")
 
 
 def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
@@ -622,6 +631,8 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
 
     paid_signed = 0.0
     saw_paid = False
+    arrears_signed = 0.0
+    saw_arrears = False
     upcoming_signed = 0.0
     saw_upcoming = False
 
@@ -683,7 +694,10 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
                 vat_dkk += ialt
                 saw_vat = True
         elif ltype == "18":
-            if "restance" in tekst_low:
+            if any(kw in tekst_low for kw in _BILLING_ARREARS_KW):
+                if ialt is not None:
+                    arrears_signed += ialt
+                    saw_arrears = True
                 continue
             if ialt is not None:
                 paid_signed += ialt
@@ -708,14 +722,8 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
             elif any(kw in tekst_low for kw in _BILLING_RESULT_KW):
                 neutral_result_val = ialt
 
-    aconto_paid_dkk: float | None = round(-paid_signed, 2) if saw_paid else None
     aconto_upcoming_dkk: float | None = (
         round(-upcoming_signed, 2) if saw_upcoming else None
-    )
-    aconto_total_dkk: float | None = (
-        round((aconto_paid_dkk or 0.0) + (aconto_upcoming_dkk or 0.0), 2)
-        if (saw_paid or saw_upcoming)
-        else None
     )
 
     if expected_total_dkk is None and total_ex_vat_dkk is not None and saw_vat:
@@ -725,33 +733,69 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
     if neutral_result_val is not None:
         if remaining_dkk is not None and expected_total_dkk is None:
             expected_total_dkk = round(neutral_result_val, 2)
-        elif expected_total_dkk is not None or saw_paid or saw_upcoming or neutral_result_val < 0:
+        elif (
+            expected_total_dkk is not None
+            or saw_paid
+            or saw_arrears
+            or saw_upcoming
+            or neutral_result_val < 0
+        ):
             if remaining_dkk is None:
                 remaining_dkk = round(neutral_result_val, 2)
                 rem_from_neutral = True
         elif expected_total_dkk is None:
             expected_total_dkk = round(neutral_result_val, 2)
 
+    paid_eff = (paid_signed + arrears_signed) if (saw_arrears and saw_upcoming) else paid_signed
+    if saw_arrears and expected_total_dkk is not None and remaining_dkk is not None:
+        tot_without = round((-paid_signed) + (aconto_upcoming_dkk or 0.0), 2)
+        tot_with = round((-(paid_signed + arrears_signed)) + (aconto_upcoming_dkk or 0.0), 2)
+        comp_without = round(expected_total_dkk - tot_without, 2)
+        comp_with = round(expected_total_dkk - tot_with, 2)
+        diff_without = abs(remaining_dkk - comp_without)
+        diff_with = abs(remaining_dkk - comp_with)
+        if rem_from_neutral:
+            diff_without = min(diff_without, abs((-remaining_dkk) - comp_without))
+            diff_with = min(diff_with, abs((-remaining_dkk) - comp_with))
+        if diff_with <= 5.0 < diff_without:
+            paid_eff = paid_signed + arrears_signed
+        elif diff_without <= 5.0 < diff_with:
+            paid_eff = paid_signed
+
+    aconto_paid_dkk: float | None = round(-paid_eff, 2) if (saw_paid or saw_arrears) else None
+    aconto_total_dkk: float | None = (
+        round((aconto_paid_dkk or 0.0) + (aconto_upcoming_dkk or 0.0), 2)
+        if (aconto_paid_dkk is not None or aconto_upcoming_dkk is not None)
+        else None
+    )
+
     if remaining_dkk is None and expected_total_dkk is not None and aconto_total_dkk is not None:
         remaining_dkk = round(expected_total_dkk - aconto_total_dkk, 2)
 
-    if expected_total_dkk is not None and aconto_total_dkk is not None:
+    if expected_total_dkk is not None and aconto_total_dkk is not None and remaining_dkk is not None:
         computed_rem = round(expected_total_dkk - aconto_total_dkk, 2)
         if (
             rem_from_neutral
-            and remaining_dkk is not None
             and abs(remaining_dkk - computed_rem) > 5.0 >= abs((-remaining_dkk) - computed_rem)
         ):
             remaining_dkk = computed_rem
-        elif remaining_dkk is not None and abs(remaining_dkk - computed_rem) > 5.0:
-            _LOGGER.warning(
-                "E|Forsyning billing cross-check rejected contradictory balance "
-                "(remaining=%.2f vs expected_total=%.2f - aconto=%.2f)",
-                remaining_dkk,
-                expected_total_dkk,
-                aconto_total_dkk,
+        else:
+            contradictory_sign = (remaining_dkk < -50.0 and computed_rem > 50.0) or (
+                remaining_dkk > 50.0 and computed_rem < -50.0 and rem_from_neutral
             )
-            remaining_dkk = None
+            neutral_mismatch = rem_from_neutral and abs(remaining_dkk - computed_rem) > 5.0
+            extreme_mismatch = abs(remaining_dkk - computed_rem) > max(
+                500.0, 0.15 * abs(expected_total_dkk)
+            )
+            if contradictory_sign or neutral_mismatch or extreme_mismatch:
+                _LOGGER.warning(
+                    "E|Forsyning billing cross-check rejected contradictory balance "
+                    "(remaining=%.2f vs expected_total=%.2f - aconto=%.2f)",
+                    remaining_dkk,
+                    expected_total_dkk,
+                    aconto_total_dkk,
+                )
+                remaining_dkk = None
 
     if remaining_dkk is None and expected_total_dkk is None:
         return {}
@@ -870,11 +914,12 @@ class EforsyningClient:
                 return str(val).strip()
         raise EforsyningError("E|Forsyning returnerede intet ejendomsnummer for installationen")
 
-    def _consumer_query(self) -> str:
+    def _consumer_query(self, aktiv_nr: int | None = None) -> str:
         inst = self.installation or {}
         ej = quote(self._ejendom_nr(), safe="")
+        anr = inst.get("AktivNr", 1) if aktiv_nr is None else aktiv_nr
         return (
-            f"&unr={ej}&anr={inst.get('AktivNr', 1)}"
+            f"&unr={ej}&anr={anr}"
             f"&inr={inst.get('InstallationNr', 1)}"
         )
 
@@ -1014,9 +1059,13 @@ class EforsyningClient:
             and isinstance(res, dict)
             and not (isinstance(res.get("faktlini"), list) and res.get("faktlini"))
         ):
+            fallback_url = (
+                f"{self._api}api/getberegnregnskab?id={self._access}"
+                f"{self._consumer_query(aktiv_nr=0)}"
+            )
             res = await self._request(
                 "POST",
-                url,
+                fallback_url,
                 {"aktivnr": 0, "beregnetVarmeRegnskab": "faktisk"},
                 what="getberegnregnskab",
             )
@@ -1094,6 +1143,8 @@ class EforsyningClient:
         compact_mt = {k: v for k, v in monthly_temps.items() if v}
         if compact_mt:
             out["monthly_temps"] = compact_mt
+        if raw_billing is not None:
+            out["billing_checked"] = True
         if billing_summary:
             out["billing_summary"] = billing_summary
         return out

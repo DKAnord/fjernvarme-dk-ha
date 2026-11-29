@@ -1105,9 +1105,11 @@
                     <input id="efFixedYearInput" type="number" step="0.01" value="${esc(wizEfFixedYear)}" placeholder="${stdFixedTxt !== null ? `Standard ${stdFixedTxt} kr./år (valgfri)` : "f.eks. 787.5 (0 = ingen)"}" />
                     ${(suggestedFixedYear !== null && !(Number(curFixedYear) > 0)) ? `<button type="button" class="link-btn" id="useEfStdFixedYearBtn" style="align-self:flex-start;font-size:11px">↳ Brug standard (${esc(stdFixedTxt)} kr./år)</button>` : ""}
                   </div>
-                  <label class="ob-field">Årlig varme-aconto inkl. moms (kr./år — kun årsafregning 1/1–31/12)
-                    <input id="efAcontoYearInput" type="number" step="1" value="${esc(wizEfAcontoYear)}" placeholder="${backend === "eforsyning" ? (typeof stl.aconto_total_dkk === "number" && stl.aconto_total_dkk > 0 ? `Auto (${fmtInt(stl.aconto_total_dkk)} kr./år fra E|Forsyning)` : "Auto fra E|Forsyning (0 = auto)") : "f.eks. 12000 (kræver faste bidrag, 0 = skjul)"}" />
-                  </label>
+                  <div class="ob-field">
+                    <label for="efAcontoYearInput">${backend === "eforsyning" ? "Årlig varme-aconto inkl. moms (kr./år — 0 = auto fra E|Forsyning)" : "Årlig varme-aconto inkl. moms (kr./år — kun årsafregning 1/1–31/12)"}</label>
+                    <input id="efAcontoYearInput" type="number" step="1" value="${esc(wizEfAcontoYear)}" placeholder="${backend === "eforsyning" ? (typeof stl.aconto_total_dkk === "number" && stl.aconto_total_dkk > 0 ? `Auto (${fmtInt(stl.aconto_total_dkk)} kr./år fra E|Forsyning)` : "Hentes automatisk ved sync (0 = auto)") : "f.eks. 12000 (kræver faste bidrag, 0 = skjul)"}" />
+                    ${(backend === "eforsyning" && Number(curAcontoYear) > 0) ? `<button type="button" class="link-btn" id="resetEfAutoAcontoBtn" style="align-self:flex-start;font-size:11px">↳ Brug automatisk aconto fra E|Forsyning (0)</button>` : ""}
+                  </div>
                 </div>
                 <div class="tb-actions">
                   <button class="btn" id="saveTariffBtn">💾 Gem pris &amp; returkrav</button>
@@ -1596,7 +1598,11 @@
                 : "";
               const basisNote = isManualAconto
                 ? `${lang === "en" ? " · est. calendar year Jan–Dec" : " · kalenderårs-estimat 1/1–31/12"}${stl.subannual_billing_period ? ` (${lang === "en" ? "utility bills" : "værket afregner"} ${stl.subannual_billing_period})` : ""}`
-                : "";
+                : (stl.source === "eforsyning"
+                  ? (lang === "en" ? " · from E|Forsyning" : " · fra E|Forsyning")
+                  : (stl.source === "eforsyning_manual_aconto"
+                    ? (lang === "en" ? " · manual aconto" : " · manuel aconto")
+                    : ""));
               const fixedNote = stl.excludes_fixed_fees === true
                 ? ` (${lang === "en" ? "excl. fixed fees" : "ekskl. faste bidrag"})`
                 : "";
@@ -1948,6 +1954,14 @@
           });
         }
       });
+      const resetEfAutoAcontoBtn = this.shadowRoot.getElementById("resetEfAutoAcontoBtn");
+      if (resetEfAutoAcontoBtn) {
+        resetEfAutoAcontoBtn.addEventListener("click", () => {
+          this._wizEfAcontoYear = "0";
+          const inp = this.shadowRoot.getElementById("efAcontoYearInput");
+          if (inp) inp.value = "0";
+        });
+      }
       const saveTariffBtn = this.shadowRoot.getElementById("saveTariffBtn");
       if (saveTariffBtn && this._hass) {
         saveTariffBtn.addEventListener("click", () => {

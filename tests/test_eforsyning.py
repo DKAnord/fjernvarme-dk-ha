@@ -518,6 +518,24 @@ def test_auto_sync_timer_only_for_eforsyning(tmp_path: Path) -> None:
         ef.async_start_auto_sync()
         assert later.call_count == 0
 
+    # Upgraded v1.4.x cache (<26h since sync, readings present, no billing_summary/billing_checked)
+    # schedules a 15s catch-up sync so automatic aconto populates without waiting until 06:17.
+    ef.data = {"eforsyning": {"years": [2026], "readings_last_fetch": 42}}
+    with patch("kmd_easy_energy.coordinator.async_track_time_change"), patch(
+        "kmd_easy_energy.coordinator.async_call_later"
+    ) as later:
+        unsub = ef.async_start_auto_sync()
+        assert later.call_count == 1
+        assert later.call_args.args[1] == 15
+        unsub()
+
+    ef.data = {"eforsyning": {"years": [2026], "readings_last_fetch": 42, "billing_checked": True}}
+    with patch("kmd_easy_energy.coordinator.async_track_time_change"), patch(
+        "kmd_easy_energy.coordinator.async_call_later"
+    ) as later:
+        ef.async_start_auto_sync()()
+        assert later.call_count == 0
+
 
 # ---------------------------------------------------------- config / entities
 def test_utilities_json_backend_field_and_hjorring() -> None:
@@ -1443,12 +1461,61 @@ def test_parse_billing_summary_variants_and_pii_safety() -> None:
     )
     assert inverted_neutral["remaining_dkk"] == -1000.0
 
+    # 6) Arrears + upcoming (linieType 18 Restance / Ikke betalt + linieType 20)
+    dec_roll = parse_billing_summary(
+        fx.billing_response(
+            [
+                {"linieType": "12", "tekst": "Total (incl.moms)", "ialt": "5.781,45"},
+                {"linieType": "18", "tekst": "Tidl. opkrævet (incl. moms)", "ialt": "-4.770,00"},
+                {"linieType": "18", "tekst": "Restance", "ialt": "1.590,00"},
+                {"linieType": "20", "tekst": "Forventet indbetalt", "ialt": "-1.590,00"},
+                {"linieType": "12", "tekst": "Til indbetaling", "ialt": "1.011,45"},
+            ]
+        )
+    )
+    assert dec_roll["aconto_paid_dkk"] == 3180.0
+    assert dec_roll["aconto_upcoming_dkk"] == 1590.0
+    assert dec_roll["aconto_total_dkk"] == 4770.0
+    assert dec_roll["remaining_dkk"] == 1011.45
+
+    unpaid_rate = parse_billing_summary(
+        fx.billing_response(
+            [
+                {"linieType": "12", "tekst": "Total med moms", "ialt": "8.269,09"},
+                {"linieType": "18", "tekst": "Opkrævet acontorate (med moms)", "ialt": "-3.400,00"},
+                {"linieType": "18", "tekst": "Ikke betalt Acontorate", "ialt": "1.700,00"},
+                {"linieType": "20", "tekst": "Forventet indbetalt: 16-04-2023 til 31-12-2023", "ialt": "-5.100,00"},
+                {"linieType": "12", "tekst": "Årets forventede resultat", "ialt": "1.469,09"},
+            ]
+        )
+    )
+    assert unpaid_rate["aconto_paid_dkk"] == 1700.0
+    assert unpaid_rate["aconto_upcoming_dkk"] == 5100.0
+    assert unpaid_rate["aconto_total_dkk"] == 6800.0
+    assert unpaid_rate["remaining_dkk"] == 1469.09
+
+    # 7) Explicit debit/credit line with a small fee/carryover (100 kr.) is preserved
+    fee_diff = parse_billing_summary(
+        fx.billing_response(
+            [
+                {"linieType": "12", "tekst": "Total med moms", "ialt": "10.000,00"},
+                {"linieType": "18", "tekst": "Opkrævet aconto", "ialt": "-9.500,00"},
+                {"linieType": "12", "tekst": "Til indbetaling", "ialt": "600,00"},
+            ]
+        )
+    )
+    assert fee_diff["expected_total_dkk"] == 10000.0
+    assert fee_diff["aconto_total_dkk"] == 9500.0
+    assert fee_diff["remaining_dkk"] == 600.0
+
 
 @pytest.mark.asyncio
 async def test_eforsyning_billing_summary_aktivnr_fallback_and_reload(tmp_path: Path) -> None:
     calls: list[dict[str, Any]] = []
+    urls: list[str] = []
 
     def billing_route(method, url, kwargs):
+        urls.append(url)
         body = json.loads(kwargs["data"])
         calls.append(body)
         if body["aktivnr"] != 0:
@@ -1458,6 +1525,8 @@ async def test_eforsyning_billing_summary_aktivnr_fallback_and_reload(tmp_path: 
     session = fx.FakeSession({"getberegnregnskab": billing_route})
     out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
     assert [c["aktivnr"] for c in calls] == [1, 0]
+    assert "&anr=1" in urls[0] and "&anr=0" in urls[1]
+    assert out["billing_checked"] is True
     assert out["billing_summary"]["remaining_dkk"] == 1011.45
 
     # Sync triggers one reload when CAP_SETTLEMENT unlocks, and preserves on transient error
@@ -1468,6 +1537,7 @@ async def test_eforsyning_billing_summary_aktivnr_fallback_and_reload(tmp_path: 
         await coord.async_sync_eforsyning()
     hass.config_entries.async_schedule_reload.assert_called_once_with("entry-1")
     assert store.data["settlement"]["remaining_dkk"] == 1011.45
+    assert store.data["eforsyning"]["billing_checked"] is True
     assert "settlement" in store.data["capabilities"]
 
     hass.config_entries.async_schedule_reload.reset_mock()
@@ -1501,3 +1571,29 @@ async def test_eforsyning_billing_summary_aktivnr_fallback_and_reload(tmp_path: 
     assert store.data["settlement"]["early_period"] is True
     assert store.data["settlement"]["period_days_elapsed"] == 14
     assert store.data["settlement"]["period"] == "01.11.2026 - 31.10.2027"
+
+
+@pytest.mark.asyncio
+async def test_eforsyning_options_save_triggers_missing_billing_backfill(tmp_path: Path) -> None:
+    from kmd_easy_energy import _async_entry_updated, _needs_eforsyning_billing_backfill
+
+    ef, hass, entry, _ = _ef_coord(
+        tmp_path,
+        FakeStore({"eforsyning": {"years": [2026], "readings_last_fetch": 30}}),
+    )
+    ef.data = {"eforsyning": {"years": [2026], "readings_last_fetch": 30}, "backend_capabilities": []}
+    ef.started_auto_sync_signature = ef.auto_sync_signature
+    ef.registered_entity_capabilities = None
+    ef.async_request_refresh = AsyncMock()
+    ef.async_start_sync = AsyncMock()
+    hass.data = {"kmd_easy_energy": {entry.entry_id: ef}}
+
+    assert _needs_eforsyning_billing_backfill(ef) is True
+    await _async_entry_updated(hass, entry)
+    ef.async_start_sync.assert_awaited_once_with(automatic=True)
+
+    ef.async_start_sync.reset_mock()
+    ef.data["eforsyning"]["billing_checked"] = True
+    assert _needs_eforsyning_billing_backfill(ef) is False
+    await _async_entry_updated(hass, entry)
+    ef.async_start_sync.assert_not_awaited()

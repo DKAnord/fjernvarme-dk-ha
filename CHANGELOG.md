@@ -2,6 +2,13 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet & Forbedret (E|Forsyning automatisk aconto & varmeregnskab)
+- **Automatisk efterhentning af aconto efter opgradering:** Opgraderer en eksisterende E|Forsyning-installation fra `v1.4.x` (hvor dagens automatiske synkronisering kl. `06:17` allerede har kørt uden `billing_summary`), starter integrationen automatisk ét baggrunds-sync ~15 sek. efter opstart (samt efter *Gem* under indstillinger), så automatisk aconto og restbeløb vises uden manuelt klik.
+- **Håndtering af `Restance` / `Ikke betalt acontorate` & mindre gebyrer i `api/getberegnregnskab`:** Afstemmer nu `linieType 18`-restanceposter korrekt mod `linieType 20` (*Forventet indbetalt*), bevarer eksplicitte `Til indbetaling` / `Til udbetaling`-linjer ved f.eks. 100 kr. PBS-gebyr eller overført saldo (mens modstridende `Til gode`-linjer stadig afvises), udvider nøgleord for total-/resultattexter og sætter også `&anr=0` i URL-forespørgslen ved `aktivnr=0`-fallback.
+- **Tydeligere E|Forsyning auto-aconto i UI & opsætning:** Præciserer i `Konfigurer` og på kortets `⚙️`-panel, at `0` = automatisk aconto fra E|Forsyning (inkl. 1-klik knap `↳ Brug automatisk aconto fra E|Forsyning (0)` ved aktiv manuel overstyring), og viser tydeligt kilde (`· fra E|Forsyning` vs. `· manuel aconto` / `kalenderårs-estimat 1/1–31/12`) på KPI-flisen `⚖️ Restbeløb vs. aconto`.
+
 ## [1.5.1] - 2026-11-28
 
 ### Rettet & Sikret (økonomiske beregninger mod falsk "Til gode")

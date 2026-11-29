@@ -112,6 +112,14 @@ SERVICE_CONFIGURE_UTILITY_SCHEMA = vol.Schema(
 )
 
 
+def _needs_eforsyning_billing_backfill(coord: Any) -> bool:
+    """Return True if an E|Forsyning coordinator has pre-v1.5 cache lacking billing."""
+    if getattr(coord, "is_eforsyning", False) is not True:
+        return False
+    checker = getattr(coord, "needs_eforsyning_billing_backfill", None)
+    return bool(checker()) if callable(checker) else False
+
+
 def _find_utility_meta(utility_id: str | None, utility_name: str | None = None) -> dict[str, Any] | None:
     """Look up utility metadata in bundled utilities.json (run in executor)."""
     path = Path(__file__).parent / "utilities.json"
@@ -278,6 +286,8 @@ async def _async_setup_services(hass: HomeAssistant) -> None:
                 mitid_username=str(mitid_user).strip() if mitid_user else None,
                 notify_service=str(notify_svc).strip() if notify_svc is not None else None,
             )
+        elif _needs_eforsyning_billing_backfill(coord):
+            await coord.async_start_sync(automatic=True)
 
     async def handle_reset_setup(call: ServiceCall) -> None:
         entry = _pick_entry(call.data.get("entry_id"))
@@ -397,6 +407,8 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Could not refresh outdoor temperatures: %s", err)
     await coord.async_request_refresh()
+    if _needs_eforsyning_billing_backfill(coord):
+        await coord.async_start_sync(automatic=True)
     new_caps = set(coord.backend_capabilities)
     if (new_caps - prev_caps) or (CAP_SETTLEMENT in (prev_caps - new_caps)):
         hass.config_entries.async_schedule_reload(entry.entry_id)

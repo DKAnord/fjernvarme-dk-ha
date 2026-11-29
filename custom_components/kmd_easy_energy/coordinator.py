@@ -3106,13 +3106,26 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._async_run_backend_sync(automatic)
         )
 
+    def needs_eforsyning_billing_backfill(self) -> bool:
+        """Return True for upgraded E|Forsyning entries missing billing_summary."""
+        if not self.is_eforsyning:
+            return False
+        ef_meta = (self.data or {}).get("eforsyning") if isinstance(self.data, Mapping) else None
+        return bool(
+            isinstance(ef_meta, Mapping)
+            and (ef_meta.get("years") or ef_meta.get("readings_last_fetch"))
+            and not ef_meta.get("billing_summary")
+            and not ef_meta.get("billing_checked")
+        )
+
     @callback
     def async_start_auto_sync(self) -> Callable[[], None]:
         """Daily automatic sync for E|Forsyning / Watts On (no-op for KMD/MitID).
 
         Runs at the configured hour (Europe/Copenhagen HA time), quickly (~10 s)
-        on a fresh setup with no prior sync, or ~2 minutes after start-up when
-        the cached last sync is older than 26 hours.
+        on a fresh setup with no prior sync, ~15 s after upgrading an existing
+        E|Forsyning cache lacking billing_summary, or ~2 minutes after start-up
+        when the cached last sync is older than 26 hours.
         """
         self.started_auto_sync_signature = self.auto_sync_signature
         if not self.auto_sync_enabled:
@@ -3130,6 +3143,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             unsub_start = async_call_later(self.hass, 10, _daily)
         elif (dt_util.utcnow() - self.last_sync) > timedelta(hours=26):
             unsub_start = async_call_later(self.hass, 120, _daily)
+        elif self.needs_eforsyning_billing_backfill():
+            unsub_start = async_call_later(self.hass, 15, _daily)
 
         def _unsub() -> None:
             unsub_daily()

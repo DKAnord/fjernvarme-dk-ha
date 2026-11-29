@@ -40,13 +40,13 @@
       "name": "Galten Varmeværk",
       "city": "Galten",
       "portal_url": "https://minvarme.kredslob.dk/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "MitID",
       "backend": "kmd",
       "latitude": 56.159,
       "longitude": 9.917,
-      "notes": "Shares the Min Varme / Kredsløb KMD Easy Energy platform.",
+      "notes": "Shares the Min Varme / Kredsløb KMD Easy Energy platform. Bekræftet live via issues #92 (@Sgadegaard), #94 (@Anders-k91) og #97 (@RKOvlesen) med lokalt MitID (Pure-HA SRP + OIDC PKCE) og MWh/m³-måling (direct_temp_unit: false).",
       "tariffs": [
         {
           "year": 2026,
@@ -1892,6 +1892,71 @@
       ]
     },
     {
+      "id": "varmega",
+      "name": "Varmega a.m.b.a.",
+      "city": "Vejen",
+      "portal_url": "https://eforsyning.dk/varmega/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "70972368-A45E-4D20-B24F-06FD41B22863",
+      "latitude": 55.477,
+      "longitude": 9.14,
+      "notes": "E|Forsyning (bekræftet live via issue #93 af @jolesen92 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/vejen/) bekræftet live via GetVaerkSettings; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblad 2026 (gældende fra 01.01.2026, inkl. moms): forbrugsbidrag 675,00 kr./MWh (0,675 kr./kWh; Skodborgtillæg +200,00 kr./MWh = 0,875 kr./kWh i 30 år for nye kunder i Skodborg kan overstyres under ⚙️), effektbidrag privat 15,00 kr./m²/år og måleromkostninger 625,00 kr./måler/år. Returtemperaturbidrag: ±1,5 %/°C af forbrugsbidraget ift. fremløbsafhængigt 7,5 °C neutralbånd (f.eks. 30,9–38,4 °C ved 65 °C fremløb; bruger automatisk Forv_Retur fra E|Forsyning når tilgængelig).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.675,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 15.0,
+          "fixed_fee_dkk_per_year": 625.0,
+          "bonus_temp": 30.9,
+          "penalty_temp": 38.4,
+          "motivation_pct_per_k": 1.5,
+          "source": "https://varmega.dk/p/Varmega/Filer/Takstblad/Takstblad-2026-G%C3%A6ldende-fra-1.-januar-2026%281%29.pdf",
+          "source_note": "Takstblad 2026 (Varmega a.m.b.a., Vejen, gældende fra 01-01-2026): Forbrugsbidrag 540,00 kr./MWh ekskl. moms / 675,00 kr./MWh inkl. moms (0,675 kr./kWh; returvarme 337,50 kr./MWh; midlertidigt Skodborgtillæg +200,00 kr./MWh inkl. moms i 30 år for nye kunder i Skodborg = 0,875 kr./kWh). Effektbidrag privat (BBR): 12,00 ekskl. / 15,00 kr./m²/år inkl. moms. Abonnementsbidrag (måleromkostninger): 500,00 ekskl. / 625,00 kr./måler/år inkl. moms. Returtemperaturbidrag (side 5): ±1,5 %/°C af forbrugsbidraget (flow-vægtet årsgennemsnit) ift. fremløbsafhængigt 7,5 °C neutralbånd (50 °C → 35,6–43,1 °C, 60 °C → 32,3–39,8 °C, 65 °C → 30,9–38,4 °C, 70 °C → 29,7–37,2 °C, 80 °C → 27,5–35,0 °C, 81 °C → 27,3–34,8 °C)."
+        }
+      ]
+    },
+    {
+      "id": "vildbjerg-varme",
+      "name": "Vildbjerg Varme A/S",
+      "city": "Vildbjerg",
+      "portal_url": "https://eforsyning.dk/vtvvarme/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "A931B607-13BB-4306-AEB2-619B7DCEC992",
+      "latitude": 56.197,
+      "longitude": 8.768,
+      "notes": "E|Forsyning (bekræftet live via issue #95 af @maxiimusDK — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/vtvvarme/) bekræftet live via GetVaerkSettings; administreret af Vildbjerg Tekniske Værker A/S; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblade 2026 (inkl. moms): forbrugsbidrag 192,50 kr./MWh (0,1925 kr./kWh) jan–mar 2026 og 271,25 kr./MWh (0,27125 kr./kWh) fra 01.04.2026, samt 3,75 kr./m³ vandmængdepris (afkølingsincitament via m³), effektbidrag 15,00 kr./m²/år og abonnementsbidrag 1.875,00 kr./måler/år (forbrugere i Timring betaler +3.000,00 kr./år ekstra = 4.875,00 kr./år i ⚙️).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.1925,
+          "price_dkk_per_m3": 3.75,
+          "fixed_fee_dkk_per_m2_year": 15.0,
+          "fixed_fee_dkk_per_year": 1875.0,
+          "source": "https://vtv-vildbjerg.dk/p/Vildbjerg%20Tekniske%20V%C3%A6rker/Vildbjerg%20Varmev%C3%A6rk/Priser/takstblad-2026--januar-marts.pdf",
+          "source_note": "Takstblad pr. 1. januar 2026 (Vildbjerg Varme A/S, jan–mar 2026): Forbrugsbidrag 154,00 kr./MWh ekskl. moms / 192,50 kr./MWh inkl. moms (0,1925 kr./kWh) samt 3,00 ekskl. / 3,75 kr./m³ inkl. moms (afkøling afregnes via vandmængden). Faste bidrag: effektbidrag bolig/erhverv (BBR) 12,00 ekskl. / 15,00 kr./m²/år inkl. moms og abonnementsbidrag 1.500,00 ekskl. / 1.875,00 kr./måler/år inkl. moms (ekstra bidrag i Timring: +2.400,00 ekskl. / +3.000,00 kr./år inkl. moms)."
+        },
+        {
+          "year": 2026,
+          "effective_from": "2026-04-01",
+          "price_dkk_per_kwh": 0.27125,
+          "price_dkk_per_m3": 3.75,
+          "fixed_fee_dkk_per_m2_year": 15.0,
+          "fixed_fee_dkk_per_year": 1875.0,
+          "source": "https://vtv-vildbjerg.dk/p/Vildbjerg%20Tekniske%20V%C3%A6rker/Vildbjerg%20Varmev%C3%A6rk/Priser/takstblad-2026-april---december.pdf",
+          "source_note": "Takstblad pr. 1. april 2026 (Vildbjerg Varme A/S, apr–dec 2026): Forbrugsbidrag 217,00 kr./MWh ekskl. moms / 271,25 kr./MWh inkl. moms (0,27125 kr./kWh) samt 3,00 ekskl. / 3,75 kr./m³ inkl. moms (afkøling afregnes via vandmængden). Faste bidrag: effektbidrag bolig/erhverv (BBR) 12,00 ekskl. / 15,00 kr./m²/år inkl. moms og abonnementsbidrag 1.500,00 ekskl. / 1.875,00 kr./måler/år inkl. moms (ekstra bidrag i Timring: +2.400,00 ekskl. / +3.000,00 kr./år inkl. moms)."
+        }
+      ]
+    },
+    {
       "id": "aalestrup-norager-energi",
       "name": "Aalestrup-Nørager Energi a.m.b.a.",
       "city": "Aalestrup / Nørager",
@@ -3320,5 +3385,5 @@
       ]
     }
   ],
-  "last_updated": "2026-11-28"
+  "last_updated": "2026-11-29"
 }

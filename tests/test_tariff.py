@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 81
+    assert len(utilities) == 83
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 81
-    assert len({u["id"] for u in utilities}) == 81
+    assert len(with_tariffs) == len(utilities) == 83
+    assert len({u["id"] for u in utilities}) == 83
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 18, "eforsyning": 59, "wattson": 4}
+    assert backends == {"kmd": 18, "eforsyning": 61, "wattson": 4}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -2679,3 +2679,145 @@ def test_vraa_varmevaerk_confirmed_2026_and_custom_matching() -> None:
     assert r_26.motivation_pct_per_k == 1.5
     assert r_26.motivation_bonus is True
     assert r_26.motivation_dkk_per_kwh_per_k == 0.010219
+
+
+def test_galten_varmevaerk_confirmed_and_tariffs() -> None:
+    from kmd_easy_energy.tariff import load_utilities
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    galten = by_id["galten-varmevaerk"]
+    assert galten["status"] == "confirmed"
+    assert galten["tier"] == "confirmed"
+    assert galten["backend"] == "kmd"
+
+    r_26 = resolve_tariff(
+        _entry(data={"utility_id": "galten-varmevaerk"}),
+        today=date(2026, 11, 29),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "galten-varmevaerk"
+    assert r_26.price_dkk_per_kwh == 0.45
+    assert r_26.suggested_fixed_fee_dkk_per_year == 337.5
+
+    r_27 = resolve_tariff(
+        _entry(data={"utility_id": "galten-varmevaerk"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert r_27.price_dkk_per_kwh == 0.515
+    assert r_27.suggested_fixed_fee_dkk_per_year == 351.25
+
+
+def test_varmega_confirmed_2026_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    varmega = by_id["varmega"]
+    assert varmega["status"] == "confirmed"
+    assert varmega["tier"] == "confirmed"
+    assert varmega["eforsyning_supplier_id"] == "70972368-A45E-4D20-B24F-06FD41B22863"
+    assert varmega["portal_url"] == "https://eforsyning.dk/varmega/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "70972368-a45e-4d20-b24f-06fd41b22863",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "varmega"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/varmega",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "varmega"
+
+    r_26 = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/varmega/",
+            },
+        ),
+        today=date(2026, 11, 29),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "varmega"
+    assert r_26.price_dkk_per_kwh == 0.675
+    assert r_26.fixed_fee_dkk_per_m2_year == 15.0
+    assert r_26.suggested_fixed_fee_dkk_per_year == 625.0
+    assert r_26.bonus_temp == 30.9
+    assert r_26.penalty_temp == 38.4
+    assert r_26.motivation_pct_per_k == 1.5
+    assert r_26.motivation_bonus is True
+    assert r_26.motivation_dkk_per_kwh_per_k == 0.010125
+
+
+def test_vildbjerg_varme_confirmed_2026_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    vildbjerg = by_id["vildbjerg-varme"]
+    assert vildbjerg["status"] == "confirmed"
+    assert vildbjerg["tier"] == "confirmed"
+    assert vildbjerg["eforsyning_supplier_id"] == "A931B607-13BB-4306-AEB2-619B7DCEC992"
+    assert vildbjerg["portal_url"] == "https://eforsyning.dk/vtvvarme/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "a931b607-13bb-4306-aeb2-619b7dcec992",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "vildbjerg-varme"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/vtvvarme",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "vildbjerg-varme"
+
+    r_jan = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/vtvvarme/",
+            },
+        ),
+        today=date(2026, 2, 15),
+        utilities=utilities,
+    )
+    assert r_jan.utility_id == "vildbjerg-varme"
+    assert r_jan.price_dkk_per_kwh == 0.1925
+    assert r_jan.price_dkk_per_m3 == 3.75
+    assert r_jan.fixed_fee_dkk_per_m2_year == 15.0
+    assert r_jan.suggested_fixed_fee_dkk_per_year == 1875.0
+
+    r_nov = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/vtvvarme/",
+            },
+        ),
+        today=date(2026, 11, 29),
+        utilities=utilities,
+    )
+    assert r_nov.utility_id == "vildbjerg-varme"
+    assert r_nov.price_dkk_per_kwh == 0.27125
+    assert r_nov.price_dkk_per_m3 == 3.75
+    assert r_nov.fixed_fee_dkk_per_m2_year == 15.0
+    assert r_nov.suggested_fixed_fee_dkk_per_year == 1875.0

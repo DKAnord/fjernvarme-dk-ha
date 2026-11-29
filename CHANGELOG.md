@@ -2,12 +2,18 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.5.2] - 2026-11-29
+
+### Tilføjet & Bekræftet
+- **Galten Varmeværk bekræftet live ([issue #92](https://github.com/DKAnord/fjernvarme-dk-ha/issues/92), [#94](https://github.com/DKAnord/fjernvarme-dk-ha/issues/94), [#97](https://github.com/DKAnord/fjernvarme-dk-ha/issues/97), tak til `@Sgadegaard`, `@Anders-k91` og `@RKOvlesen`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** KMD Easy Energy-værk (`galten-varmevaerk`, verificeret live med lokalt MitID samt `MWh`/`m³`-måling).
+- **Varmega a.m.b.a. tilføjet og bekræftet live + 2026-takster ([issue #93](https://github.com/DKAnord/fjernvarme-dk-ha/issues/93), tak til `@jolesen92`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`varmega`, `forsyningId: 70972368-A45E-4D20-B24F-06FD41B22863`, `https://eforsyning.dk/varmega/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026-takster inkl. moms: forbrugsbidrag `0,675 kr./kWh` (`675,00 kr./MWh`), effektbidrag privat `15,00 kr./m²/år`, måleromkostninger `625,00 kr./år` samt returtemperaturbidrag `±1,5 %/°C` ift. fremløbsafhængigt `7,5 °C` neutralbånd (`30,9–38,4 °C` ved `65 °C` fremløb).
+- **Vildbjerg Varme A/S tilføjet og bekræftet live + 2026-takster ([issue #95](https://github.com/DKAnord/fjernvarme-dk-ha/issues/95), tak til `@maxiimusDK`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`vildbjerg-varme`, `forsyningId: A931B607-13BB-4306-AEB2-619B7DCEC992`, `https://eforsyning.dk/vtvvarme/`, automatisk opgradering fra `eforsyning-custom` — nu **53** live-bekræftede værker og **83/83** forudfyldte værker med officielle 2026/2027-takster) med begge officielle 2026-takstblade inkl. moms: `0,1925 kr./kWh` (`192,50 kr./MWh`) jan–mar 2026 og `0,27125 kr./kWh` (`271,25 kr./MWh`) fra `2026-04-01`, `3,75 kr./m³` vandmængdepris, effektbidrag `15,00 kr./m²/år` samt abonnementsbidrag `1.875,00 kr./år`.
 
 ### Rettet & Forbedret (E|Forsyning automatisk aconto & varmeregnskab)
 - **Automatisk efterhentning af aconto efter opgradering:** Opgraderer en eksisterende E|Forsyning-installation fra `v1.4.x` (hvor dagens automatiske synkronisering kl. `06:17` allerede har kørt uden `billing_summary`), starter integrationen automatisk ét baggrunds-sync ~15 sek. efter opstart (samt efter *Gem* under indstillinger), så automatisk aconto og restbeløb vises uden manuelt klik.
 - **Håndtering af `Restance` / `Ikke betalt acontorate` & mindre gebyrer i `api/getberegnregnskab`:** Afstemmer nu `linieType 18`-restanceposter korrekt mod `linieType 20` (*Forventet indbetalt*), bevarer eksplicitte `Til indbetaling` / `Til udbetaling`-linjer ved f.eks. 100 kr. PBS-gebyr eller overført saldo (mens modstridende `Til gode`-linjer stadig afvises), udvider nøgleord for total-/resultattexter og sætter også `&anr=0` i URL-forespørgslen ved `aktivnr=0`-fallback.
 - **Tydeligere E|Forsyning auto-aconto i UI & opsætning:** Præciserer i `Konfigurer` og på kortets `⚙️`-panel, at `0` = automatisk aconto fra E|Forsyning (inkl. 1-klik knap `↳ Brug automatisk aconto fra E|Forsyning (0)` ved aktiv manuel overstyring), og viser tydeligt kilde (`· fra E|Forsyning` vs. `· manuel aconto` / `kalenderårs-estimat 1/1–31/12`) på KPI-flisen `⚖️ Restbeløb vs. aconto`.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.5.2`.
 
 ## [1.5.1] - 2026-11-28
 

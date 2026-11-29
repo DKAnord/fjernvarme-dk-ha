@@ -564,7 +564,7 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert fh["tier"] == "confirmed"
 
     eforsyning = {u["id"] for u in data["utilities"] if u.get("backend") == "eforsyning"}
-    assert len(eforsyning) == 59
+    assert len(eforsyning) == 61
     assert "hoje-taastrup-fjernvarme" not in by_id
     assert eforsyning >= {
         "soroe-fjernvarme",
@@ -590,6 +590,8 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
         "helsinge-fjernvarme",
         "praestoe-fjernvarme",
         "vraa-varmevaerk",
+        "varmega",
+        "vildbjerg-varme",
         "gladsaxe-fjernvarme",
         "aalestrup-norager-energi",
         "greve-fjernvarme",
@@ -757,6 +759,16 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert vraa["tier"] == "confirmed"
     assert vraa["eforsyning_supplier_id"] == "84B22C9D-D752-48EF-B675-C6BCF6942D46"
     assert vraa["portal_url"] == "https://eforsyning.dk/vraa-varmevaerk/"
+    varmega = by_id["varmega"]
+    assert varmega["status"] == "confirmed"
+    assert varmega["tier"] == "confirmed"
+    assert varmega["eforsyning_supplier_id"] == "70972368-A45E-4D20-B24F-06FD41B22863"
+    assert varmega["portal_url"] == "https://eforsyning.dk/varmega/"
+    vildbjerg = by_id["vildbjerg-varme"]
+    assert vildbjerg["status"] == "confirmed"
+    assert vildbjerg["tier"] == "confirmed"
+    assert vildbjerg["eforsyning_supplier_id"] == "A931B607-13BB-4306-AEB2-619B7DCEC992"
+    assert vildbjerg["portal_url"] == "https://eforsyning.dk/vtvvarme/"
     gladsaxe = by_id["gladsaxe-fjernvarme"]
     assert gladsaxe["status"] == "confirmed"
     assert gladsaxe["tier"] == "confirmed"
@@ -791,6 +803,10 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert envafors["backend"] == "kmd"
     assert envafors["status"] == "confirmed"
     assert envafors["tier"] == "confirmed"
+    galten = by_id["galten-varmevaerk"]
+    assert galten["backend"] == "kmd"
+    assert galten["status"] == "confirmed"
+    assert galten["tier"] == "confirmed"
     for uid in eforsyning:
         u = by_id[uid]
         assert is_uuid(u["eforsyning_supplier_id"]), uid

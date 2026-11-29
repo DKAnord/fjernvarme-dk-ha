@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.5.1";
+  const VER = "1.5.2";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -77,7 +77,7 @@
 
   const UTILITIES = [
     { id: "kredslob", name: "Kredsløb", city: "Aarhus", url: "https://minvarme.kredslob.dk/", status: "confirmed" },
-    { id: "galten-varmevaerk", name: "Galten Varmeværk", city: "Galten", url: "https://minvarme.kredslob.dk/", status: "pending_test" },
+    { id: "galten-varmevaerk", name: "Galten Varmeværk", city: "Galten", url: "https://minvarme.kredslob.dk/", status: "confirmed" },
     { id: "energi-ikast", name: "Energi Ikast", city: "Ikast", url: "https://energi-ikast.dk/", status: "confirmed" },
     { id: "struer-energi", name: "Struer Energi", city: "Struer", url: "https://struerenergi.dk/selvbetjening/", status: "pending_test" },
     { id: "envafors", name: "Envafors / SK Forsyning", city: "Slagelse / Korsør", url: "https://www.envafors.dk/slagelse/selvbetjening/min-side", status: "confirmed" },
@@ -130,6 +130,8 @@
     { id: "helsinge-fjernvarme", name: "Helsinge Fjernvarme a.m.b.a.", city: "Helsinge", url: "https://eforsyning.dk/helsingefjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "praestoe-fjernvarme", name: "Præstø Fjernvarme a.m.b.a.", city: "Præstø", url: "https://eforsyning.dk/praestoe-fjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "vraa-varmevaerk", name: "Vrå Varmeværk a.m.b.a.", city: "Vrå", url: "https://eforsyning.dk/vraa-varmevaerk/", status: "confirmed", backend: "eforsyning" },
+    { id: "varmega", name: "Varmega a.m.b.a.", city: "Vejen", url: "https://eforsyning.dk/varmega/", status: "confirmed", backend: "eforsyning" },
+    { id: "vildbjerg-varme", name: "Vildbjerg Varme A/S", city: "Vildbjerg", url: "https://eforsyning.dk/vtvvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "hjorring-varmeforsyning", name: "Hjørring Varmeforsyning", city: "Hjørring", url: "https://eforsyning.dk/hjvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "aalborg-forsyning", name: "Aalborg Forsyning", city: "Aalborg", url: "https://aalborgforsyning.dk/services/forbrug/watts-on/", status: "confirmed", backend: "wattson" },
     { id: "fjernvarme-fyn", name: "Fjernvarme Fyn", city: "Odense / Fyn", url: "https://www.fjernvarmefyn.dk/spar-paa-energien/overblik/watts-on-app/", status: "confirmed", backend: "wattson" },

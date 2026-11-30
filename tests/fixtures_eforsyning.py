@@ -82,6 +82,35 @@ INSTALLATIONS = {
 YEAR_MARKER = {"aarsmaerke": 2026, "aarsmaerke_start": "01-01-2026", "aarsmaerke_slut": "31-12-2026"}
 
 
+PORTAL_URL = "https://eforsyning.dk/testvaerk/"
+SETTINGS_WITH_SITE = {**SETTINGS, "EforsyningUri": PORTAL_URL}
+# Shortened FOF script (the real one is ~1.8 kB of server-side template code).
+FOF_SCRIPT = "[+findEjendomsfaktor;101+][+iforb;-1;nej+][+findNormtal;-1+]\n{\n\"Normtal\": \"[normtal_1]\"\n}"
+# Umbraco page settings for "sammenlign-forbrug" (?alttemplate-less JSON page).
+SAMMENLIGN_PAGE = {
+    "vaerksdata": [
+        {"Alias": "menuTekst", "Value": "Sammenlign forbrug"},
+        {"Alias": "topIndhold", "Value": "<p>Grafen viser dit forbrug pr. m<sup>2</sup></p>"},
+        {"Alias": "fofScript", "Value": FOF_SCRIPT},
+    ]
+}
+# api/getnormtal answer as seen for Hadsten Varmeværk (decimal commas, MWh/m²).
+NORMTAL = {
+    "Realiseret": "0,010",
+    "Normtal": "0,092",
+    "Enhed": "MWh",
+    "Forklar1Tekst": "BBR boligareal",
+    "Forklar1Værdi": "148",
+    "Forklar1Enhed": "M2",
+    "Forklar2Tekst": "BBR erhvervsareal",
+    "Forklar2Værdi": "0",
+    "Forklar2Enhed": "M2",
+    "Forklar3Tekst": "I alt",
+    "Forklar3Værdi": "148",
+    "Forklar3Enhed": "M2",
+}
+
+
 def billing_response(lines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Synthetic api/getberegnregnskab (Beregnet varmeregnskab) payload."""
     default_lines = [

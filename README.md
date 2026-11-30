@@ -210,7 +210,7 @@ Integrationen opretter kun de entiteter, som din valgte platform og måler fakti
 <summary>Komplet oversigt over sensorer, binære sensorer, knapper og tjenester</summary>
 
 **Sensorer & kontroller pr. værk:**
-* `sensor.<værk>_overview` — ÅTD-forbrug (`kWh`) og komplette dashboard-attributter (`annual`, `monthly`, `daily`, `hourly`, `return_temp`, `cooling`, `weather`, `insights`, `forecast`, `billing`, `cost_estimate`, `capabilities`)
+* `sensor.<værk>_overview` — ÅTD-forbrug (`kWh`) og komplette dashboard-attributter (`annual`, `monthly`, `daily`, `hourly`, `return_temp`, `cooling`, `weather`, `insights`, `forecast`, `billing`, `cost_estimate`, `benchmark`, `capabilities`)
 * `sensor.<værk>_energy` — Aktuel måneds forbrug (`kWh`)
 * `sensor.<værk>_volume` — Volumen (`m³`, cirkulerende fjernvarmevand)
 * `sensor.<værk>_return_temperature` — Returtemperatur (`°C`)
@@ -223,6 +223,7 @@ Integrationen opretter kun de entiteter, som din valgte platform og måler fakti
 * `sensor.<værk>_motivation_status` / `sensor.<værk>_motivation_adjustment` — Motivationstarif (`bonus` / `neutral` / `penalty` og `DKK/kWh`)
 * `sensor.<værk>_kwh_per_hdd` — Vejrkorrigeret effektivitet (`kWh/HDD17`)
 * `sensor.<værk>_normalized_annual_energy` / `sensor.<værk>_forecast_annual_energy` — Normalårskorrigeret forbrug & årsprognose (`kWh`)
+* `sensor.<værk>_normtal_similar_properties` — *(kun E|Forsyning-værker med siden "Sammenlign forbrug")* Normtal: sidste års gennemsnitsforbrug pr. m² for lignende ejendomme i værkets område (`kWh/m²`); attributter `year`, `realiseret_kwh_per_m2` (eget forbrug pr. m², udeladt ved delår), `area_m2`, `insufficient_data` (normtal 0 = for lille datagrundlag)
 * `sensor.<værk>_last_synced` — Tidspunkt for seneste synkronisering
 * `binary_sensor.<værk>_motivation_penalty` — Slår til i gebyrzonen
 * `binary_sensor.<værk>_abnormal_consumption` — Slår til ved unormalt højt døgnforbrug for årstiden/ugedagen

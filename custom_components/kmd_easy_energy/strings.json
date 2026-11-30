@@ -262,6 +262,9 @@
       "kwh_per_hdd": {
         "name": "kWh per degree day"
       },
+      "benchmark_normtal": {
+        "name": "Normtal (similar properties)"
+      },
       "normalized_annual_energy": {
         "name": "Normalised annual energy"
       },

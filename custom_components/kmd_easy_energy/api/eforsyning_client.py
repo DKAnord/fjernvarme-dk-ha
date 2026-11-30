@@ -35,6 +35,12 @@ Protocol (as handled by kpoppel's client + euser/user support from E|Forsyning S
      POST api/getaktuelaarsmaerke?id=<access>     -> {"aarsmaerke": 2026, ...}
      POST api/getforbrug?id=<access>&unr=<EjendomNr>&anr=..&inr=..  -> ForbrugsLinjer / IaltLinje
      (uses installation's EjendomNr from FindInstallationer for euser/user)
+  6. Optional "Sammenlign forbrug" benchmark (normtal), as the SPA does it:
+     GET  <EforsyningUri>sammenlign-forbrug  (Accept: application/json, public)
+          -> {"vaerksdata": [{"Alias": "fofScript", "Value": "<FOF script>"}, ...]}
+     POST api/getnormtal?id=<access>&unr=..&anr=..&inr=..  body = the raw script (text/plain)
+          -> {"Normtal": "0,092", "Realiseret": "0,010", "Enhed": "MWh",
+              "Forklar1Tekst": "BBR boligareal", "Forklar1Værdi": "148", ...}
 """
 
 from __future__ import annotations
@@ -61,6 +67,9 @@ _TIMEOUT = aiohttp.ClientTimeout(total=20)
 _ID_CHARS = string.digits + string.ascii_uppercase
 # Values above this are treated as a missing decimal comma (seen in the wild).
 _TEMP_SANITY_MAX = 150.0
+# Umbraco page whose settings hold the server-side "FOF script" for getnormtal.
+_BENCHMARK_PAGE = "sammenlign-forbrug"
+_BENCHMARK_SCRIPT_MAX = 20000
 _MONTH_KEYS = ("Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec")
 
 
@@ -838,6 +847,93 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
     return summary
 
 
+def parse_side_data(payload: Any) -> dict[str, str]:
+    """Flatten an Umbraco page JSON (``vaerksdata`` Alias/Value list) to a dict."""
+    out: dict[str, str] = {}
+    items = payload.get("vaerksdata") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return out
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get("Alias"), str):
+            value = item.get("Value")
+            out[item["Alias"]] = "" if value is None else str(value)
+    return out
+
+
+def _parse_decimal(value: Any) -> float | None:
+    """Parse a FOF-formatted decimal ("0,092"; a plain "0.092" is also accepted)."""
+    if isinstance(value, str) and "," not in value:
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return parse_number(value)
+
+
+def parse_normtal(
+    result: Any, year: int | None = None, moved_in: date | None = None
+) -> dict[str, Any]:
+    """Normalise an api/getnormtal answer into a per-m² benchmark.
+
+    ``Normtal`` is the average consumption per m² for similar properties in
+    the utility's area (last year, ``findNormtal;-1``); ``Realiseret`` is the
+    household's own consumption per m² for the same year. ``Normtal`` 0 means
+    the data basis is too small (the portal says so) -> ``insufficient_data``.
+    ``Realiseret`` is dropped for a partial year (moved in after 1 January of
+    the benchmark year) or when it is 0. Returns {} for unusable answers.
+    """
+    if not isinstance(result, dict) or "Normtal" not in result:
+        return {}
+    unit_raw = str(result.get("Enhed") or "").strip()
+    unit_low = unit_raw.lower()
+    factor = _energy_factor(unit_raw)
+    if factor is not None:
+        key, scale, digits = "kwh_per_m2", factor, 1
+    elif unit_low in ("m3", "m³"):
+        key, scale, digits = "m3_per_m2", 1.0, 4
+    else:
+        return {}
+    normtal = _parse_decimal(result.get("Normtal"))
+    if normtal is None or normtal < 0:
+        return {}
+    realiseret = _parse_decimal(result.get("Realiseret"))
+
+    factors: list[dict[str, Any]] = []
+    total: float | None = None
+    for idx in range(1, 10):
+        label = str(result.get(f"Forklar{idx}Tekst") or "").strip()
+        val = _parse_decimal(result.get(f"Forklar{idx}Værdi"))
+        enhed = str(result.get(f"Forklar{idx}Enhed") or "m2").strip().lower()
+        if val is None or val <= 0 or enhed not in ("m2", "m²"):
+            continue
+        if label.lower() in ("i alt", "ialt"):
+            total = val
+        else:
+            factors.append({"label": label[:60], "m2": round(val, 1)})
+    # The script divides by the sum of the property factors ("I alt").
+    area = total if total is not None else sum(f["m2"] for f in factors)
+
+    out: dict[str, Any] = {
+        "year": year,
+        "unit": "kWh/m²" if key == "kwh_per_m2" else "m³/m²",
+        "source_unit": unit_raw,
+        f"normtal_{key}": round(normtal * scale, digits) if normtal > 0 else None,
+        "insufficient_data": normtal == 0,
+        "area_m2": round(area, 1) if area else None,
+    }
+    if factors:
+        out["area_factors"] = factors
+    partial = bool(moved_in and year and moved_in > date(year, 1, 1))
+    if partial:
+        out["realiseret_partial_year"] = True
+    out[f"realiseret_{key}"] = (
+        round(realiseret * scale, digits)
+        if realiseret is not None and realiseret > 0 and not partial
+        else None
+    )
+    return out
+
+
 class EforsyningClient:
     """One-sync E|Forsyning client. Credentials live only in this object."""
 
@@ -880,10 +976,19 @@ class EforsyningClient:
         }
 
     async def _request(
-        self, method: str, url: str, body: dict[str, Any] | None = None, what: str = ""
+        self,
+        method: str,
+        url: str,
+        body: dict[str, Any] | None = None,
+        what: str = "",
+        text_body: str | None = None,
     ) -> Any:
         kwargs: dict[str, Any] = {"headers": self._headers(), "timeout": _TIMEOUT}
-        if body is not None:
+        if text_body is not None:
+            # Angular posts a string body as-is with Content-Type text/plain.
+            kwargs["headers"]["Content-Type"] = "text/plain; charset=utf-8"
+            kwargs["data"] = text_body.encode("utf-8")
+        elif body is not None:
             # Same wire format as the reference client: JSON text, no Content-Type.
             kwargs["data"] = json.dumps(body).encode("utf-8")
             kwargs["skip_auto_headers"] = ("Content-Type",)
@@ -1071,6 +1176,38 @@ class EforsyningClient:
             )
         return res if isinstance(res, dict) else {}
 
+    async def async_get_benchmark_script(self) -> str | None:
+        """Public Umbraco settings of the "Sammenlign forbrug" page -> FOF script.
+
+        None when the utility has no such page/script (not an error).
+        """
+        site = normalize_eforsyning_url(str(self.vaerk_settings.get("EforsyningUri") or ""))
+        if not site:
+            return None
+        data = await self._request(
+            "GET", f"{site.rstrip('/')}/{_BENCHMARK_PAGE}", what=_BENCHMARK_PAGE
+        )
+        script = parse_side_data(data).get("fofScript", "").strip()
+        if not script or len(script) > _BENCHMARK_SCRIPT_MAX:
+            return None
+        return script
+
+    async def async_get_benchmark(self, year: int | None = None) -> dict[str, Any]:
+        """Normtal benchmark ({} = utility offers none).
+
+        Transport errors and unusable answers raise EforsyningError so the
+        caller can keep the previously cached benchmark.
+        """
+        script = await self.async_get_benchmark_script()
+        if script is None:
+            return {}
+        url = f"{self._api}api/getnormtal?id={self._access}{self._consumer_query()}"
+        res = await self._request("POST", url, what="getnormtal", text_body=script)
+        parsed = parse_normtal(res, year=year, moved_in=self.moved_in)
+        if not parsed:
+            raise EforsyningError("E|Forsyning getnormtal: ukendt svar")
+        return parsed
+
     async def async_fetch(self, today: date, years_back: int = 1) -> dict[str, Any]:
         """Login and fetch daily readings for the current (+ previous) billing year."""
         await self.async_login()
@@ -1127,6 +1264,17 @@ class EforsyningClient:
             raw_billing = None
         if raw_billing is not None:
             billing_summary = parse_billing_summary(raw_billing)
+        # Optional benchmark: never allowed to break the sync. Key absent = not
+        # checked (keep the cached value); {} = checked, utility offers none.
+        benchmark: dict[str, Any] | None
+        try:
+            benchmark = await self.async_get_benchmark(year=latest - 1)
+        except EforsyningError as err:
+            _LOGGER.debug("E|Forsyning benchmark (normtal) not available: %s", err)
+            benchmark = None
+        except Exception as err:  # noqa: BLE001 - fail-soft; type only (URLs hold the token)
+            _LOGGER.debug("E|Forsyning benchmark (normtal) failed: %s", type(err).__name__)
+            benchmark = None
         inst = self.installation or {}
         out: dict[str, Any] = {
             "readings": readings,
@@ -1147,4 +1295,6 @@ class EforsyningClient:
             out["billing_checked"] = True
         if billing_summary:
             out["billing_summary"] = billing_summary
+        if benchmark is not None:
+            out["benchmark"] = benchmark
         return out

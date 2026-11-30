@@ -28,8 +28,10 @@ from kmd_easy_energy.api.eforsyning_client import (
     parse_billing_summary,
     parse_eforsyning_directory,
     parse_monthly_temperatures,
+    parse_normtal,
     parse_number,
     parse_readings,
+    parse_side_data,
     parse_umbraco_suppliers,
     response_has_lines,
 )
@@ -1622,3 +1624,183 @@ async def test_eforsyning_options_save_triggers_missing_billing_backfill(tmp_pat
     assert _needs_eforsyning_billing_backfill(ef) is False
     await _async_entry_updated(hass, entry)
     ef.async_start_sync.assert_not_awaited()
+
+
+# ------------------------------------------------------- benchmark (normtal)
+def _benchmark_routes(**overrides):
+    routes = {
+        "GetVaerkSettings": fx.SETTINGS_WITH_SITE,
+        "sammenlign-forbrug": fx.SAMMENLIGN_PAGE,
+        "getnormtal": fx.NORMTAL,
+    }
+    routes.update(overrides)
+    return routes
+
+
+def test_parse_side_data_flattens_vaerksdata() -> None:
+    side = parse_side_data(fx.SAMMENLIGN_PAGE)
+    assert side["fofScript"] == fx.FOF_SCRIPT
+    assert side["menuTekst"] == "Sammenlign forbrug"
+    assert parse_side_data({"vaerksdata": [{"Alias": "x", "Value": None}, "junk"]}) == {"x": ""}
+    assert parse_side_data(None) == {} and parse_side_data({"vaerksdata": "nope"}) == {}
+
+
+def test_parse_normtal_hadsten_example() -> None:
+    bm = parse_normtal(fx.NORMTAL, year=2025, moved_in=date(2019, 6, 1))
+    assert bm["normtal_kwh_per_m2"] == 92.0
+    assert bm["realiseret_kwh_per_m2"] == 10.0
+    assert bm["area_m2"] == 148.0
+    assert bm["year"] == 2025
+    assert bm["unit"] == "kWh/m²" and bm["source_unit"] == "MWh"
+    assert bm["insufficient_data"] is False
+    assert bm["area_factors"] == [{"label": "BBR boligareal", "m2": 148.0}]
+    assert "realiseret_partial_year" not in bm
+
+
+def test_parse_normtal_partial_year_zero_normtal_and_bad_answers() -> None:
+    # Moved in during the benchmark year: the household figure is not comparable.
+    partial = parse_normtal(fx.NORMTAL, year=2025, moved_in=date(2025, 4, 1))
+    assert partial["realiseret_kwh_per_m2"] is None
+    assert partial["realiseret_partial_year"] is True
+    assert partial["normtal_kwh_per_m2"] == 92.0
+    # Normtal 0 -> the portal says the data basis is too small.
+    zero = parse_normtal({**fx.NORMTAL, "Normtal": "0,000", "Realiseret": "0,000"}, year=2025)
+    assert zero["insufficient_data"] is True
+    assert zero["normtal_kwh_per_m2"] is None and zero["realiseret_kwh_per_m2"] is None
+    # A dot decimal (no comma) is a decimal, not a thousands separator.
+    assert parse_normtal({**fx.NORMTAL, "Normtal": "0.092"})["normtal_kwh_per_m2"] == 92.0
+    # GJ and m³ units.
+    gj = parse_normtal({**fx.NORMTAL, "Enhed": "GJ", "Normtal": "0,36"})
+    assert gj["normtal_kwh_per_m2"] == 100.0
+    m3 = parse_normtal({**fx.NORMTAL, "Enhed": "m3", "Normtal": "1,25"})
+    assert m3["normtal_m3_per_m2"] == 1.25 and m3["unit"] == "m³/m²"
+    assert "normtal_kwh_per_m2" not in m3
+    # No "I alt" line: sum of the m² factors.
+    no_total = {k: v for k, v in fx.NORMTAL.items() if not k.startswith("Forklar3")}
+    no_total["Forklar2Værdi"] = "20"
+    assert parse_normtal(no_total)["area_m2"] == 168.0
+    for bad in (None, {}, {"response": "fejl"}, {**fx.NORMTAL, "Enhed": "kr"}, {**fx.NORMTAL, "Normtal": "x"}):
+        assert parse_normtal(bad) == {}
+
+
+@pytest.mark.asyncio
+async def test_fetch_benchmark_posts_raw_script_and_exposes_normtal(caplog) -> None:
+    session = fx.FakeSession(_benchmark_routes())
+    out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
+    bm = out["benchmark"]
+    assert bm["normtal_kwh_per_m2"] == 92.0 and bm["year"] == 2025
+    assert bm["realiseret_kwh_per_m2"] == 10.0 and bm["area_m2"] == 148.0
+    assert out["readings"]  # the normal sync data is unaffected
+
+    page = [c for c in session.calls if "sammenlign-forbrug" in c["url"]]
+    assert [c["url"] for c in page] == [f"{fx.PORTAL_URL}sammenlign-forbrug"]
+    assert page[0]["method"] == "GET" and ACCESS not in page[0]["url"]
+    assert page[0]["headers"]["Accept"] == "application/json"
+
+    post = [c for c in session.calls if "getnormtal" in c["url"]]
+    assert len(post) == 1 and post[0]["method"] == "POST"
+    assert post[0]["url"] == f"{fx.APP_SERVER}api/getnormtal?id={ACCESS}&unr={fx.USERNAME}&anr=1&inr=1"
+    assert post[0]["data"] == fx.FOF_SCRIPT.encode("utf-8")
+    assert post[0]["headers"]["Content-Type"].startswith("text/plain")
+    assert "skip_auto_headers" not in post[0]
+    assert ACCESS not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"sammenlign-forbrug": (404, {})},
+        {"sammenlign-forbrug": ValueError("html, not json")},
+        {"getnormtal": (500, {})},
+        {"getnormtal": (401, {})},
+        {"getnormtal": ValueError("not json")},
+        {"getnormtal": {"response": "FOF-fejl"}},
+        {"getnormtal": lambda *_: 1 / 0},
+    ],
+)
+async def test_benchmark_errors_never_break_the_sync(overrides, caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    session = fx.FakeSession(_benchmark_routes(**overrides))
+    out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
+    assert "benchmark" not in out  # not checked -> keep cached value
+    assert out["readings"] and out["years"] == [2026]
+    assert ACCESS not in caplog.text and fx.PASSWORD not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_benchmark_absent_when_utility_has_no_script_or_site() -> None:
+    no_script = {"vaerksdata": [{"Alias": "menuTekst", "Value": "Sammenlign forbrug"}]}
+    session = fx.FakeSession(_benchmark_routes(**{"sammenlign-forbrug": no_script}))
+    out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
+    assert out["benchmark"] == {}  # checked: the utility offers none
+    assert not [c for c in session.calls if "getnormtal" in c["url"]]
+
+    for uri in (None, "http://eforsyning.dk/x/", "https://127.0.0.1/x/"):
+        settings = {**fx.SETTINGS, "EforsyningUri": uri}
+        session = fx.FakeSession(_benchmark_routes(GetVaerkSettings=settings))
+        out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
+        assert out["benchmark"] == {}
+        assert not [c for c in session.calls if "sammenlign" in c["url"] or "getnormtal" in c["url"]]
+
+
+def test_mapping_keeps_benchmark_until_a_fetch_says_otherwise() -> None:
+    bm = parse_normtal(fx.NORMTAL, year=2025)
+    state = apply_eforsyning_data({}, {**_readings(), "benchmark": bm}, date(2026, 11, 5))
+    assert state["benchmark"]["normtal_kwh_per_m2"] == 92.0
+    state = apply_eforsyning_data(state, _readings(), date(2026, 11, 6))  # not checked
+    assert state["benchmark"]["normtal_kwh_per_m2"] == 92.0
+    state = apply_eforsyning_data(state, {**_readings(), "benchmark": {}}, date(2026, 11, 7))
+    assert "benchmark" not in state
+
+
+@pytest.mark.asyncio
+async def test_eforsyning_sync_benchmark_sensor_capability_and_overview(tmp_path: Path) -> None:
+    from kmd_easy_energy.sensor import KMDBenchmarkSensor, KMDOverviewSensor, sensors_for
+
+    out = await _client(fx.FakeSession(_benchmark_routes())).async_fetch(
+        date(2026, 11, 5), years_back=0
+    )
+    coord, hass, entry, store = _ef_coord(tmp_path, FakeStore({}))
+    with patch("kmd_easy_energy.coordinator.EforsyningClient.async_fetch", AsyncMock(return_value=out)), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=date(2026, 11, 5)
+    ), patch("kmd_easy_energy.coordinator.async_get_clientsession"):
+        await coord.async_sync_eforsyning()
+    saved = store.data
+    assert saved["benchmark"]["normtal_kwh_per_m2"] == 92.0
+    assert "benchmark" in saved["capabilities"] and "benchmark" in saved["backend_capabilities"]
+    hass.config_entries.async_schedule_reload.assert_called_once_with("entry-1")
+    assert fx.USERNAME not in json.dumps(saved["benchmark"], ensure_ascii=False)
+
+    coord.data = saved
+    names = {type(s).__name__ for s in sensors_for(coord, entry)}
+    assert "KMDBenchmarkSensor" in names
+    sensor = KMDBenchmarkSensor(coord, entry)
+    assert sensor.native_value == 92.0
+    assert sensor.native_unit_of_measurement == "kWh/m²"
+    assert sensor.unique_id == f"{entry.entry_id}_benchmark_normtal"
+    assert sensor.extra_state_attributes == {
+        "year": 2025,
+        "realiseret_kwh_per_m2": 10.0,
+        "area_m2": 148.0,
+        "insufficient_data": False,
+    }
+    coord.sync_reminder = MagicMock(return_value={})
+    overview = KMDOverviewSensor(coord, entry).extra_state_attributes
+    assert overview["benchmark"]["normtal_kwh_per_m2"] == 92.0
+    assert overview["benchmark"]["year"] == 2025
+
+
+def test_benchmark_sensor_only_for_eforsyning_with_data(tmp_path: Path) -> None:
+    from kmd_easy_energy.capabilities import entity_capabilities
+
+    assert "benchmark" not in entity_capabilities("eforsyning", None)
+    assert "benchmark" in entity_capabilities("eforsyning", ["benchmark"])
+    assert "benchmark" not in entity_capabilities("kmd", ["benchmark"])
+    assert "benchmark" not in entity_capabilities("wattson", ["benchmark"])
+    coord, _, _, _ = _ef_coord(tmp_path)
+    insufficient = {"benchmark": {"year": 2025, "insufficient_data": True, "normtal_kwh_per_m2": None}}
+    assert "benchmark" in (coord._detected_capabilities_for(insufficient) or [])
+    assert coord._detected_capabilities_for({"benchmark": {}}) is None

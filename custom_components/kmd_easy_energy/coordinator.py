@@ -96,7 +96,13 @@ from .const import (
     SYNC_BACKFILL_MONTHS,
     UPDATE_INTERVAL,
 )
-from .capabilities import CAP_SETTLEMENT, effective_capabilities, entity_capabilities
+from .capabilities import (
+    CAP_BENCHMARK,
+    CAP_SETTLEMENT,
+    effective_capabilities,
+    entity_capabilities,
+    has_benchmark,
+)
 from .eforsyning_mapping import apply_eforsyning_data
 from .wattson_mapping import apply_wattson_data
 from .webtools_mapping import apply_webtools_data
@@ -1100,6 +1106,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rem = stl.get("remaining_dkk") if isinstance(stl, Mapping) else None
             if isinstance(rem, (int, float)) and not isinstance(rem, bool):
                 detected.add(CAP_SETTLEMENT)
+            if has_benchmark(src):
+                detected.add(CAP_BENCHMARK)
         return sorted(detected) if detected else None
 
     @property

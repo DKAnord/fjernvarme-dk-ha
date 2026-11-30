@@ -262,6 +262,9 @@
       "kwh_per_hdd": {
         "name": "kWh pr. graddag"
       },
+      "benchmark_normtal": {
+        "name": "Normtal (lignende ejendomme)"
+      },
       "normalized_annual_energy": {
         "name": "Normalår-korrigeret årsforbrug"
       },

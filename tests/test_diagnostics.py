@@ -140,4 +140,5 @@ def test_diagnostics_summarizes_eforsyning_billing_summary() -> None:
         "years": [2026],
         "readings_last_fetch": 10,
         "has_billing_summary": True,
+        "has_benchmark": False,
     }

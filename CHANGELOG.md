@@ -14,6 +14,9 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
   - **Ny `cooling`-capability, sensor & kortvisning:** Når en Webtools-portal rapporterer `penaltyType: "Cooling"` / afkølingssensor (`none@celcius`), oprettes **`sensor.<værk>_cooling` (`Afkøling (ΔT)`)**, og både `custom:kmd-easy-energy-card` og `custom:dansk-forbrug-card` viser dedikeret KPI, månedssøjlegraf mod forsyningens målinterval samt indsigt — strengt adskilt fra `return_temperature`, fordi *højere* `ΔT` er bedre.
 - **Frederiksberg Forsyning 2027-takst:** Tilføjet officielle 2027-priser pr. `2027-01-01` inkl. moms (`0,61716 kr./kWh` / `617,16 kr./MWh`, fast arealbidrag `27,50 kr./m²/år`, dårlig afkølingstillæg `+0,00531 kr./kWh/°C` over `50 °C`).
 
+### Rettet
+- **Kortets returtemperatur-indstillinger bevarer automatisk `Forv_Retur`-kurve ([issue #70](https://github.com/DKAnord/fjernvarme-dk-ha/issues/70), tak til `@simonruds-sandcraft`):** Indstillingspanelet (`⚙️`) på E|Forsyning / ikke-MitID værker forudfylder og fastfryser ikke længere automatiske `Forv_Retur`- eller dynamiske fremløbsgrænser, når der gemmes varmepris, faste bidrag eller boligareal; nulstilling til `0` nulstiller nu både `bonus_temp` og `penalty_temp`, og ved aktiv manuel overstyring vises en 1-klik knap `↳ Brug automatisk forventet retur`.
+
 ## [1.5.2] - 2026-11-29
 
 ### Tilføjet & Bekræftet

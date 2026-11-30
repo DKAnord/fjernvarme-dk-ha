@@ -1031,4 +1031,81 @@ assert.ok(dfCoolHtml.includes("pill pill-btn pill-bad"), "below-target cooling r
 assert.ok(dfCoolHtml.includes("Afkøling (ΔT):"), "DanskForbrugCard insights show Cooling ΔT line");
 assert.ok(!dfCoolHtml.includes("🎯 Retur"), "DanskForbrugCard does not mix Retur into Cooling portal");
 
+// 31) E|Forsyning auto expected return temp is NOT frozen on unrelated save, and 0-reset clears both bonus_temp & penalty_temp (#70)
+calls = [];
+const efAutoRetCard = render(Object.assign({}, EF_ATTRS, {
+  utility: "Hornslet Fjernvarme A.m.b.a.",
+  utility_id: "hornslet-fjernvarme",
+  bonus_temp: 35,
+  penalty_temp: 35,
+  expected_return_temp: 35,
+  expected_return_auto: true,
+  return_temp: {
+    annual: { "2026": 36.0 },
+    monthly_2026: { Jan: 40.3, Jul: 33.3 },
+    expected_monthly_2026: { Jan: 33.0, Jul: 39.0 },
+  },
+}), calls);
+efAutoRetCard.shadowRoot.getElementById("openSetupBtn").listeners.click();
+const efAutoRetHtml = efAutoRetCard.shadowRoot.innerHTML;
+assert.ok(efAutoRetHtml.includes('id="efBonusInput"') && efAutoRetHtml.includes('placeholder="Auto (35,0 °C fra E|Forsyning)"'), "auto mode shows dynamic E|Forsyning placeholder");
+assert.strictEqual(efAutoRetCard.shadowRoot.getElementById("efBonusInput").value, "", "auto mode leaves efBonusInput empty");
+assert.ok(efAutoRetHtml.includes('id="efBonusInput" type="number" step="0.5" value=""'), "auto mode renders empty value attribute on efBonusInput");
+assert.strictEqual(efAutoRetCard.shadowRoot.getElementById("resetEfAutoRetBtn"), null, "auto mode hides resetEfAutoRetBtn");
+efAutoRetCard.shadowRoot.getElementById("efAreaM2Input").value = "170";
+efAutoRetCard.shadowRoot.getElementById("saveTariffBtn").listeners.click();
+let autoSavePayload = calls.pop()[2];
+assert.strictEqual(autoSavePayload.heated_area_m2, 170, "saves heated_area_m2");
+assert.strictEqual(autoSavePayload.bonus_temp, undefined, "does not freeze bonus_temp when unchanged in auto mode");
+assert.strictEqual(autoSavePayload.penalty_temp, undefined, "does not freeze penalty_temp when unchanged in auto mode");
+
+calls = [];
+const efOverrideRetCard = render(Object.assign({}, EF_ATTRS, {
+  utility: "Hornslet Fjernvarme A.m.b.a.",
+  utility_id: "hornslet-fjernvarme",
+  bonus_temp: 35.2,
+  penalty_temp: 40,
+  expected_return_temp: 35,
+  expected_return_auto: false,
+  return_temp: {
+    annual: { "2026": 36.0 },
+    monthly_2026: { Jan: 40.3, Jul: 33.3 },
+    expected_monthly_2026: { Jan: 33.0, Jul: 39.0 },
+  },
+}), calls);
+efOverrideRetCard.shadowRoot.getElementById("openSetupBtn").listeners.click();
+const efOverrideHtml = efOverrideRetCard.shadowRoot.innerHTML;
+assert.ok(efOverrideHtml.includes('id="efBonusInput" type="number" step="0.5" value="35.2"'), "override mode shows saved bonus_temp");
+assert.ok(efOverrideHtml.includes('id="efPenaltyInput" type="number" step="0.5" value="40"'), "override mode shows saved penalty_temp");
+assert.ok(efOverrideHtml.includes('id="resetEfAutoRetBtn"'), "override mode shows 1-click auto reset button");
+
+// Saving unrelated field while pre-filled override values are untouched must not re-send them
+efOverrideRetCard.shadowRoot.getElementById("efBonusInput").value = "35.2";
+efOverrideRetCard.shadowRoot.getElementById("efPenaltyInput").value = "40";
+efOverrideRetCard.shadowRoot.getElementById("efAreaM2Input").value = "175";
+efOverrideRetCard.shadowRoot.getElementById("saveTariffBtn").listeners.click();
+let overrideUnchangedPayload = calls.pop()[2];
+assert.strictEqual(overrideUnchangedPayload.heated_area_m2, 175);
+assert.strictEqual(overrideUnchangedPayload.bonus_temp, undefined, "does not re-send untouched bonus_temp");
+assert.strictEqual(overrideUnchangedPayload.penalty_temp, undefined, "does not re-send untouched penalty_temp");
+
+// 1-click reset button sends both bonus_temp: 0 and penalty_temp: 0
+efOverrideRetCard.shadowRoot.getElementById("openSetupBtn").listeners.click();
+efOverrideRetCard.shadowRoot.getElementById("resetEfAutoRetBtn").listeners.click();
+assert.strictEqual(efOverrideRetCard.shadowRoot.getElementById("efBonusInput").value, "0");
+assert.strictEqual(efOverrideRetCard.shadowRoot.getElementById("efPenaltyInput").value, "0");
+efOverrideRetCard.shadowRoot.getElementById("saveTariffBtn").listeners.click();
+let resetBtnPayload = calls.pop()[2];
+assert.strictEqual(resetBtnPayload.bonus_temp, 0, "1-click reset sends bonus_temp: 0");
+assert.strictEqual(resetBtnPayload.penalty_temp, 0, "1-click reset sends penalty_temp: 0");
+
+// Manually typing 0 in both fields when allowBonus === true sends both bonus_temp: 0 and penalty_temp: 0
+efOverrideRetCard.shadowRoot.getElementById("openSetupBtn").listeners.click();
+efOverrideRetCard.shadowRoot.getElementById("efBonusInput").value = "0";
+efOverrideRetCard.shadowRoot.getElementById("efPenaltyInput").value = "0";
+efOverrideRetCard.shadowRoot.getElementById("saveTariffBtn").listeners.click();
+let manualZeroPayload = calls.pop()[2];
+assert.strictEqual(manualZeroPayload.bonus_temp, 0, "manual 0 sends bonus_temp: 0");
+assert.strictEqual(manualZeroPayload.penalty_temp, 0, "manual 0 sends penalty_temp: 0");
+
 console.log("card_capabilities.test.js: OK");

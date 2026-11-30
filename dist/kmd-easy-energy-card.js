@@ -1072,8 +1072,11 @@
       const wizFixedYear = this._wizFixedYear ?? (curFixedYear !== "" && curFixedYear !== null ? curFixedYear : "");
       const wizAcontoYear = this._wizAcontoYear ?? (curAcontoYear !== "" && curAcontoYear !== null ? curAcontoYear : "");
       const wizEfPrice = this._wizEfPrice ?? wizPrice;
-      const wizEfBonus = this._wizEfBonus ?? (allowBonus ? (efExpectedRt !== null ? efExpectedRt : bonusT) : "");
-      const wizEfPenalty = this._wizEfPenalty ?? (allowBonus && singleReturnTarget ? "" : penaltyT);
+      const autoExpectedRt = a.expected_return_auto !== false && (efExpectedRt !== null || hasDynamicCurve);
+      const defaultEfBonus = autoExpectedRt ? "" : (allowBonus ? bonusT : "");
+      const defaultEfPenalty = autoExpectedRt ? "" : (allowBonus && singleReturnTarget ? "" : penaltyT);
+      const wizEfBonus = this._wizEfBonus ?? defaultEfBonus;
+      const wizEfPenalty = this._wizEfPenalty ?? defaultEfPenalty;
       const wizEfMotivPct = this._wizEfMotivPct ?? wizMotivPct;
       const wizEfForward = this._wizEfForward ?? (fwdSrc === "manual" && fwdTemp !== null ? fwdTemp : "");
       const wizEfFixedM2 = this._wizEfFixedM2 ?? wizFixedM2;
@@ -1157,9 +1160,11 @@
                   <label class="ob-field">Motivation (% pr. °C)
                     <input id="efMotivPctInput" type="number" step="0.1" value="${esc(wizEfMotivPct)}" placeholder="f.eks. 1" />
                   </label>
-                  <label class="ob-field">Forventet retur / Bonus (°C)
-                    <input id="efBonusInput" type="number" step="0.5" value="${esc(wizEfBonus)}" placeholder="${backend === "eforsyning" ? "Auto fra E|Forsyning" : "f.eks. 37"}" />
-                  </label>
+                  <div class="ob-field">
+                    <label for="efBonusInput">Forventet retur / Bonus (°C)</label>
+                    <input id="efBonusInput" type="number" step="0.5" value="${esc(wizEfBonus)}" placeholder="${autoExpectedRt && efExpectedRt !== null ? `Auto (${fmtDec(efExpectedRt, 1)} °C fra ${backend === "eforsyning" ? "E|Forsyning" : "fremløb"})` : (backend === "eforsyning" ? "Auto fra E|Forsyning" : "f.eks. 37")}" />
+                    ${(a.expected_return_auto === false && (efExpectedRt !== null || hasDynamicCurve)) ? `<button type="button" class="link-btn" id="resetEfAutoRetBtn" style="align-self:flex-start;font-size:11px">↳ Brug automatisk forventet retur (${backend === "eforsyning" ? "E|Forsyning" : "fremløb"}, 0)</button>` : ""}
+                  </div>
                   <label class="ob-field">Gebyrgrænse (°C, tom = samme)
                     <input id="efPenaltyInput" type="number" step="0.5" value="${esc(wizEfPenalty)}" placeholder="${allowBonus ? "Samme som forventet retur" : "Auto fra fremløb"}" />
                   </label>
@@ -2070,6 +2075,17 @@
           if (inp) inp.value = "0";
         });
       }
+      const resetEfAutoRetBtn = this.shadowRoot.getElementById("resetEfAutoRetBtn");
+      if (resetEfAutoRetBtn) {
+        resetEfAutoRetBtn.addEventListener("click", () => {
+          this._wizEfBonus = "0";
+          this._wizEfPenalty = "0";
+          const bInp = this.shadowRoot.getElementById("efBonusInput");
+          if (bInp) bInp.value = "0";
+          const pInp = this.shadowRoot.getElementById("efPenaltyInput");
+          if (pInp) pInp.value = "0";
+        });
+      }
       const saveTariffBtn = this.shadowRoot.getElementById("saveTariffBtn");
       if (saveTariffBtn && this._hass) {
         saveTariffBtn.addEventListener("click", () => {
@@ -2080,13 +2096,21 @@
           if (priceVal !== null) payload.price_dkk_per_kwh = priceVal;
           const motivVal = numOrNull("efMotivPctInput");
           if (motivVal !== null) payload.motivation_pct_per_k = motivVal;
-          const bonusVal = numOrNull("efBonusInput");
+          const bonusEl = this.shadowRoot.getElementById("efBonusInput");
+          const penaltyEl = this.shadowRoot.getElementById("efPenaltyInput");
+          const bonusChanged = this._wizEfBonus !== undefined || (bonusEl && String(bonusEl.value ?? "").trim() !== String(defaultEfBonus));
+          const penaltyChanged = this._wizEfPenalty !== undefined || (penaltyEl && String(penaltyEl.value ?? "").trim() !== String(defaultEfPenalty));
+          const bonusVal = bonusChanged ? numOrNull("efBonusInput") : null;
+          const penaltyVal = penaltyChanged ? numOrNull("efPenaltyInput") : null;
           if (bonusVal !== null) payload.bonus_temp = bonusVal;
-          const penaltyVal = numOrNull("efPenaltyInput");
-          if (penaltyVal !== null && (penaltyVal > 0 || !allowBonus)) {
+          if (penaltyVal !== null && penaltyVal > 0) {
             payload.penalty_temp = penaltyVal;
-          } else if (bonusVal !== null && bonusVal > 0) {
+          } else if (bonusVal !== null && bonusVal > 0 && allowBonus) {
             payload.penalty_temp = bonusVal;
+          } else if (penaltyVal === 0) {
+            payload.penalty_temp = 0;
+          } else if (bonusVal === 0 && (a.expected_return_auto === false || singleReturnTarget)) {
+            payload.penalty_temp = 0;
           }
           const fwdVal = numOrNull("efForwardInput");
           if (fwdVal !== null) payload.forward_temp = fwdVal;
@@ -2098,6 +2122,8 @@
           if (fixedYearVal !== null) payload.fixed_fee_dkk_per_year = fixedYearVal;
           const acontoYearVal = numOrNull("efAcontoYearInput");
           if (acontoYearVal !== null) payload.aconto_dkk_per_year = acontoYearVal;
+          this._wizEfBonus = undefined;
+          this._wizEfPenalty = undefined;
           this._setupOpen = false;
           this._hass.callService("kmd_easy_energy", "configure_utility", payload);
           this._render();

@@ -942,4 +942,93 @@ assert.ok(
   "shows English vs. budget and settlement period on Forecast KPI"
 );
 
+// 24) KMD EnergyKey / Webtools 3 (Frederiksberg): cooling ΔT KPI/chart/insight + auth label + DanskForbrugCard pill
+const wtHtml = render({
+  utility: "Frederiksberg Forsyning",
+  utility_id: "frederiksberg-forsyning",
+  portal_url: "https://webtools.frb-forsyning.dk/",
+  backend: "webtools",
+  data_source: "KMD EnergyKey / Webtools",
+  capabilities: ["auto_sync", "cooling", "cost", "daily", "forecast", "hourly", "monthly"],
+  annual: { "2026": 11200 },
+  monthly: { "2026": { Jan: 2100, Feb: 1850, Mar: 1500, Nov: 1400 } },
+  daily: { month: "Nov 2026", total: 1400, days: { "1": 45, "2": 48, "3": 50 } },
+  hourly: { kwh: Array(24).fill(1.9), days_averaged: 14, period: "nov-2026 MTD (14 dage)" },
+  forecast: { expected_kwh: 11200, budget_kwh: 12400, period: "01.01.2026 - 01.11.2026" },
+  cooling: {
+    latest: 20.1,
+    latest_date: "2026-11-18",
+    annual: { "2026": 20.1 },
+    monthly_2026: { Jan: 22.0, Feb: 21.5, Mar: 20.8, Nov: 19.6 },
+    low_limit: 26,
+    high_limit: 36,
+    penalty_type: "Cooling",
+    period: "01.01.2026 - 01.11.2026",
+  },
+  return_temp: {},
+  cost_estimate: { effective_price_dkk_per_kwh: 0.62426, ytd_dkk: 6992, current_month_dkk: 874 },
+}, []).shadowRoot.innerHTML;
+assert.ok(wtHtml.includes('data-kpi="cooling"'), "renders dedicated Cooling ΔT KPI");
+assert.ok(wtHtml.includes("❄️ Afkøling 2026") && wtHtml.includes("20,1 °C"), "renders cooling value in Danish");
+assert.ok(wtHtml.includes("Under mål (26–36 °C) · ΔT"), "renders cooling below-target warning subtitle");
+assert.ok(wtHtml.includes('data-section="cooling"'), "renders cooling monthly SVG panel");
+assert.ok(wtHtml.includes('data-section="ins-cooling"'), "renders cooling insight card");
+assert.ok(!wtHtml.includes('data-section="return-temp"'), "never renders return-temp chart on cooling-only portal");
+assert.ok(!wtHtml.includes("🌡️ Returtemperatur"), "never labels cooling ΔT as Returtemperatur");
+assert.ok(!wtHtml.includes('id="mitidFlowBtn"'), "Webtools does not show MitID flow");
+const wtUnsyncedHtml = render({
+  utility: "Frederiksberg Forsyning",
+  utility_id: "frederiksberg-forsyning",
+  portal_url: "https://webtools.frb-forsyning.dk/",
+  backend: "webtools",
+  data_source: "KMD EnergyKey / Webtools",
+  capabilities: ["auto_sync"],
+  annual: {},
+  monthly: {},
+  daily: {},
+}, []).shadowRoot.innerHTML;
+assert.ok(wtUnsyncedHtml.includes("Login med brugernavn og adgangskode fra Webtools (ingen MitID)"), "renders Webtools auth explainer before first sync");
+
+const DanskForbrugCard = defined["dansk-forbrug-card"];
+assert.ok(DanskForbrugCard, "dansk-forbrug-card registered");
+const dfCool = new DanskForbrugCard();
+dfCool.setConfig({
+  heat_entity: "sensor.frb_overview",
+  language: "da",
+});
+dfCool.hass = {
+  user: { id: "u1", is_admin: true },
+  states: {
+    "sensor.frb_overview": {
+      entity_id: "sensor.frb_overview",
+      state: "11200",
+      attributes: {
+        utility: "Frederiksberg Forsyning",
+        utility_id: "frederiksberg-forsyning",
+        backend: "webtools",
+        data_source: "KMD EnergyKey / Webtools",
+        capabilities: ["auto_sync", "cooling", "cost", "daily", "forecast", "hourly", "monthly"],
+        annual: { "2026": 11200 },
+        daily: { days: { "1": 45, "2": 48 }, latest_date: "2026-11-18", latest_complete: true },
+        cooling: {
+          latest: 20.1,
+          annual: { "2026": 20.1 },
+          low_limit: 26,
+          high_limit: 36,
+        },
+        return_temp: {},
+        forecast: { expected_kwh: 11200, budget_kwh: 12400 },
+        cost_estimate: { effective_price_dkk_per_kwh: 0.62426, ytd_dkk: 6992, current_month_kwh: 1400, current_month_dkk: 874 },
+      },
+    },
+  },
+  callWS: async () => ({}),
+  callService: async () => {},
+};
+const dfCoolHtml = dfCool.shadowRoot.innerHTML;
+assert.ok(dfCoolHtml.includes("❄️ Afkøling 20,1 °C"), "DanskForbrugCard header shows cooling pill");
+assert.ok(dfCoolHtml.includes("pill pill-btn pill-bad"), "below-target cooling renders red pill");
+assert.ok(dfCoolHtml.includes("Afkøling (ΔT):"), "DanskForbrugCard insights show Cooling ΔT line");
+assert.ok(!dfCoolHtml.includes("🎯 Retur"), "DanskForbrugCard does not mix Retur into Cooling portal");
+
 console.log("card_capabilities.test.js: OK");

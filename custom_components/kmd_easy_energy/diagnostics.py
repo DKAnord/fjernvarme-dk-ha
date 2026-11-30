@@ -80,6 +80,16 @@ TO_REDACT = {
     "id_token",
     "code",
     "code_verifier",
+    # Webtools 3 credentials / identifiers
+    "webtools_username",
+    "webtools_password",
+    "webtools_item_id",
+    "webtools_session_id",
+    "sessionId",
+    "Session-Id",
+    "userId",
+    "dataSerieId",
+    "wt3SessionId",
 }
 
 
@@ -150,6 +160,20 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
             )
         }
         if data.get("wattson")
+        else None,
+        "webtools": {
+            k: (data.get("webtools") or {}).get(k)
+            for k in (
+                "energy_unit",
+                "penalty_type",
+                "views_found",
+                "daily_rows_last_fetch",
+                "hourly_points_stored",
+                "requests_last_sync",
+                "detected",
+            )
+        }
+        if data.get("webtools")
         else None,
         "location": data.get("location"),
         "last_sync": data.get("last_sync"),

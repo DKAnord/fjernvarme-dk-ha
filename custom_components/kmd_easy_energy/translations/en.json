@@ -101,6 +101,36 @@
           "wattson_redirect_url": "Address starting with msauth://",
           "wattson_refresh_token": "Advanced: refresh token (instead of the address)"
         }
+      },
+      "webtools": {
+        "title": "Webtools login ({utility_name})",
+        "description": "Status: {status_badge}\nPortal: {portal_url}\n\nLog in with the **username** and **password** you created on the utility's Webtools portal (e.g. webtools.frb-forsyning.dk). No MitID is used and the integration syncs automatically every day. Credentials are stored only in Home Assistant, never logged and redacted in diagnostics.",
+        "data": {
+          "webtools_username": "Username",
+          "webtools_password": "Password",
+          "portal_url": "Portal URL",
+          "location_name": "City / Location label"
+        },
+        "data_description": {
+          "webtools_username": "The username you created on the Webtools self-service portal.",
+          "webtools_password": "Your Webtools password (stored only in Home Assistant)."
+        }
+      },
+      "webtools_meter": {
+        "title": "Choose heat meter",
+        "description": "Your Webtools account has multiple district heating meters. Choose the one this entry should show.",
+        "data": {
+          "webtools_item_id": "Heat meter"
+        }
+      },
+      "reconfigure_webtools": {
+        "title": "Update Webtools login ({utility_name})",
+        "description": "Update username, password or portal URL. Leave the password empty to keep the stored one.",
+        "data": {
+          "webtools_username": "Username",
+          "webtools_password": "Password (empty = keep)",
+          "portal_url": "Portal URL"
+        }
       }
     },
     "abort": {
@@ -123,7 +153,12 @@
       "wattson_token_rejected": "Watts On rejected this refresh token.",
       "wattson_cannot_connect": "Could not connect to Watts On. Try again later.",
       "wattson_no_heat_meter": "The Watts On account has no heat meter (only water/electricity). Add your heat meter in the Watts On app first.",
-      "wattson_wrong_account": "This is a different Watts On account than the one this entry was set up with."
+      "wattson_wrong_account": "This is a different Watts On account than the one this entry was set up with.",
+      "webtools_missing": "Enter both username and password.",
+      "webtools_invalid_auth": "Webtools rejected the username or password.",
+      "webtools_cannot_connect": "Could not connect to the Webtools portal (check the URL and network).",
+      "webtools_no_heat_meter": "No district heating meter was found on this Webtools account.",
+      "webtools_portal_required": "Enter a valid portal URL (e.g. webtools.frb-forsyning.dk)."
     }
   },
   "options": {
@@ -150,7 +185,7 @@
           "aconto_dkk_per_year": "Annual advance payment / aconto incl. VAT (DKK/year, optional, 0 = from E|Forsyning / hide)",
           "normal_hdd_year": "Normal-year HDD17 (0 = 3100 estimate)",
           "sync_reminder": "Soft weekend reminder (shown Sat/Sun if not synced Thu–Sat)",
-          "auto_sync": "Automatic daily sync (E|Forsyning / Watts On)",
+          "auto_sync": "Automatic daily sync (E|Forsyning / Watts On / Webtools)",
           "auto_sync_hour": "Automatic sync time (hour 0–23)",
           "wattson_energy_unit": "Watts On: energy unit (auto = meter metadata/heuristic)",
           "wattson_endpoint": "Watts On: advanced endpoint template (empty = automatic, e.g. heating/api/consumptions/DEVICE_ID)",
@@ -161,7 +196,7 @@
           "outdoor_temp_entity": "Your own outdoor thermometer (temperature sensor with long-term statistics, state_class measurement). Daily means are read locally from the recorder. Days from before the sensor existed fall back to Open-Meteo. Leave empty to use Open-Meteo only.",
           "latitude": "Leave empty to use the Home Assistant home location (Settings → System → General). Only fill in to use another place for Open-Meteo. The utility's location is only used if Home Assistant has no home location.",
           "longitude": "Fill in together with latitude, or leave both empty.",
-          "aconto_dkk_per_year": "On E|Forsyning, both advance payments (aconto) and expected settlement balance are fetched automatically from the utility's calculated heating statement — leave at 0. Only enter your annual heating aconto manually on KMD / Watts On with full-year billing (1 Jan–31 Dec), or to override E|Forsyning. Manual aconto requires all fixed fees (area/capacity fee and any meter subscription) to be filled in first; quarterly or monthly billed utilities (e.g. Kredsløb, Frederikshavn) have no annual aconto settlement.",
+          "aconto_dkk_per_year": "On E|Forsyning, both advance payments (aconto) and expected settlement balance are fetched automatically from the utility's calculated heating statement — leave at 0. Only enter your annual heating aconto manually on KMD / Watts On / Webtools with full-year billing (1 Jan–31 Dec), or to override E|Forsyning. Manual aconto requires all fixed fees (area/capacity fee and any meter subscription) to be filled in first; quarterly or monthly billed utilities (e.g. Kredsløb, Frederikshavn) have no annual aconto settlement.",
           "kmd_supply": "If Min Forsyning has several customer relationships (e.g. electricity and district heating + water), choose Heat (Varme). The list appears after the first sync. Electricity (E17) is never selected automatically."
         }
       }
@@ -185,6 +220,9 @@
       },
       "return_temperature": {
         "name": "Return temperature"
+      },
+      "cooling": {
+        "name": "Cooling (ΔT)"
       },
       "balance": {
         "name": "Balance"

@@ -18,7 +18,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .capabilities import CAP_BILLING, CAP_COST, CAP_SETTLEMENT, CAP_TEMPERATURES, CAP_VOLUME
+from .capabilities import (
+    CAP_BILLING,
+    CAP_COOLING,
+    CAP_COST,
+    CAP_SETTLEMENT,
+    CAP_TEMPERATURES,
+    CAP_VOLUME,
+)
 from .coordinator import KMDEasyEnergyCoordinator
 from .insights import DK_TZ
 
@@ -49,6 +56,7 @@ async def async_setup_entry(
 SENSOR_CAPABILITY: dict[str, str] = {
     "KMDVolumeSensor": CAP_VOLUME,
     "KMDReturnTempSensor": CAP_TEMPERATURES,
+    "KMDCoolingSensor": CAP_COOLING,
     "KMDBalanceSensor": CAP_BILLING,
     "KMDSettlementSensor": CAP_SETTLEMENT,
     "KMDMotivationStatusSensor": CAP_TEMPERATURES,
@@ -70,6 +78,7 @@ def sensors_for(coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> li
         KMDEnergySensor,
         KMDVolumeSensor,
         KMDReturnTempSensor,
+        KMDCoolingSensor,
         KMDBalanceSensor,
         KMDSettlementSensor,
         KMDHDDSensor,
@@ -145,6 +154,10 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "temp_source",
             "wattson",
             "wattson_hours",
+            "cooling",
+            "daily_cooling",
+            "webtools",
+            "webtools_hours",
             "cost_estimate",
             "monthly_dkk",
         }
@@ -256,6 +269,7 @@ class KMDOverviewSensor(KMDBaseSensor):
             "daily": data.get("daily") or {},
             "hourly": data.get("hourly") or {},
             "return_temp": data.get("return_temp") or {},
+            "cooling": data.get("cooling") or {},
             "weather": data.get("weather") or {},
             "temp_source": data.get("temp_source"),
             "outdoor_temp": _outdoor_attr(data.get("outdoor_temp")),
@@ -357,6 +371,45 @@ class KMDReturnTempSensor(KMDBaseSensor):
         rt_ann = (data.get("return_temp") or {}).get("annual") or {}
         yr_s = str(dt_util.now().year)
         return rt_ann.get(yr_s)
+
+
+class KMDCoolingSensor(KMDBaseSensor):
+    """Cooling (ΔT) in °C for Webtools 3 portals with Cooling penalty type."""
+
+    _attr_translation_key = "cooling"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_cooling"
+
+    @property
+    def native_value(self) -> float | None:
+        cool = (self.coordinator.data or {}).get("cooling") or {}
+        latest = cool.get("latest")
+        if isinstance(latest, (int, float)) and not isinstance(latest, bool) and latest > 0:
+            return round(float(latest), 1)
+        ann = cool.get("annual") or {}
+        yr_s = str(dt_util.now().year)
+        val = ann.get(yr_s)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+            return round(float(val), 1)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        cool = (self.coordinator.data or {}).get("cooling") or {}
+        return {
+            "annual": cool.get("annual") or {},
+            "latest_date": cool.get("latest_date"),
+            "low_limit": cool.get("low_limit"),
+            "high_limit": cool.get("high_limit"),
+            "period": cool.get("period"),
+            "penalty_type": cool.get("penalty_type"),
+        }
 
 
 class KMDBalanceSensor(KMDBaseSensor):

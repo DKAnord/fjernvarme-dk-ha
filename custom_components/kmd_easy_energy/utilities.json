@@ -368,14 +368,19 @@
       "id": "frederiksberg-forsyning",
       "name": "Frederiksberg Forsyning",
       "city": "Frederiksberg",
-      "portal_url": "https://www.frb-forsyning.dk/selvbetjening/",
+      "portal_url": "https://webtools.frb-forsyning.dk/",
+      "portal_aliases": [
+        "https://webtools.frb-forsyning.dk",
+        "https://www.frb-forsyning.dk/selvbetjening/",
+        "https://frb-forsyning.dk/selvbetjening"
+      ],
       "status": "pending_test",
       "tier": "verified_portal",
-      "auth_method": "MitID",
-      "backend": "kmd",
+      "auth_method": "Brugernavn og adgangskode (Webtools)",
+      "backend": "webtools",
       "latitude": 55.679,
       "longitude": 12.534,
-      "notes": "KMD Min Forsyning 2 (OIDC discovery bekræftet live mod mf 0991000). Afventer 1. brugertest med MitID.",
+      "notes": "KMD EnergyKey / Webtools 3 (webtools.frb-forsyning.dk — brugernavn og adgangskode uden MitID; leverer dags-/timeforbrug, budget og afkøling). Afventer 1. live-test i integrationen.",
       "tariffs": [
         {
           "year": 2026,
@@ -389,6 +394,19 @@
           "penalty_temp": 50.0,
           "source": "https://www.frb-forsyning.dk/priser/varme",
           "source_note": "Priser for varme 2026 (Frederiksberg Fjernvarme, inkl. moms): Variabel takst 624,26 kr./MWh (0,62426 kr./kWh). Fast arealbidrag: 26,25 kr./m²/år inkl. moms. Afkølingstillæg (kun straf): +5,31 kr./MWh/°C inkl. moms (+0,00531 kr./kWh/°C) ved returtemperatur over 50 °C."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.61716,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 27.5,
+          "motivation_dkk_per_kwh_per_k": 0.00531,
+          "motivation_bonus": false,
+          "bonus_temp": 0.0,
+          "penalty_temp": 50.0,
+          "source": "https://www.frb-forsyning.dk/priser/varme",
+          "source_note": "Fjernvarme 2027 pr. 2027-01-01 (Frederiksberg Forsyning, inkl. moms): Vægtet årspris 617,16 kr./MWh (0,61716 kr./kWh). Fast afgift pr. m² etageareal: 27,50 kr./m²/år inkl. moms. Dårlig afkøling pr. °C pr. MWh over 50 °C: 5,31 kr./MWh/°C (0,00531 kr./kWh/°C)."
         }
       ]
     },

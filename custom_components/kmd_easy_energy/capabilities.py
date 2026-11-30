@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .const import BACKEND_EFORSYNING, BACKEND_KMD, BACKEND_WATTSON
+from .const import BACKEND_EFORSYNING, BACKEND_KMD, BACKEND_WATTSON, BACKEND_WEBTOOLS
 
 CAP_HOURLY = "hourly"
 CAP_DAILY = "daily"
 CAP_MONTHLY = "monthly"
 CAP_TEMPERATURES = "temperatures"
+CAP_COOLING = "cooling"
 CAP_VOLUME = "volume"
 CAP_COST = "cost"
 CAP_BILLING = "billing"
@@ -72,6 +73,24 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
             CAP_AUTO_SYNC,
         }
     ),
+    # KMD EnergyKey / Webtools 3: daily/hourly consumption + budget forecast +
+    # cooling (ΔT) or return temp depending on portal; optional capabilities
+    # appear once detected so unsupported sensors are never created.
+    BACKEND_WEBTOOLS: frozenset(
+        {
+            CAP_HOURLY,
+            CAP_DAILY,
+            CAP_MONTHLY,
+            CAP_TEMPERATURES,
+            CAP_COOLING,
+            CAP_VOLUME,
+            CAP_COST,
+            CAP_SETTLEMENT,
+            CAP_FORECAST,
+            CAP_REMINDER,
+            CAP_AUTO_SYNC,
+        }
+    ),
 }
 
 # Capabilities that a backend may or may not deliver: their entities are only
@@ -80,6 +99,9 @@ DETECTED_CAPABILITIES: dict[str, frozenset[str]] = {
     BACKEND_KMD: frozenset({CAP_SETTLEMENT}),
     BACKEND_EFORSYNING: frozenset({CAP_SETTLEMENT}),
     BACKEND_WATTSON: frozenset({CAP_HOURLY, CAP_TEMPERATURES, CAP_VOLUME, CAP_SETTLEMENT}),
+    BACKEND_WEBTOOLS: frozenset(
+        {CAP_HOURLY, CAP_TEMPERATURES, CAP_COOLING, CAP_VOLUME, CAP_FORECAST, CAP_SETTLEMENT}
+    ),
 }
 
 _DATA_CAPS = (
@@ -87,6 +109,7 @@ _DATA_CAPS = (
     CAP_DAILY,
     CAP_MONTHLY,
     CAP_TEMPERATURES,
+    CAP_COOLING,
     CAP_VOLUME,
     CAP_COST,
     CAP_BILLING,
@@ -151,6 +174,18 @@ def _has_return_temp(state: dict[str, Any]) -> bool:
     return isinstance(latest_rt, (int, float)) and not isinstance(latest_rt, bool) and float(latest_rt) > 0
 
 
+def _has_cooling(state: dict[str, Any]) -> bool:
+    cool = state.get("cooling")
+    if not isinstance(cool, dict):
+        return False
+    if _has_positive_num(cool.get("annual")) or _has_positive_num(cool.get("latest")):
+        return True
+    for key, val in cool.items():
+        if str(key).startswith("monthly_") and _has_positive_num(val):
+            return True
+    return False
+
+
 def data_capabilities(state: dict[str, Any] | None) -> set[str]:
     """Data capabilities actually present in a coordinator state/cache."""
     s = state or {}
@@ -163,6 +198,8 @@ def data_capabilities(state: dict[str, Any] | None) -> set[str]:
         caps.add(CAP_MONTHLY)
     if _has_return_temp(s):
         caps.add(CAP_TEMPERATURES)
+    if _has_cooling(s):
+        caps.add(CAP_COOLING)
     if (
         _has(s.get("hourly_m3"))
         or _has(s.get("daily_m3_history"))

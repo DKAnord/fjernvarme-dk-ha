@@ -86,7 +86,7 @@
     { id: "beof", name: "Bornholms Energi & Forsyning", city: "Bornholm", url: "https://minforsyning.beof.dk/", status: "confirmed" },
     { id: "kalundborg-forsyning", name: "Kalundborg Forsyning", city: "Kalundborg", url: "https://kalfor.dk/selvbetjening/min-forsyning", status: "confirmed" },
     { id: "albertslund-forsyning", name: "Albertslund Forsyning", city: "Albertslund", url: "https://forsyning.albertslund.dk/selvbetjening", status: "confirmed" },
-    { id: "frederiksberg-forsyning", name: "Frederiksberg Forsyning", city: "Frederiksberg", url: "https://www.frb-forsyning.dk/selvbetjening/", status: "pending_test" },
+    { id: "frederiksberg-forsyning", name: "Frederiksberg Forsyning", city: "Frederiksberg", url: "https://webtools.frb-forsyning.dk/", status: "pending_test", backend: "webtools" },
     { id: "silkeborg-forsyning", name: "Silkeborg Forsyning", city: "Silkeborg", url: "https://www.silkeborgforsyning.dk/selvbetjening/", status: "confirmed" },
     { id: "bronderslev-forsyning", name: "Brønderslev Forsyning", city: "Brønderslev", url: "https://www.bronderslevforsyning.dk/", status: "confirmed" },
     { id: "lolland-forsyning", name: "Lolland Forsyning", city: "Nakskov / Lolland", url: "https://lollandforsyning.dk/kunde/varme/", status: "pending_test" },
@@ -150,6 +150,7 @@
       never_synced: "Ikke synkroniseret endnu",
       kpi_ytd: "🔥 Forbrug",
       kpi_ret: "🌡️ Returtemperatur",
+      kpi_cool: "❄️ Afkøling",
       kpi_fc: "📉 Prognose",
       kpi_bill: "💳 Regninger",
       kpi_stl: "⚖️ Restbeløb vs. aconto",
@@ -169,6 +170,7 @@
       never_synced: "Not synced yet",
       kpi_ytd: "🔥 Consumption",
       kpi_ret: "🌡️ Return temp",
+      kpi_cool: "❄️ Cooling",
       kpi_fc: "📉 Forecast",
       kpi_bill: "💳 Billing",
       kpi_stl: "⚖️ Balance vs. aconto",
@@ -405,7 +407,7 @@
       const syncSt = statusEnt ? (hass?.states?.[statusEnt]?.state || "") : "";
       const capsSig = Array.isArray(st?.attributes?.capabilities) ? st.attributes.capabilities.join(",") : "";
       const sig = st
-        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
+        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.cooling?.latest ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
         : "none";
       if (sig === this._lastSig) return;
       this._lastSig = sig;
@@ -553,6 +555,59 @@
         });
       }
       return `<svg viewBox="0 0 ${W} ${H}" class="svg">${grid}${bars}${expLine}</svg>`;
+    }
+
+    _renderCoolingSvg(coolMonthly, lowLimit, highLimit, curYr, isEn = false) {
+      const W = 540, H = 225, pad = { l: 42, r: 14, t: 28, b: 32 };
+      const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+      const barVals = MONTHS.map((m) => coolMonthly?.[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+      const limits = [lowLimit, highLimit].filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+      const allVals = [...barVals, ...limits];
+      const minY = Math.min(10, allVals.length ? Math.floor(Math.min(...allVals) - 2) : 10);
+      const maxY = Math.max(40, allVals.length ? Math.ceil(Math.max(...allVals) + 3) : 40);
+      const yPos = (v) => pad.t + ch - ((v - minY) / Math.max(1, maxY - minY)) * ch;
+      const xStep = cw / 12;
+
+      let grid = "";
+      const refVals = [15, 25, 35, ...limits].filter((v, i, a) => Number.isFinite(v) && v > 0 && a.indexOf(v) === i);
+      refVals.forEach((tv) => {
+        const y = yPos(tv);
+        const isLow = lowLimit !== null && tv === lowLimit;
+        const isHigh = highLimit !== null && tv === highLimit;
+        const col = isLow ? "#ef4444" : (isHigh ? "#22c55e" : "rgba(148,163,184,0.22)");
+        const dash = (isLow || isHigh) ? "5,4" : "3,3";
+        const sw = (isLow || isHigh) ? "1.6" : "1";
+        const cls = isLow ? "ax-penalty" : (isHigh ? "ax-bonus" : "ax");
+        grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="${col}" stroke-width="${sw}" stroke-dasharray="${dash}"/>`;
+        grid += `<text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" class="${cls}">${tv}°</text>`;
+      });
+
+      let bars = "";
+      MONTHS.forEach((m, i) => {
+        const cx = pad.l + xStep * (i + 0.5);
+        const v = coolMonthly?.[m];
+        if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+          const y = yPos(Math.min(maxY, Math.max(minY, v)));
+          let col = "#22c55e";
+          let statusTxt = isEn ? "OK" : "OK";
+          if (lowLimit !== null && v < lowLimit) {
+            col = "#ef4444";
+            statusTxt = isEn ? `Below target (<${lowLimit} °C)` : `Under mål (<${lowLimit} °C)`;
+          } else if (highLimit !== null && v < highLimit && lowLimit !== null) {
+            col = "#f59e0b";
+            statusTxt = isEn ? `In target (${lowLimit}–${highLimit} °C)` : `I mål (${lowLimit}–${highLimit} °C)`;
+          } else if (highLimit !== null && v >= highLimit) {
+            col = "#22c55e";
+            statusTxt = isEn ? `Strong cooling (≥${highLimit} °C)` : `God afkøling (≥${highLimit} °C)`;
+          }
+          const bw = Math.min(24, xStep * 0.58);
+          const tip = `${m} ${curYr}: ${fmtDec(v)} °C · ${statusTxt}`;
+          bars += `<rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(2, pad.t + ch - y)}" rx="5" fill="${col}" fill-opacity="0.88" tabindex="0" data-tip="${esc(tip)}"/>`;
+          bars += `<text x="${cx}" y="${y - 7}" text-anchor="middle" class="val val-sm">${fmtDec(v)}</text>`;
+        }
+        bars += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${m}</text>`;
+      });
+      return `<svg viewBox="0 0 ${W} ${H}" class="svg">${grid}${bars}</svg>`;
     }
 
     _renderHourlyAvgSvg(hourly, bonusT, peakInfo) {
@@ -831,10 +886,12 @@
       const has = (c) => (capList ? capList.includes(c) : true);
       const backend = a.backend || "kmd";
       const hasMitid = capList ? capList.includes("mitid") : backend === "kmd";
-      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On" }[backend] || "KMD Easy Energy");
+      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On", webtools: "KMD EnergyKey / Webtools" }[backend] || "KMD Easy Energy");
       const loginHow = backend === "wattson"
         ? "Login med din Watts On-konto (browser-login, din adgangskode gemmes ikke)"
-        : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode";
+        : (backend === "webtools"
+          ? "Login med brugernavn og adgangskode fra Webtools (ingen MitID)"
+          : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode");
       const rawStateNum = st && st.state !== "unknown" && st.state !== "unavailable" && st.state !== "" && st.state !== null && st.state !== undefined
         ? Number(st.state)
         : NaN;
@@ -848,6 +905,16 @@
       const rtCur = (Number.isFinite(rtAnnVal) && rtAnnVal > 0)
         ? rtAnnVal
         : (rtMList.length ? rtMList.reduce((s, v) => s + v, 0) / rtMList.length : 0);
+      const coolObj = a.cooling || {};
+      const coolA = coolObj.annual || {};
+      const coolM = coolObj[`monthly_${curYr}`] || coolObj.monthly_2026 || {};
+      const coolMList = MONTHS.map((m) => coolM[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+      const coolAnnVal = Number(coolA[String(curYr)] ?? coolA["2026"] ?? coolObj.latest ?? 0);
+      const coolCur = (Number.isFinite(coolAnnVal) && coolAnnVal > 0)
+        ? coolAnnVal
+        : (coolMList.length ? coolMList.reduce((s, v) => s + v, 0) / coolMList.length : 0);
+      const coolLow = (typeof coolObj.low_limit === "number" && Number.isFinite(coolObj.low_limit) && coolObj.low_limit > 0) ? coolObj.low_limit : null;
+      const coolHigh = (typeof coolObj.high_limit === "number" && Number.isFinite(coolObj.high_limit) && coolObj.high_limit > 0) ? coolObj.high_limit : null;
       const expK = Number(fc.expected_kwh ?? 0);
       const budK = Number(fc.budget_kwh ?? 0);
       const fcPct = budK > 0 ? Math.round(((expK - budK) / budK) * 100) : 0;
@@ -899,7 +966,7 @@
       const normPortal = (u) => String(u || "").trim().replace(/\/+$/, "").toLowerCase();
       const rawUtilId = this._selectedUtilId || cfg.utility_id || a.utility_id || "kredslob";
       const rawPortalUrl = cfg.portal_url || a.portal_url || "";
-      const portalMatch = (rawUtilId === "eforsyning-custom" || rawUtilId === "custom") && rawPortalUrl
+      const portalMatch = (rawUtilId === "eforsyning-custom" || rawUtilId === "webtools-custom" || rawUtilId === "custom") && rawPortalUrl
         ? UTILITIES.find((u) => u.url && normPortal(u.url) === normPortal(rawPortalUrl))
         : null;
       const activeUtilId = portalMatch ? portalMatch.id : rawUtilId;
@@ -959,17 +1026,19 @@
 
       const showYtdKpi = yCur > 0 || (typeof annCurRaw === "number" && Number.isFinite(annCurRaw) && annCurRaw >= 0);
       const showReturnTempKpi = has("temperatures") && rtCur > 0;
+      const showCoolingKpi = has("cooling") && !showReturnTempKpi && coolCur > 0;
       const showForecastKpi = has("forecast") && Number.isFinite(expK) && expK > 0;
       const billTotalRaw = bl[`total_${curYr}_kr`] ?? bl.total_2026_kr;
       const hasBillTotal = typeof billTotalRaw === "number" && Number.isFinite(billTotalRaw);
       const hasSaldo = typeof bl.saldo_kr === "number" && Number.isFinite(bl.saldo_kr);
       const showBillingKpi = has("billing") && (hasBillTotal || hasSaldo);
       const hasSettlementKpi = has("settlement") && typeof stl.remaining_dkk === "number" && Number.isFinite(stl.remaining_dkk);
-      const showKpisRow = showYtdKpi || showReturnTempKpi || showForecastKpi || showBillingKpi || hasSettlementKpi;
+      const showKpisRow = showYtdKpi || showReturnTempKpi || showCoolingKpi || showForecastKpi || showBillingKpi || hasSettlementKpi;
 
       const showMonthlyChart = has("monthly") && MONTHS.some((m) => typeof mCur[m] === "number" || typeof mPrev[m] === "number");
       const mCurHasTemp = MONTHS.some((_, i) => typeof (wx.monthly_temp || {})[`${curYr}-${String(i + 1).padStart(2, "0")}`] === "number");
       const showReturnTempChart = has("temperatures") && rtMList.length > 0;
+      const showCoolingChart = has("cooling") && !showReturnTempChart && coolMList.length > 0;
       const showHourlyChart = has("hourly") && hasHourlyKwh;
       const dailyCleanEntries = has("daily") ? this._cleanDailyEntries(dy) : [];
       const showDailyChart = has("daily") && dailyCleanEntries.length > 0;
@@ -979,7 +1048,7 @@
       const dailyYmPrefix = (dy?.latest_date || new Date().toISOString().slice(0, 7)).slice(0, 7);
       const dCurHasTemp = dailyCleanEntries.some(([d]) => typeof (wx.daily_temp || {})[`${dailyYmPrefix}-${String(d).padStart(2, "0")}`] === "number");
 
-      const chartCount = [showMonthlyChart, showReturnTempChart, showHourlyChart, showMtdYtdChart, showDailyChart].filter(Boolean).length;
+      const chartCount = [showMonthlyChart, showReturnTempChart, showCoolingChart, showHourlyChart, showMtdYtdChart, showDailyChart].filter(Boolean).length;
       const isDesktopWide = this._isDesktopWide();
       this._lastDesktopWide = isDesktopWide;
       const wideDaily = chartCount % 2 === 1 && isDesktopWide;
@@ -987,8 +1056,9 @@
       const showInsTempCorr = ins.temp_r2_pct != null || ins.baseload_kwh_mo != null;
       const showInsHourly = showHourlyChart;
       const showInsReturnTemp = showReturnTempKpi;
+      const showInsCooling = showCoolingKpi;
       const showInsHdd = hddEntries.length > 0;
-      const showInsightsPanel = showInsTempCorr || showInsHourly || showInsReturnTemp || showInsHdd;
+      const showInsightsPanel = showInsTempCorr || showInsHourly || showInsReturnTemp || showInsCooling || showInsHdd;
 
       const wizPortalUrl = this._wizPortalUrl ?? activePortalUrl;
       const wizLocation = this._wizLocation ?? locName;
@@ -1566,6 +1636,26 @@
               <div class="k-val ${!allowBonus ? (rtCur <= penaltyT ? "good" : "bad") : (rtCur < bonusT ? "good" : (rtCur <= penaltyT ? "warn" : "bad"))}">${fmtDec(rtCur)} °C</div>
               <div class="k-sub">${!allowBonus ? `${rtCur <= penaltyT ? `🟢 OK (≤${penaltyT} °C)` : `+${fmtDec(rtCur - penaltyT)} °C over krav (${penaltyT} °C)`}${fwdTemp !== null ? ` · frem ${fmtDec(fwdTemp)} °C` : ""}` : (singleReturnTarget ? (rtCur < bonusT ? `🟢 Under krav (<${bonusT} °C)` : (rtCur > penaltyT ? `+${fmtDec(rtCur - penaltyT)} °C over krav (${penaltyT} °C)` : `På forventet retur (${bonusT} °C)`)) : (rtCur < bonusT ? `🟢 Bonus-zone (<${bonusT} °C)` : `${fmtDec(rtCur - bonusT)} °C til bonus (<${bonusT} °C)`))}</div>
             </div>` : ""}
+            ${showCoolingKpi ? (() => {
+              const coolCls = (coolLow !== null && coolCur < coolLow)
+                ? "bad"
+                : (coolHigh !== null ? (coolCur >= coolHigh ? "good" : "warn") : "good");
+              const coolRange = (coolLow !== null && coolHigh !== null)
+                ? `${fmtInt(coolLow)}–${fmtInt(coolHigh)} °C`
+                : (coolLow !== null ? `≥${fmtInt(coolLow)} °C` : "");
+              const coolSub = (coolLow !== null && coolCur < coolLow)
+                ? (isEn ? `Under target (${coolRange}) · ΔT` : `Under mål (${coolRange}) · ΔT`)
+                : (coolRange
+                  ? (coolHigh !== null && coolCur >= coolHigh
+                    ? (isEn ? `🟢 Strong cooling (≥${fmtInt(coolHigh)} °C)` : `🟢 God afkøling (≥${fmtInt(coolHigh)} °C)`)
+                    : (isEn ? `🟡 In target (${coolRange})` : `🟡 I mål (${coolRange})`))
+                  : (isEn ? "Average cooling (ΔT)" : "Gennemsnitlig afkøling (ΔT)"));
+              return `<div class="kpi" data-kpi="cooling">
+                <div class="k-lbl">${esc(t.kpi_cool)} ${curYr}</div>
+                <div class="k-val ${coolCls}">${fmtDec(coolCur)} °C</div>
+                <div class="k-sub">${esc(coolSub)}</div>
+              </div>`;
+            })() : ""}
             ${showForecastKpi ? `<div class="kpi">
               <div class="k-lbl">${esc(t.kpi_fc)}</div>
               <div class="k-val good">${fmtInt(expK)} kWh</div>
@@ -1731,6 +1821,18 @@
               ${this._renderReturnTempSvg(rtM, bonusT, penaltyT, curYr, rtExpM, allowBonus)}
             </div>` : ""}
 
+            ${showCoolingChart ? `<div class="panel" data-section="cooling">
+              <div class="p-head">
+                <div class="p-title">${isEn ? `❄️ Cooling (ΔT) ${curYr} (°C)` : `❄️ Afkøling (ΔT) ${curYr} (°C)`}${(coolLow !== null && coolHigh !== null) ? ` · ${isEn ? "target" : "mål"} ${fmtInt(coolLow)}–${fmtInt(coolHigh)} °C` : ""}</div>
+                <div class="p-leg">
+                  ${coolLow !== null ? `<span><i class="dot" style="background:#ef4444"></i>${isEn ? `Below &lt;${fmtInt(coolLow)}°` : `Under &lt;${fmtInt(coolLow)}°`}</span>` : ""}
+                  ${(coolLow !== null && coolHigh !== null) ? `<span><i class="dot" style="background:#f59e0b"></i>${isEn ? "Target band" : "Målinterval"}</span>` : ""}
+                  ${coolHigh !== null ? `<span><i class="dot" style="background:#22c55e"></i>${isEn ? `Strong ≥${fmtInt(coolHigh)}°` : `God ≥${fmtInt(coolHigh)}°`}</span>` : ""}
+                </div>
+              </div>
+              ${this._renderCoolingSvg(coolM, coolLow, coolHigh, curYr, isEn)}
+            </div>` : ""}
+
             ${showHourlyChart ? `<div class="panel" data-section="hourly">
               <div class="p-head">
                 <div class="p-title">🚿 Timeprofil · ${esc(hr.period || `${curYr} MTD`)} (snit pr. time)</div>
@@ -1785,6 +1887,10 @@
               ${showInsReturnTemp ? `<div class="ins" data-section="ins-temp">
                 <div class="ins-title">⚡ Returtemperatur &amp; Afkøling</div>
                 Aktuelt års-snit er <b>${fmtDec(rtCur)} °C</b>${!allowBonus ? `${rtCur <= penaltyT ? ` (🟢 under krav ≤<b>${penaltyT} °C</b> — intet gebyr)` : ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over krav <b>${penaltyT} °C</b>)`}${fwdTemp !== null ? ` ved fremløb <b>${fmtDec(fwdTemp)} °C</b>` : ""}` : (singleReturnTarget ? (rtDist < 0 ? ` (🟢 under forventet retur <b>${bonusT} °C</b>)` : (rtCur > penaltyT ? ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over forventet retur <b>${penaltyT} °C</b>)` : ` (på forventet retur <b>${bonusT} °C</b>)`)) : (rtDist < 0 ? ` (🟢 i bonus-zone under <b>${bonusT} °C</b>)` : ` (<b>${fmtDec(rtDist, 1)} °C</b> fra bonus under <b>${bonusT} °C</b>, gebyr over <b>${penaltyT} °C</b>)`))}.
+              </div>` : ""}
+              ${showInsCooling ? `<div class="ins" data-section="ins-cooling">
+                <div class="ins-title">❄️ ${isEn ? "Cooling (ΔT)" : "Afkøling (ΔT)"}</div>
+                ${isEn ? "Current cooling average is" : "Aktuelt snit er"} <b>${fmtDec(coolCur)} °C</b>${coolLow !== null ? (coolCur < coolLow ? (isEn ? ` (<b>${fmtDec(coolLow - coolCur, 1)} °C</b> below target range <b>${fmtInt(coolLow)}–${fmtInt(coolHigh ?? coolLow)} °C</b> — higher ΔT is better)` : ` (<b>${fmtDec(coolLow - coolCur, 1)} °C</b> under målinterval <b>${fmtInt(coolLow)}–${fmtInt(coolHigh ?? coolLow)} °C</b> — højere afkøling er bedre)`) : (isEn ? ` (within/above target <b>${fmtInt(coolLow)}${coolHigh !== null ? `–${fmtInt(coolHigh)}` : "+"} °C</b>)` : ` (inden for mål <b>${fmtInt(coolLow)}${coolHigh !== null ? `–${fmtInt(coolHigh)}` : "+"} °C</b>)`)) : ""}.
               </div>` : ""}
               ${showInsHdd ? `<div class="ins">
                 <div class="ins-title">📈 Effektivitet pr. graddag (kWh / HDD17)</div>
@@ -2146,7 +2252,9 @@
           ? "Watts On (OAuth PKCE)"
           : backend === "eforsyning"
             ? "E|Forsyning (Forbrugernummer / e-mail)"
-            : "Pure-HA MitID (SRP + OIDC PKCE)";
+            : backend === "webtools"
+              ? "KMD EnergyKey / Webtools (Brugernavn + adgangskode)"
+              : "Pure-HA MitID (SRP + OIDC PKCE)";
         const integrationVer = a.integration_version ? String(a.integration_version) : "ukendt";
         const lines = [
           `### Utility Verification Report (${kind})`,
@@ -2534,7 +2642,7 @@
       }).join("|");
       const ha = heatSt?.attributes || {};
       const heatSig = heatSt
-        ? `${heatSt.entity_id}|${heatSt.state}|${ha.updated || ""}|${ha.cost_estimate?.current_month_kwh ?? ""}|${ha.cost_estimate?.excludes_fixed_fees ?? ""}|${ha.daily?.latest_complete ?? ""}|${ha.settlement?.remaining_dkk ?? ""}|${ha.settlement?.early_period ?? ""}|${ha.settlement?.source ?? ""}|${ha.settlement?.blocked_reason ?? ""}|${(ha.capabilities || []).join(",")}`
+        ? `${heatSt.entity_id}|${heatSt.state}|${ha.updated || ""}|${ha.cost_estimate?.current_month_kwh ?? ""}|${ha.cost_estimate?.excludes_fixed_fees ?? ""}|${ha.daily?.latest_complete ?? ""}|${ha.cooling?.latest ?? ""}|${ha.settlement?.remaining_dkk ?? ""}|${ha.settlement?.early_period ?? ""}|${ha.settlement?.source ?? ""}|${ha.settlement?.blocked_reason ?? ""}|${(ha.capabilities || []).join(",")}`
         : "noheat";
       return `${VER}|${cfg.language || "da"}|${this._activeDetail || ""}|${this._hass?.user?.id || ""}|${Boolean(this._hass?.user?.is_admin)}|${this._statsCacheKey || ""}|${this._statsRev}|${Boolean(this._statsLoading)}|${heatSig}|${watchSig}`;
     }
@@ -3765,6 +3873,11 @@
         const vAvgKr = vAvgKwh !== null && vPriceKwh > 0 ? vAvgKwh * vPriceKwh : null;
 
         const hasTempCap = kCaps.has("temperatures");
+        const hasCoolingCap = !hasTempCap && kCaps.has("cooling");
+        const kCool = ka.cooling || {};
+        const vCool = Number(kCool.latest ?? kCool.annual?.[curYr] ?? kCool.annual?.["2026"]);
+        const vCoolLow = Number.isFinite(Number(kCool.low_limit)) && Number(kCool.low_limit) > 0 ? Number(kCool.low_limit) : null;
+        const vCoolHigh = Number.isFinite(Number(kCool.high_limit)) && Number(kCool.high_limit) > 0 ? Number(kCool.high_limit) : null;
         const vBonus = Number(cfg.bonus_temp ?? kRet.thresholds?.bonus ?? ka.bonus_temp ?? 30);
         const vPenalty = Number(cfg.penalty_temp ?? kRet.thresholds?.penalty ?? ka.penalty_temp ?? 40);
         const allowBonus = (cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)
@@ -3787,6 +3900,12 @@
               : (vRetTemp <= vBonus ? "pill-ok" : vRetTemp < vPenalty ? "pill-warn" : "pill-bad"));
           const vRetTxt = Number.isFinite(vRetTemp) ? `🎯 Retur ${fmtNum(vRetTemp, 1)} °C` : "Retur –";
           vHeaderPillHtml = `<button type="button" class="pill pill-btn ${vRetCls}" data-detail="heat">${esc(vRetTxt)}</button>`;
+        } else if (hasCoolingCap && Number.isFinite(vCool) && vCool > 0) {
+          const vCoolCls = (vCoolLow !== null && vCool < vCoolLow)
+            ? "pill-bad"
+            : (vCoolHigh !== null ? (vCool >= vCoolHigh ? "pill-ok" : "pill-warn") : "pill-ok");
+          const vCoolTxt = `❄️ ${isEn ? "Cooling" : "Afkøling"} ${fmtNum(vCool, 1)} °C`;
+          vHeaderPillHtml = `<button type="button" class="pill pill-btn ${vCoolCls}" data-detail="heat">${esc(vCoolTxt)}</button>`;
         } else {
           vHeaderPillHtml = `<button type="button" class="pill pill-btn pill-muted" data-detail="heat">${esc(ka.data_source || (isEn ? "Details" : "Detaljer"))}</button>`;
         }
@@ -3874,7 +3993,9 @@
             <div class="insights">
               ${hasTempCap ? `
                 <div class="ins"><span class="ins-ico">🎯</span><span><strong>${isEn ? "Return temp:" : "Returtemperatur:"}</strong> ${Number.isFinite(vRetTemp) ? `${esc(fmtNum(vRetTemp, 1))} °C` : "–"} ${allowBonus ? `(${isEn ? "bonus" : "bonus"} &lt; ${esc(fmtNum(vBonus, 0))} °C · ${isEn ? "penalty" : "tillæg"} &gt; ${esc(fmtNum(vPenalty, 0))} °C)` : `(${isEn ? "target" : "krav"} ≤ ${esc(fmtNum(vPenalty, 0))} °C)`}</span></div>
-              ` : ""}
+              ` : (hasCoolingCap && Number.isFinite(vCool) && vCool > 0 ? `
+                <div class="ins"><span class="ins-ico">❄️</span><span><strong>${isEn ? "Cooling (ΔT):" : "Afkøling (ΔT):"}</strong> ${esc(fmtNum(vCool, 1))} °C${vCoolLow !== null ? ` (${isEn ? "target" : "mål"} ${esc(fmtNum(vCoolLow, 0))}${vCoolHigh !== null ? `–${esc(fmtNum(vCoolHigh, 0))}` : "+"} °C)` : ""}</span></div>
+              ` : "")}
               <div class="ins"><span class="ins-ico">🌡️</span><span><strong>${isEn ? "Weather efficiency:" : "Klimastyret forbrug:"}</strong> ${vHddCur ? `${esc(fmtNum(vHddCur, 2))} kWh/${isEn ? "HDD" : "graddag"}` : "–"}${vR2 ? ` (R² ${esc(fmtNum(vR2, 0))} %)` : ""}${vFcDiffPct !== null ? ` · ${isEn ? "forecast" : "prognose"} ${vFcDiffPct > 0 ? "+" : ""}${vFcDiffPct} % vs. budget` : ""}</span></div>
               <div class="ins"><span class="ins-ico">🧾</span><span><strong>${esc(curYr)} ${isEn ? (hasBillingCap ? "variable / bills:" : "variable:") : (hasBillingCap ? "variabelt / regninger:" : "variabelt:")}</strong> ${Number.isFinite(ytdCost) ? `~${esc(fmtNum(ytdCost, 0))} kr.` : "–"}${vPriceKwh > 0 ? ` (${esc(fmtNum(vPriceKwh, 3))} kr/kWh)` : ""}${esc(billingSuffix)}${esc(stlSuffix)}</span></div>
             </div>

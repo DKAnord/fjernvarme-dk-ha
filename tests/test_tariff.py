@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 18, "eforsyning": 61, "wattson": 4}
+    assert backends == {"kmd": 17, "eforsyning": 61, "wattson": 4, "webtools": 1}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -978,6 +978,16 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     )
     assert frb.motivation_bonus is False
     assert frb.penalty_temp == 50.0
+
+    frb27 = resolve_tariff(
+        _entry(data={"utility_id": "frederiksberg-forsyning"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert frb27.price_dkk_per_kwh == 0.61716
+    assert frb27.fixed_fee_dkk_per_m2_year == 27.5
+    assert frb27.motivation_bonus is False
+    assert frb27.penalty_temp == 50.0
 
     hnf = resolve_tariff(
         _entry(data={"utility_id": "halsnaes-forsyning"}),

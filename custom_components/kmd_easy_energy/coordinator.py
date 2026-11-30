@@ -35,12 +35,19 @@ from .api.wattson_client import (
     WattsOnRateLimited,
     parse_heat_items,
 )
+from .api.webtools_client import (
+    WebtoolsClient,
+    WebtoolsError,
+    WebtoolsLoginError,
+    async_get_webtools_ssl_context,
+)
 from .api.kmd_mitid_auth import KMDMitIDAuthenticator
 from .const import (
     AUTO_SYNC_BACKENDS,
     BACKEND_EFORSYNING,
     BACKEND_KMD,
     BACKEND_WATTSON,
+    BACKEND_WEBTOOLS,
     BACKENDS,
     CONF_ACONTO_DKK_PER_YEAR,
     CONF_AUTO_SYNC,
@@ -73,10 +80,15 @@ from .const import (
     CONF_WATTS_REFRESH_EXPIRES_AT,
     CONF_WATTS_REFRESH_TOKEN,
     CONF_WATTS_USER_ID,
+    CONF_WT_ITEM_CATEGORY,
+    CONF_WT_ITEM_ID,
+    CONF_WT_PASSWORD,
+    CONF_WT_USERNAME,
     DEFAULT_AUTO_SYNC,
     DEFAULT_AUTO_SYNC_HOUR,
     DEFAULT_SYNC_REMINDER,
     DEFAULT_SYNC_REMINDER_BY_BACKEND,
+    DEFAULT_WT_ITEM_CATEGORY,
     DOMAIN,
     EVENT_MITID_CHALLENGE,
     FIRST_SYNC_BACKFILL_MONTHS,
@@ -87,6 +99,7 @@ from .const import (
 from .capabilities import CAP_SETTLEMENT, effective_capabilities, entity_capabilities
 from .eforsyning_mapping import apply_eforsyning_data
 from .wattson_mapping import apply_wattson_data
+from .webtools_mapping import apply_webtools_data
 from .outdoor_temp import (
     SENSOR_ERROR,
     Location,
@@ -354,6 +367,10 @@ _CONSUMPTION_CACHE_KEYS = (
     "kmd_energy_unit",
     "kmd_unscaled_migrated",
     "kmd_cooling",
+    "cooling",
+    "daily_cooling",
+    "webtools",
+    "webtools_hours",
 )
 
 
@@ -1036,6 +1053,10 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.backend == BACKEND_WATTSON
 
     @property
+    def is_webtools(self) -> bool:
+        return self.backend == BACKEND_WEBTOOLS
+
+    @property
     def uses_mitid(self) -> bool:
         """Only KMD Easy Energy logs in with MitID; the others sync on their own."""
         return self.backend not in AUTO_SYNC_BACKENDS
@@ -1045,6 +1066,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             BACKEND_EFORSYNING: "E|Forsyning",
             BACKEND_WATTSON: "Watts On",
+            BACKEND_WEBTOOLS: "KMD EnergyKey / Webtools",
         }.get(self.backend, "KMD Easy Energy")
 
     def _opt(self, key: str, default: Any = None) -> Any:
@@ -1064,13 +1086,16 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return (not self.uses_mitid) and bool(self._opt(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC))
 
     def _detected_capabilities_for(self, state: Mapping[str, Any] | None = None) -> list[str] | None:
-        """Detected capabilities for ``state`` (Watts On data kinds + settlement availability)."""
+        """Detected capabilities for ``state`` (Watts On / Webtools data + settlement)."""
         src = state if state is not None else getattr(self, "data", None)
         detected: set[str] = set()
         if isinstance(src, Mapping):
             meta = src.get("wattson")
             if isinstance(meta, Mapping):
                 detected.update(str(c) for c in (meta.get("detected") or []) if c)
+            wt = src.get("webtools")
+            if isinstance(wt, Mapping):
+                detected.update(str(c) for c in (wt.get("detected") or []) if c)
             stl = src.get("settlement")
             rem = stl.get("remaining_dkk") if isinstance(stl, Mapping) else None
             if isinstance(rem, (int, float)) and not isinstance(rem, bool):
@@ -1307,10 +1332,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         matched = match_utility_for_entry(self.entry.data, cached) if cached is not None else None
         if matched:
             matched_id = str(matched.get("id") or "").strip()
-            if raw_utility_id in ("custom", "eforsyning-custom") and matched_id not in (
+            if raw_utility_id in ("custom", "eforsyning-custom", "webtools-custom") and matched_id not in (
                 "",
                 "custom",
                 "eforsyning-custom",
+                "webtools-custom",
             ):
                 utility_id = matched_id
                 utility_status = str(matched.get("status") or "confirmed")
@@ -1891,7 +1917,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             entity_capabilities(self.backend, self._detected_capabilities_for(state))
         )
         state["capabilities"] = self.capabilities(state)
-        if not state.get("available_units") and self.backend in (BACKEND_WATTSON, BACKEND_EFORSYNING):
+        if not state.get("available_units") and self.backend in (
+            BACKEND_WATTSON,
+            BACKEND_EFORSYNING,
+            BACKEND_WEBTOOLS,
+        ):
             caps = set(state.get("capabilities") or ())
             inferred_units: list[dict[str, str]] = []
             if (
@@ -1902,7 +1932,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 inferred_units.append({"Name": "kWh"})
             if "volume" in caps:
                 inferred_units.append({"Name": "m3"})
-            if "temperatures" in caps:
+            if "temperatures" in caps or "cooling" in caps:
                 inferred_units.append({"Name": "°C"})
             if inferred_units:
                 state["available_units"] = inferred_units
@@ -3075,16 +3105,97 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_finish_backend_sync(state, today)
         self._schedule_reload_if_capabilities_grew(state, before)
 
+    # ------------------------------------------------------------------
+    # KMD EnergyKey / Webtools 3 backend (username + password, no MitID)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _cached_webtools_hourly_days(state: Mapping[str, Any]) -> set[str]:
+        by_day: dict[str, int] = {}
+        store = state.get("webtools_hours")
+        if not isinstance(store, Mapping):
+            return set()
+        for start_s in store:
+            try:
+                day_iso = datetime.fromisoformat(str(start_s)).astimezone(DK_TZ).date().isoformat()
+            except ValueError:
+                continue
+            by_day[day_iso] = by_day.get(day_iso, 0) + 1
+        return {d for d, cnt in by_day.items() if cnt >= 23}
+
+    def _make_webtools_client(self, ssl_context: Any = None) -> WebtoolsClient:
+        portal_url = str(self._opt(CONF_PORTAL_URL, self._portal_url) or self._portal_url or "")
+        item_id = self._opt(CONF_WT_ITEM_ID)
+        item_category = str(
+            self._opt(CONF_WT_ITEM_CATEGORY, DEFAULT_WT_ITEM_CATEGORY)
+            or DEFAULT_WT_ITEM_CATEGORY
+        )
+        return WebtoolsClient(
+            portal_url,
+            str(self._opt(CONF_WT_USERNAME, "") or ""),
+            str(self._opt(CONF_WT_PASSWORD, "") or ""),
+            item_id=str(item_id) if item_id else None,
+            item_category=item_category,
+            ssl_context=ssl_context,
+        )
+
+    async def async_sync_webtools(self) -> None:
+        """One Webtools 3 sync: login -> meter/views -> daily/hourly/cooling -> statistics."""
+        state = await self._async_load_cache()
+        before = set(entity_capabilities(self.backend, self._detected_capabilities_for(state)))
+        today = copenhagen_today()
+        first_sync = not (state.get("daily_kwh_history") or {})
+        cached_hourly_days = self._cached_webtools_hourly_days(state)
+        ssl_ctx = await async_get_webtools_ssl_context(self.hass)
+        client = self._make_webtools_client(ssl_context=ssl_ctx)
+        try:
+            fetched = await client.async_fetch(
+                today,
+                first_sync=first_sync,
+                cached_hourly_days=cached_hourly_days,
+            )
+        except WebtoolsLoginError as err:
+            raise KMDLoginError(str(err)) from err
+        except WebtoolsError as err:
+            raise RuntimeError(str(err)[:160] or "Webtools-fejl") from err
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err)[:160] or "Webtools-fejl") from err
+        finally:
+            await client.async_close()
+            client.discard_credentials()
+
+        meter = fetched.get("meter") if isinstance(fetched, Mapping) else None
+        if isinstance(meter, Mapping) and meter.get("id"):
+            meter_id = str(meter["id"])
+            meter_cat = str(meter.get("category") or DEFAULT_WT_ITEM_CATEGORY)
+            if (
+                meter_id != self.entry.data.get(CONF_WT_ITEM_ID)
+                or meter_cat != self.entry.data.get(CONF_WT_ITEM_CATEGORY)
+            ):
+                self.hass.config_entries.async_update_entry(
+                    self.entry,
+                    data={
+                        **self.entry.data,
+                        CONF_WT_ITEM_ID: meter_id,
+                        CONF_WT_ITEM_CATEGORY: meter_cat,
+                    },
+                )
+
+        apply_webtools_data(state, fetched, today)
+        await self._async_finish_backend_sync(state, today)
+        self._schedule_reload_if_capabilities_grew(state, before)
+
     async def _async_run_eforsyning_sync(self, automatic: bool = False) -> None:
         await self._async_run_backend_sync(automatic)
 
     async def _async_run_backend_sync(self, automatic: bool = False) -> None:
-        """Run one E|Forsyning / Watts On sync and reflect it calmly on the card."""
+        """Run one E|Forsyning / Watts On / Webtools sync and reflect it calmly on the card."""
         source = self.data_source
         try:
             self._push_sync_ui("fetching_data", f"Henter data fra {source}…")
             if self.is_wattson:
                 await self.async_sync_wattson()
+            elif self.is_webtools:
+                await self.async_sync_webtools()
             else:
                 await self.async_sync_eforsyning()
             self._push_sync_ui("idle", "")

@@ -142,7 +142,7 @@ def cached_utilities() -> list[dict[str, Any]] | None:
     return _UTILITIES_CACHE
 
 
-_GENERIC_UTILITY_IDS = ("custom", "eforsyning-custom")
+_GENERIC_UTILITY_IDS = ("custom", "eforsyning-custom", "webtools-custom")
 _GENERIC_PORTAL_URLS = {"https:", "http:", "https://eforsyning.dk", "http://eforsyning.dk"}
 
 

@@ -101,9 +101,10 @@ CONF_BACKEND = "backend"
 BACKEND_KMD = "kmd"
 BACKEND_EFORSYNING = "eforsyning"
 BACKEND_WATTSON = "wattson"
-BACKENDS = (BACKEND_KMD, BACKEND_EFORSYNING, BACKEND_WATTSON)
+BACKEND_WEBTOOLS = "webtools"
+BACKENDS = (BACKEND_KMD, BACKEND_EFORSYNING, BACKEND_WATTSON, BACKEND_WEBTOOLS)
 # Backends that log in without MitID and may sync automatically every day.
-AUTO_SYNC_BACKENDS = (BACKEND_EFORSYNING, BACKEND_WATTSON)
+AUTO_SYNC_BACKENDS = (BACKEND_EFORSYNING, BACKEND_WATTSON, BACKEND_WEBTOOLS)
 
 # E|Forsyning credentials (stored in the config entry like other HA
 # integrations store passwords; never logged, redacted in diagnostics).
@@ -112,6 +113,13 @@ CONF_EF_PASSWORD = "eforsyning_password"  # webpinkode
 CONF_EF_SUPPLIER_ID = "eforsyning_supplier_id"  # GetVaerkSettings forsyningid
 CONF_EF_INSTALLATION_ID = "eforsyning_installation_id"
 EFORSYNING_BASE_URL = "https://eforsyning.dk/"
+
+# KMD EnergyKey / Webtools 3 credentials (stored in config entry, never logged).
+CONF_WT_USERNAME = "webtools_username"
+CONF_WT_PASSWORD = "webtools_password"
+CONF_WT_ITEM_ID = "webtools_item_id"
+CONF_WT_ITEM_CATEGORY = "webtools_item_category"
+DEFAULT_WT_ITEM_CATEGORY = "EnergyKeyMeter"
 
 # Watts On. The refresh token is a credential: stored in the config entry
 # (rotated tokens are persisted), never logged, redacted in diagnostics.
@@ -124,14 +132,15 @@ CONF_WATTS_ENDPOINT = "wattson_endpoint"  # advanced override (path template)
 CONF_WATTS_ENERGY_UNIT = "wattson_energy_unit"  # auto | kWh | MWh | GJ
 WATTS_ENERGY_UNITS = ("auto", "kWh", "MWh", "GJ")
 
-# Automatic sync (only for backends that need no MitID: E|Forsyning, Watts On).
+# Automatic sync (only for backends that need no MitID: E|Forsyning, Watts On, Webtools).
 CONF_AUTO_SYNC = "auto_sync"
 CONF_AUTO_SYNC_HOUR = "auto_sync_hour"
 DEFAULT_AUTO_SYNC = True
 DEFAULT_AUTO_SYNC_HOUR = 6
-# Weekend reminder default per backend (E|Forsyning syncs itself daily).
+# Weekend reminder default per backend (E|Forsyning / Watts On / Webtools sync themselves daily).
 DEFAULT_SYNC_REMINDER_BY_BACKEND = {
     BACKEND_KMD: True,
     BACKEND_EFORSYNING: False,
     BACKEND_WATTSON: False,
+    BACKEND_WEBTOOLS: False,
 }

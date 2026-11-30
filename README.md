@@ -3,7 +3,7 @@
 [![Åbn i HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DKAnord&repository=fjernvarme-dk-ha&category=integration)
 [![Tilføj integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=kmd_easy_energy)
 
-Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Plug-and-Play dashboard-kort** (`custom:kmd-easy-energy-card`) til danske fjernvarmeværker på **KMD Easy Energy / Min Forsyning**, **E|Forsyning** og **Watts On** — direkte på Raspberry Pi, Home Assistant OS og Docker uden Chromium eller ekstern server.
+Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Plug-and-Play dashboard-kort** (`custom:kmd-easy-energy-card`) til danske fjernvarmeværker på **KMD Easy Energy / Min Forsyning**, **E|Forsyning**, **KMD EnergyKey / Webtools 3** og **Watts On** — direkte på Raspberry Pi, Home Assistant OS og Docker uden Chromium eller ekstern server.
 
 > [!NOTE]
 > Officielt tilgængelig i **HACS / Home Assistant Marketplace** (`v1.5.2` — se [`CHANGELOG.md`](CHANGELOG.md) for versionshistorik). **53 værker er bekræftet live**, **alle 83** forudfyldte værker har officielle 2026/2027-takster indbygget, og over **300+ E|Forsyning-værker** kan vælges direkte fra opsætningsguiden.
@@ -121,7 +121,8 @@ Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Pl
 
 Alle tilbagemeldinger på værker uden live-bekræftelse er meget velkomne — brug feedback-knappen på kortet eller opret et [GitHub-issue](https://github.com/DKAnord/fjernvarme-dk-ha/issues) (uden persondata):
 
-* **KMD Easy Energy / Min Forsyning (4):** Struer Energi, Frederiksberg Forsyning, Lolland Forsyning, Kerteminde Forsyning *(samt Brugerdefineret URL)*.
+* **KMD Easy Energy / Min Forsyning (3):** Struer Energi, Lolland Forsyning, Kerteminde Forsyning *(samt Brugerdefineret URL)*.
+* **KMD EnergyKey / Webtools 3 (1):** Frederiksberg Forsyning *(samt Brugerdefineret URL — `webtools-custom`)*
 * **E\|Forsyning (25 forudfyldte + 300+ i søgeoversigt):** Hjørring Varmeforsyning, Egedal Fjernvarme A/S, Fredericia Fjernvarme, Vejle Fjernvarme, SONFOR Varme, Køge Fjernvarme, Avedøre Fjernvarme, Solrød Fjernvarme, Assens Fjernvarme, Ringkøbing Fjernvarme, Hvide Sande Fjernvarme, Kibæk Varmeværk, Kjellerup Fjernvarme, Ansager Varmeværk, Dianalund Fjernvarme, Nykøbing Sjælland Varmeværk, Næstved Fjernvarme, Svendborg Fjernvarme, Gentofte Fjernvarme, Rødovre Fjernvarme, Brøndby Fjernvarme, Tårnby Forsyning, Skive Fjernvarme, Vordingborg Fjernvarme og Hobro Varmeværk. Derudover kan alle 300+ værker på `eforsyning.dk` vælges direkte via den indbyggede søgning eller portal-URL/slug.
 * **Watts On (1):** Forsyning Helsingør *(Novafos er kun vand, og Hornbæk Fjernvarme er undtaget på Forsyning Helsingørs Watts On-løsning)*.
 
@@ -148,6 +149,13 @@ Alle tilbagemeldinger på værker uden live-bekræftelse er meget velkomne — b
 * **Login uden MitID:** Vælg dit værk (eller **🔎 Søg blandt alle 300+ E|Forsyning-værker** / indsæt portal-URL eller slug som `horsens` — `forsyningid` hentes automatisk uden F12) og indtast **forbrugernummer** og **webpinkode** fra din varmeregning — eller din **e-mail** og **adgangskode**, hvis du har oprettet e-mail-login på `eforsyning.dk`.
 * **Automatisk daglig synkronisering:** Henter nye aflæsninger automatisk ca. kl. 06:17 hver morgen *(kan ændres eller slås fra)* samt manuelt med **Synkroniser nu**.
 * **Datadækning:** Leverer døgn- og månedstal (`kWh`, `m³`, returtemperatur og evt. `Forv_Retur` fra værket) samt **Beregnet varmeregnskab** (*restbeløb til fakturering* / forventet årsafregning vs. aconto, når værket understøtter det) — ikke timedata eller KMD-fakturabilag. Kortet viser kun de kort og grafer, der er data til. *(Døgntal dateres efter **forbrugsdagen** `FraDato` — dvs. 1 dag tidligere end portalens/CSV'ens aflæsningsdato `TilDato`, vist med `aflæst DD/MM` i tooltippen, så forbrug følger udetemperatur/graddage og Energy-døgnbuckets — mens måneds- og årstemperaturer bruger E|Forsynings serverberegnede `afMaanedsvis`-gennemsnit fra `ENG2`/`TV2`.)*
+
+---
+
+### KMD EnergyKey / Webtools 3 (`webtools`)
+* **Login uden MitID:** Vælg dit Webtools-værk (f.eks. **Frederiksberg Forsyning** eller **Andet KMD EnergyKey / Webtools-værk** med portal-URL) og log ind med det **brugernavn** og den **adgangskode**, du bruger på selvbetjeningsportalen (`webtools.frb-forsyning.dk`). Har du flere fjernvarmemålere på kontoen, vælges måleren automatisk eller i næste trin.
+* **Automatisk daglig synkronisering:** Henter nye data automatisk én gang i døgnet *(ca. kl. 06:17, kan ændres eller slås fra)* samt manuelt med **Synkroniser nu**. Bruger strikt TLS inkl. indbygget GoDaddy R1-cross-G2 mellemliggende certifikat.
+* **Datadækning:** Leverer døgnforbrug (`month_by_days`), 24-timers profil (`day_by_hours`), ÅTD-forbrug vs. budget (`overviewDistrictHeating`) samt enten **afkøling (`ΔT`)** (`sensor.<værk>_cooling` + dedikeret KPI/graf, holdes adskilt fra returtemperatur) eller returtemperatur samt synlig `m³`-serie, når portalen eksponerer dem.
 
 ---
 
@@ -186,7 +194,7 @@ Alle tilbagemeldinger på værker uden live-bekræftelse er meget velkomne — b
 <details>
 <summary>Funktioner i det valgfrie Samlet Forbrug-kort (Fjernvarme + valgfri Strøm, Elbil &amp; Vand)</summary>
 
-* **🔥 Fjernvarme (automatisk):** Finder selv din `Dansk Fjernvarme`-sensor på tværs af **KMD**, **E\|Forsyning** og **Watts On**, skjuler felter uden data og åbner hele `Dansk Fjernvarme`-dashboardet i en popup (hvis du ikke peger på et eget `heat_link`).
+* **🔥 Fjernvarme (automatisk):** Finder selv din `Dansk Fjernvarme`-sensor på tværs af **KMD**, **E\|Forsyning**, **Webtools** og **Watts On**, skjuler felter uden data og åbner hele `Dansk Fjernvarme`-dashboardet i en popup (hvis du ikke peger på et eget `heat_link`).
 * **⚡ Strøm & 🚗 Elbil (valgfri):** Vælg din elmåler (`Eloverblik` m. datovisning + automatisk redning af nyeste dag eller live `P1`-måler), pris-sensor (`Strømligning`, `Energi Data Service`, `Nordpool` eller fast pris) samt evt. ladeboks til opdeling mellem **Hus** og **Elbil** — inkl. indbygget detalje-popup med timepriser, billigste 3-timers vindue, 30-dages graf og diskret `‹ Tilbage`-knap.
 * **💧 Vand (valgfri):** Vælg din vandmåler (`Målerportal` m. automatisk `0 L/h` tætheds-badge eller enhver `m³`/`L`-sensor) og vandpris (`kr./m³`) med indbygget 30-dages liter-graf. Uden vandmåler skifter layoutet automatisk til 2 kolonner.
 
@@ -202,10 +210,11 @@ Integrationen opretter kun de entiteter, som din valgte platform og måler fakti
 <summary>Komplet oversigt over sensorer, binære sensorer, knapper og tjenester</summary>
 
 **Sensorer & kontroller pr. værk:**
-* `sensor.<værk>_overview` — ÅTD-forbrug (`kWh`) og komplette dashboard-attributter (`annual`, `monthly`, `daily`, `hourly`, `return_temp`, `weather`, `insights`, `forecast`, `billing`, `cost_estimate`, `capabilities`)
+* `sensor.<værk>_overview` — ÅTD-forbrug (`kWh`) og komplette dashboard-attributter (`annual`, `monthly`, `daily`, `hourly`, `return_temp`, `cooling`, `weather`, `insights`, `forecast`, `billing`, `cost_estimate`, `capabilities`)
 * `sensor.<værk>_energy` — Aktuel måneds forbrug (`kWh`)
 * `sensor.<værk>_volume` — Volumen (`m³`, cirkulerende fjernvarmevand)
 * `sensor.<værk>_return_temperature` — Returtemperatur (`°C`)
+* `sensor.<værk>_cooling` — Afkøling `ΔT` (`°C`, for Webtools-portaler med afkølingsdata)
 * `sensor.<værk>_balance` — Saldo (`DKK`, når understøttet)
 * `sensor.<værk>_settlement` — Restbeløb til fakturering (`DKK`, forventet årsafregning vs. aconto — negativt beløb = til gode)
 * `sensor.<værk>_heating_degree_days_7d` — 7-dages graddage (`HDD17`)
@@ -234,8 +243,8 @@ Integrationen opretter kun de entiteter, som din valgte platform og måler fakti
 
 ## 🔒 Privatliv & sikkerhed
 
-- **Direkte kommunikation:** Home Assistant taler kun direkte med dit valgte varmeværk (KMD / NemLog-in / MitID, `eforsyning.dk` eller Watts On) samt Open-Meteo for manglende vejrdata.
-- **Lokal lagring:** Forbrugsdata caches lokalt i `.storage/kmd_easy_energy.<entry_id>` (ikke i `/config/www/`). MitID Bruger-ID og evt. E|Forsyning-pinkode eller roterende Watts On refresh token opbevares krypteret i Home Assistants `.storage/core.config_entries` som almindelige integrationers adgangsdata.
+- **Direkte kommunikation:** Home Assistant taler kun direkte med dit valgte varmeværk (KMD / NemLog-in / MitID, `eforsyning.dk`, Webtools 3 eller Watts On) samt Open-Meteo for manglende vejrdata.
+- **Lokal lagring:** Forbrugsdata caches lokalt i `.storage/kmd_easy_energy.<entry_id>` (ikke i `/config/www/`). MitID Bruger-ID og evt. E|Forsyning-pinkode, Webtools-kodeord eller roterende Watts On refresh token opbevares krypteret i Home Assistants `.storage/core.config_entries` som almindelige integrationers adgangsdata.
 - **Engangsadgang på KMD:** MitID access tokens gemmes aldrig på disk og kasseres straks efter synkronisering.
 - **Ingen koder i historikken:** Live QR-frames og engangskoder sendes over integrationens eget websocket-abonnement (`kmd_easy_energy/mitid/subscribe`) og skrives **ikke** til sensorattributter eller Home Assistants recorder/event-bus *(hvis du tilvælger mobil-push af 4-cifret engangskode, logger HA tjenestekald i recorderen i kodens korte levetid)*.
 - **Sikker support:** **Download diagnostics** redigerer automatisk tokens, MitID-ID, kunde-/måler-ID, GPS-koordinater, push-tjenester og adresser.
@@ -244,7 +253,7 @@ Integrationen opretter kun de entiteter, som din valgte platform og måler fakti
 
 ## 🇬🇧 English Summary
 
-**Dansk Fjernvarme** (`kmd_easy_energy`) is a 100% local Home Assistant integration and plug-and-play Lovelace dashboard card (`custom:kmd-easy-energy-card`) supporting Danish district heating utilities across **KMD Easy Energy / Min Forsyning** (built-in Python MitID QR & 4-digit OTP — no external browser add-on), **E|Forsyning** (consumer no. + web PIN or e-mail + password, 300+ searchable utilities), and **Watts On** *(experimental/unofficial browser-PKCE backend)*.
+**Dansk Fjernvarme** (`kmd_easy_energy`) is a 100% local Home Assistant integration and plug-and-play Lovelace dashboard card (`custom:kmd-easy-energy-card`) supporting Danish district heating utilities across **KMD Easy Energy / Min Forsyning** (built-in Python MitID QR & 4-digit OTP — no external browser add-on), **E|Forsyning** (consumer no. + web PIN or e-mail + password, 300+ searchable utilities), **KMD EnergyKey / Webtools 3** (username + password, e.g. Frederiksberg Forsyning), and **Watts On** *(experimental/unofficial browser-PKCE backend)*.
 
 - **Quick setup:** Install via HACS / Home Assistant Marketplace, add the **Dansk Fjernvarme** integration, and place **Dansk Fjernvarme: Dashboard** (or the optional add-on card **Dansk Fjernvarme: Samlet Forbrug (Valgfri add-on)** `custom:dansk-forbrug-card` for combined heating + optional electricity, EV, and water) on any view. The card bundle is served directly at `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.5.2` (managed automatically in storage mode; for YAML mode add it as a `module`, keeping in mind HA may cache legacy `/local/` resources for up to `31 days`).
 - **Tariffs & zero blank cards:** **53 utilities** are confirmed live and **all 83** curated presets ship with official 2026/2027 tariffs (including dynamic supply-temperature cooling curves and optional fixed fees). Sections without underlying data are strictly hidden, with at most a compact dismissible hint (persisted per entry in `localStorage` or disabled via `hide_manual_hints`) suggesting optional manual fields like heat price, supply temperature, or heated area.

@@ -8,6 +8,7 @@ import logging
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import voluptuous as vol
 
@@ -49,11 +50,20 @@ from .api.wattson_client import (
     new_login,
     parse_redirect,
 )
+from .api.webtools_client import (
+    WebtoolsClient,
+    WebtoolsError,
+    WebtoolsLoginError,
+    async_get_webtools_ssl_context,
+    normalize_webtools_url,
+)
 
 from .const import (
+    AUTO_SYNC_BACKENDS,
     BACKEND_EFORSYNING,
     BACKEND_KMD,
     BACKEND_WATTSON,
+    BACKEND_WEBTOOLS,
     BACKENDS,
     CONF_ACONTO_DKK_PER_YEAR,
     CONF_AUTO_SYNC,
@@ -96,11 +106,16 @@ from .const import (
     CONF_WATTS_REFRESH_EXPIRES_AT,
     CONF_WATTS_REFRESH_TOKEN,
     CONF_WATTS_USER_ID,
+    CONF_WT_ITEM_CATEGORY,
+    CONF_WT_ITEM_ID,
+    CONF_WT_PASSWORD,
+    CONF_WT_USERNAME,
     WATTS_ENERGY_UNITS,
     DEFAULT_AUTO_SYNC,
     DEFAULT_AUTO_SYNC_HOUR,
     DEFAULT_SYNC_REMINDER,
     DEFAULT_SYNC_REMINDER_BY_BACKEND,
+    DEFAULT_WT_ITEM_CATEGORY,
     DOMAIN,
 )
 from .util import unique_id_for
@@ -127,6 +142,17 @@ CUSTOM_EFORSYNING: dict[str, Any] = {
     "tier": "custom",
     "backend": BACKEND_EFORSYNING,
     "notes": "Indsæt portal-URL, slug eller forsyningid.",
+}
+
+CUSTOM_WEBTOOLS: dict[str, Any] = {
+    "id": "webtools-custom",
+    "name": "Andet KMD EnergyKey / Webtools-værk",
+    "city": "",
+    "portal_url": "https://",
+    "status": "pending_test",
+    "tier": "custom",
+    "backend": BACKEND_WEBTOOLS,
+    "notes": "Indtast portal-URL samt brugernavn og adgangskode fra Webtools.",
 }
 
 DIRECTORY_EFORSYNING_ID = "eforsyning-directory"
@@ -203,6 +229,39 @@ def eforsyning_unique_id(supplier_id: str, username: str) -> str:
     return f"eforsyning:{supplier_id.strip().lower()}:{digest[:12]}"
 
 
+def webtools_unique_id(portal_url: str, username: str) -> str:
+    """One entry per Webtools host + username, without storing username in clear."""
+    host = urlparse(portal_url).netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    norm_user = str(username or "").strip().lower()
+    digest = hashlib.sha256(f"{host}|{norm_user}".encode()).hexdigest()[:12]
+    return f"webtools:{host}:{digest}"
+
+
+async def async_validate_webtools(
+    hass: Any, portal_url: str, username: str, password: str
+) -> list[dict[str, Any]]:
+    """Log in once to Webtools 3 and return discovered district heating meters."""
+    ssl_ctx = await async_get_webtools_ssl_context(hass)
+    client = WebtoolsClient(portal_url, username, password, ssl_context=ssl_ctx)
+    try:
+        await client.async_login()
+        try:
+            return await client.async_get_meters()
+        finally:
+            await client.async_logout()
+    finally:
+        await client.async_close()
+        client.discard_credentials()
+
+
+def _webtools_meter_label(idx: int, meter: dict[str, Any]) -> str:
+    mid = str(meter.get("id") or "")
+    tail = f"…{mid[-6:]}" if len(mid) > 6 else mid
+    return f"🔥 Fjernvarmemåler {idx} ({tail})" if tail else f"🔥 Fjernvarmemåler {idx}"
+
+
 def _has_duplicate_installation_nr(installs: list[dict[str, Any]]) -> bool:
     return len(installs) > 1 and len({str(i.get("InstallationNr")) for i in installs}) < len(installs)
 
@@ -265,6 +324,10 @@ def _format_utility_label(u: dict[str, Any]) -> str:
         if u.get("status") == "confirmed":
             return f"✅ {u['name']}{city} — Watts On (bekræftet live)"
         return f"🧪 {u['name']}{city} — Watts On (afventer 1. test)"
+    if utility_backend(u) == BACKEND_WEBTOOLS:
+        if u.get("status") == "confirmed":
+            return f"✅ {u['name']}{city} — Webtools (bekræftet live)"
+        return f"🧪 {u['name']}{city} — Webtools (afventer 1. test)"
     if u.get("status") == "confirmed":
         return f"✅ {u['name']}{city} — Bekræftet / Confirmed"
     if tier == "candidate":
@@ -400,6 +463,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._watts_local_pkce_store: dict[str, dict[str, Any]] = {"pending": {}, "used_codes": {}}
         self._watts_pending: dict[str, Any] = {}
         self._watts_devices: list[dict[str, Any]] = []
+        self._wt_pending: dict[str, Any] = {}
+        self._wt_meters: list[dict[str, Any]] = []
 
     async def _async_set_entry_unique_id(
         self, utility_id: str | None, portal_url: str | None
@@ -429,6 +494,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._selected_utility = dict(CUSTOM_UTILITY)
             elif selected_id == CUSTOM_EFORSYNING["id"]:
                 self._selected_utility = dict(CUSTOM_EFORSYNING)
+            elif selected_id == CUSTOM_WEBTOOLS["id"]:
+                self._selected_utility = dict(CUSTOM_WEBTOOLS)
             else:
                 self._selected_utility = next(
                     (u for u in utilities if u.get("id") == selected_id),
@@ -438,6 +505,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_eforsyning()
             if utility_backend(self._selected_utility) == BACKEND_WATTSON:
                 return await self.async_step_wattson()
+            if utility_backend(self._selected_utility) == BACKEND_WEBTOOLS:
+                return await self.async_step_webtools()
             return await self.async_step_auth()
 
         options: list[SelectOptionDict] = [
@@ -460,6 +529,12 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             SelectOptionDict(
                 value=CUSTOM_EFORSYNING["id"],
                 label="⚙️ Andet E|Forsyning-værk (indsæt portal-URL, slug eller forsyningid)",
+            )
+        )
+        options.append(
+            SelectOptionDict(
+                value=CUSTOM_WEBTOOLS["id"],
+                label="⚙️ Andet KMD EnergyKey / Webtools-værk (brugernavn + adgangskode)",
             )
         )
         default_id = utilities[0]["id"] if utilities else "kredslob"
@@ -1064,6 +1139,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_reconfigure_eforsyning(user_input)
         if entry.data.get(CONF_BACKEND) == BACKEND_WATTSON:
             return await self.async_step_reconfigure_wattson(user_input)
+        if entry.data.get(CONF_BACKEND) == BACKEND_WEBTOOLS:
+            return await self.async_step_reconfigure_webtools(user_input)
 
         if user_input is not None:
             portal_url = (user_input.get(CONF_PORTAL_URL) or current_data.get(CONF_PORTAL_URL) or "").strip()
@@ -1197,6 +1274,198 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders={"utility_name": str(data.get(CONF_UTILITY) or entry.title)},
         )
 
+    # ------------------------------------------------------------------
+    # KMD EnergyKey / Webtools 3: username + password, no MitID
+    # ------------------------------------------------------------------
+    async def async_step_webtools(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Webtools 3: portal URL (if custom), username, and password."""
+        errors: dict[str, str] = {}
+        u = self._selected_utility
+        preset_url = str(u.get("portal_url") or "").strip()
+        is_custom = u.get("id") == CUSTOM_WEBTOOLS["id"] or not preset_url.startswith("http")
+
+        if user_input is not None:
+            username = str(user_input.get(CONF_WT_USERNAME) or "").strip()
+            password = str(user_input.get(CONF_WT_PASSWORD) or "")
+            raw_url = str(user_input.get(CONF_PORTAL_URL) or preset_url or "").strip()
+            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
+            if not username or not password:
+                errors["base"] = "webtools_missing"
+            elif not raw_url or raw_url in ("https://", "http://"):
+                errors[CONF_PORTAL_URL] = "webtools_portal_required"
+            else:
+                try:
+                    portal_url = normalize_webtools_url(raw_url)
+                except WebtoolsError:
+                    errors[CONF_PORTAL_URL] = "webtools_portal_required"
+                    portal_url = raw_url
+                if not errors:
+                    await self.async_set_unique_id(webtools_unique_id(portal_url, username))
+                    self._abort_if_unique_id_configured()
+                    try:
+                        meters = await async_validate_webtools(
+                            self.hass, portal_url, username, password
+                        )
+                    except WebtoolsLoginError:
+                        errors["base"] = "webtools_invalid_auth"
+                    except WebtoolsError:
+                        errors["base"] = "webtools_cannot_connect"
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.exception("Unexpected Webtools error during setup")
+                        errors["base"] = "unknown"
+                    else:
+                        if not meters:
+                            errors["base"] = "webtools_no_heat_meter"
+                        else:
+                            self._wt_pending = {
+                                CONF_BACKEND: BACKEND_WEBTOOLS,
+                                CONF_UTILITY: u.get("name") or "KMD EnergyKey / Webtools",
+                                CONF_UTILITY_ID: u.get("id", CUSTOM_WEBTOOLS["id"]),
+                                CONF_UTILITY_STATUS: u.get("status", "pending_test"),
+                                CONF_PORTAL_URL: portal_url,
+                                CONF_LOCATION_NAME: location_name,
+                                CONF_WT_USERNAME: username,
+                                CONF_WT_PASSWORD: password,
+                            }
+                            if u.get("latitude") is not None:
+                                self._wt_pending[CONF_UTILITY_LATITUDE] = u["latitude"]
+                                self._wt_pending[CONF_UTILITY_LONGITUDE] = u["longitude"]
+                            self._wt_meters = meters
+                            if len(meters) > 1:
+                                return await self.async_step_webtools_meter()
+                            self._wt_pending[CONF_WT_ITEM_ID] = meters[0]["id"]
+                            self._wt_pending[CONF_WT_ITEM_CATEGORY] = meters[0].get(
+                                "category", DEFAULT_WT_ITEM_CATEGORY
+                            )
+                            return self._create_webtools_entry()
+
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_WT_USERNAME, default=""): str,
+            vol.Required(CONF_WT_PASSWORD): _PASSWORD_SELECTOR,
+        }
+        if is_custom:
+            fields[vol.Required(CONF_PORTAL_URL, default=preset_url or "https://")] = str
+        fields[vol.Optional(CONF_LOCATION_NAME, default=u.get("city", ""))] = str
+        return self.async_show_form(
+            step_id="webtools",
+            data_schema=vol.Schema(fields),
+            errors=errors,
+            description_placeholders={
+                "utility_name": str(u.get("name") or "KMD EnergyKey / Webtools"),
+                "portal_url": preset_url or "https://webtools.frb-forsyning.dk/",
+                "status_badge": _status_badge(u.get("status")),
+            },
+        )
+
+    async def async_step_webtools_meter(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Pick the district heating meter when the Webtools account has more than one."""
+        if user_input is not None:
+            chosen_id = str(user_input[CONF_WT_ITEM_ID])
+            chosen = next((m for m in self._wt_meters if m["id"] == chosen_id), None)
+            self._wt_pending[CONF_WT_ITEM_ID] = chosen_id
+            self._wt_pending[CONF_WT_ITEM_CATEGORY] = (
+                chosen.get("category", DEFAULT_WT_ITEM_CATEGORY)
+                if chosen
+                else DEFAULT_WT_ITEM_CATEGORY
+            )
+            return self._create_webtools_entry()
+        options = [
+            SelectOptionDict(value=str(m["id"]), label=_webtools_meter_label(i, m))
+            for i, m in enumerate(self._wt_meters, 1)
+        ]
+        return self.async_show_form(
+            step_id="webtools_meter",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_WT_ITEM_ID, default=options[0]["value"]): SelectSelector(
+                        SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN)
+                    )
+                }
+            ),
+        )
+
+    def _create_webtools_entry(self) -> FlowResult:
+        data = dict(self._wt_pending)
+        self._wt_pending = {}
+        self._wt_meters = []
+        return self.async_create_entry(
+            title=str(data.get(CONF_UTILITY) or "KMD EnergyKey / Webtools"),
+            data=data,
+            options={
+                CONF_AUTO_SYNC: DEFAULT_AUTO_SYNC,
+                CONF_AUTO_SYNC_HOUR: DEFAULT_AUTO_SYNC_HOUR,
+                CONF_SYNC_REMINDER: DEFAULT_SYNC_REMINDER_BY_BACKEND[BACKEND_WEBTOOLS],
+            },
+        )
+
+    async def async_step_reconfigure_webtools(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Update Webtools username, password (empty = keep) or portal URL."""
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+        data = dict(entry.data)
+        if user_input is not None:
+            username = str(user_input.get(CONF_WT_USERNAME) or "").strip()
+            password = str(user_input.get(CONF_WT_PASSWORD) or "") or str(
+                data.get(CONF_WT_PASSWORD) or ""
+            )
+            raw_url = str(user_input.get(CONF_PORTAL_URL) or data.get(CONF_PORTAL_URL) or "").strip()
+            if not username or not password:
+                errors["base"] = "webtools_missing"
+            else:
+                try:
+                    portal_url = normalize_webtools_url(raw_url)
+                except WebtoolsError:
+                    errors[CONF_PORTAL_URL] = "webtools_portal_required"
+                    portal_url = raw_url
+                if not errors:
+                    try:
+                        meters = await async_validate_webtools(
+                            self.hass, portal_url, username, password
+                        )
+                    except WebtoolsLoginError:
+                        errors["base"] = "webtools_invalid_auth"
+                    except WebtoolsError:
+                        errors["base"] = "webtools_cannot_connect"
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.exception("Unexpected Webtools error during reconfigure")
+                        errors["base"] = "unknown"
+                    else:
+                        if not meters:
+                            errors["base"] = "webtools_no_heat_meter"
+                        else:
+                            updates: dict[str, Any] = {
+                                CONF_WT_USERNAME: username,
+                                CONF_WT_PASSWORD: password,
+                                CONF_PORTAL_URL: portal_url,
+                            }
+                            if not data.get(CONF_WT_ITEM_ID):
+                                updates[CONF_WT_ITEM_ID] = meters[0]["id"]
+                                updates[CONF_WT_ITEM_CATEGORY] = meters[0].get(
+                                    "category", DEFAULT_WT_ITEM_CATEGORY
+                                )
+                            return self.async_update_reload_and_abort(entry, data_updates=updates)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_WT_USERNAME, default=str(data.get(CONF_WT_USERNAME) or "")): str,
+                vol.Optional(CONF_WT_PASSWORD, default=""): _PASSWORD_SELECTOR,
+                vol.Required(
+                    CONF_PORTAL_URL, default=str(data.get(CONF_PORTAL_URL) or "https://")
+                ): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="reconfigure_webtools",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"utility_name": str(data.get(CONF_UTILITY) or entry.title)},
+        )
+
 
 class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
     """Handle options for KMD Easy Energy."""
@@ -1319,7 +1588,7 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
                 ): bool,
             }
         )
-        if backend in (BACKEND_EFORSYNING, BACKEND_WATTSON):
+        if backend in AUTO_SYNC_BACKENDS:
             schema = schema.extend(
                 {
                     vol.Optional(

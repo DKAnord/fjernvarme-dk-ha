@@ -828,8 +828,17 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert vestforsyning["tier"] == "confirmed"
     assert vestforsyning["auth_method"] == "MitID"
     wattson = {u["id"] for u in data["utilities"] if u.get("backend") == "wattson"}
-    others = eforsyning | wattson
+    webtools = {u["id"] for u in data["utilities"] if u.get("backend") == "webtools"}
+    others = eforsyning | wattson | webtools
     assert wattson >= {"aalborg-forsyning", "forsyning-helsingor", "fjernvarme-fyn", "hillerod-forsyning"}
+    assert webtools == {"frederiksberg-forsyning"}
+    frb = by_id["frederiksberg-forsyning"]
+    assert frb["backend"] == "webtools"
+    assert frb["portal_url"] == "https://webtools.frb-forsyning.dk/"
+    assert (
+        _format_utility_label(frb)
+        == "🧪 Frederiksberg Forsyning (Frederiksberg) — Webtools (afventer 1. test)"
+    )
     assert by_id["hillerod-forsyning"]["status"] == "confirmed"
     assert by_id["hillerod-forsyning"]["tier"] == "confirmed"
     assert all(u["backend"] == "kmd" for k, u in by_id.items() if k not in others)

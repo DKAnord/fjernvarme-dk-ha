@@ -26,6 +26,8 @@ SENSITIVE_CACHE_KEYS = (
     "authorization",
     "refresh_token",
     "wattson_refresh_token",
+    "webtools_password",
+    "webtools_session_id",
 )
 
 _REDACT_QS = re.compile(

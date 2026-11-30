@@ -2,6 +2,18 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet (Ny platform: KMD EnergyKey / Webtools 3)
+- **Ny backend `webtools` for Frederiksberg Forsyning ([issue #96](https://github.com/DKAnord/fjernvarme-dk-ha/issues/96), tak til `@dabstar`):**
+  - Migrerer **Frederiksberg Forsyning** (`frederiksberg-forsyning`) til **KMD EnergyKey / Webtools 3** (`https://webtools.frb-forsyning.dk/`) og tilføjer generisk valgmulighed **Andet KMD EnergyKey / Webtools-værk** (`webtools-custom`).
+  - **Login uden MitID & daglig auto-synk:** Logger ind via `/wts/login` med brugernavn og adgangskode (inkl. håndtering af `HTTP 500` + `errorCode: 902`, `Session-Id`/`wt3SessionId`, valg af aktiv `district_heating`-måler fra `/wts/itemGroups` samt understøttelse af flere målere og *Genkonfigurer*), synkroniserer automatisk dagligt (og manuelt via `kmd_easy_energy.sync`), og redigerer alle legitimationsoplysninger og interne ID'er i *Diagnostics*.
+  - **Strikt TLS med GoDaddy R1-cross-G2 mellemliggende certifikat:** Indbygget certifikatvalidering (`build_webtools_ssl_context`), så portaler uden mellemliggende cross-sign kæde i standard `certifi`/OpenSSL-storen forbindes sikkert med fuld hostname- og certifikatkontrol (aldrig deaktiveret TLS-verifikation).
+- **Forbrug, budgetprognose & dedikeret afkøling (`ΔT`):**
+  - Henter døgnforbrug (`month_by_days`), nylige døgn på timebasis (`day_by_hours`) til 24-timers forbrugsprofilen (med sikker `>= 0.0` afskæring for modregnings-/korrektionstimer, korrekt filtrering af ufærdige timer `complete: false, null: true` og fuld historik i Home Assistant Energy via døgnstatistik), samt ÅTD-forbrug vs. budget fra `/wts/overviewDistrictHeating/`.
+  - **Ny `cooling`-capability, sensor & kortvisning:** Når en Webtools-portal rapporterer `penaltyType: "Cooling"` / afkølingssensor (`none@celcius`), oprettes **`sensor.<værk>_cooling` (`Afkøling (ΔT)`)**, og både `custom:kmd-easy-energy-card` og `custom:dansk-forbrug-card` viser dedikeret KPI, månedssøjlegraf mod forsyningens målinterval samt indsigt — strengt adskilt fra `return_temperature`, fordi *højere* `ΔT` er bedre.
+- **Frederiksberg Forsyning 2027-takst:** Tilføjet officielle 2027-priser pr. `2027-01-01` inkl. moms (`0,61716 kr./kWh` / `617,16 kr./MWh`, fast arealbidrag `27,50 kr./m²/år`, dårlig afkølingstillæg `+0,00531 kr./kWh/°C` over `50 °C`).
+
 ## [1.5.2] - 2026-11-29
 
 ### Tilføjet & Bekræftet

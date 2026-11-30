@@ -30,6 +30,9 @@ def test_static_backend_capabilities() -> None:
     ef = BACKEND_CAPABILITIES["eforsyning"]
     assert {"daily", "monthly", "temperatures", "volume", "settlement"} <= ef
     assert not ef & {"hourly", "mitid", "billing", "forecast"}
+    wt = BACKEND_CAPABILITIES["webtools"]
+    assert {"hourly", "daily", "monthly", "cooling", "temperatures", "volume", "cost", "forecast", "auto_sync"} <= wt
+    assert not wt & {"mitid", "billing"}
 
 
 def test_kmd_full_data_has_everything() -> None:
@@ -152,3 +155,30 @@ def test_tightened_capability_predicates() -> None:
     assert "volume" in data_capabilities(
         {"daily_m3": {"month": "November 2026", "total": 42.5, "source": "kmd_cooling"}}
     )
+    # Dedicated Webtools cooling (ΔT) claims cooling, never temperatures
+    cool_state = {
+        "daily": {"days": {"1": 45}},
+        "monthly": {"2026": {"Nov": 1400}},
+        "hourly": {"kwh": [1.0] * 24},
+        "forecast": {"expected_kwh": 21133},
+        "cooling": {"latest": 20.1, "annual": {"2026": 20.1}, "low_limit": 26, "high_limit": 36},
+    }
+    assert "cooling" in data_capabilities(cool_state)
+    assert "temperatures" not in data_capabilities(cool_state)
+    assert "cooling" not in data_capabilities({"cooling": {"latest": 0, "annual": {}}})
+    wt_caps = effective_capabilities(
+        "webtools",
+        cool_state,
+        reminder_enabled=False,
+        auto_sync_enabled=True,
+    )
+    assert {"cooling", "hourly", "forecast", "auto_sync", "daily", "monthly"} <= set(wt_caps)
+    assert "temperatures" not in wt_caps and "mitid" not in wt_caps
+
+    from kmd_easy_energy.sensor import sensors_for
+
+    entry = SimpleNamespace(entry_id="e_wt", title="Frb")
+    wt_no_cool = {type(s).__name__ for s in sensors_for(_coord("webtools", ["hourly", "forecast"]), entry)}
+    assert "KMDCoolingSensor" not in wt_no_cool and "KMDReturnTempSensor" not in wt_no_cool
+    wt_with_cool = {type(s).__name__ for s in sensors_for(_coord("webtools", ["cooling", "hourly", "forecast"]), entry)}
+    assert "KMDCoolingSensor" in wt_with_cool and "KMDReturnTempSensor" not in wt_with_cool

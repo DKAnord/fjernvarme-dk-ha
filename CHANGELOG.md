@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet (E|Forsyning: Sammenlign forbrug / normtal)
+- **Normtal for lignende ejendomme:** E|Forsyning-backenden henter nu én gang pr. sync værkets *Sammenlign forbrug*-benchmark (`api/getnormtal` med værkets offentlige FOF-script fra Umbraco-siden `sammenlign-forbrug`) og eksponerer det som attributten `benchmark` på `sensor.<værk>_overview` (`normtal_kwh_per_m2`, `realiseret_kwh_per_m2`, `area_m2`, `year`, `insufficient_data`) samt som ny sensor `sensor.<værk>_normtal_similar_properties` (`kWh/m²`). Hentningen er fail-soft: mangler siden/scriptet, eller fejler kaldet, fortsætter sync uændret og sidst kendte værdi bevares. Sensoren oprettes kun, når værket faktisk leverer et normtal (KMD og Watts On er uændrede).
+
 ## [1.5.2] - 2026-11-29
 
 ### Tilføjet & Bekræftet

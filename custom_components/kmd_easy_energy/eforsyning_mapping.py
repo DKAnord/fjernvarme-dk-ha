@@ -192,6 +192,14 @@ def apply_eforsyning_data(
     if billing_summary:
         ef_meta["billing_summary"] = billing_summary
     state["eforsyning"] = ef_meta
+    # Normtal benchmark: key absent = not fetched this time (keep the cached
+    # value); an empty dict = the utility offers no benchmark (drop it).
+    if "benchmark" in fetched:
+        new_bm = fetched.get("benchmark")
+        if isinstance(new_bm, dict) and new_bm:
+            state["benchmark"] = dict(new_bm)
+        else:
+            state.pop("benchmark", None)
     return state
 
 

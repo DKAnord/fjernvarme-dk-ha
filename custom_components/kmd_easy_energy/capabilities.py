@@ -8,6 +8,7 @@ otherwise be empty or show "unknown".
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .const import BACKEND_EFORSYNING, BACKEND_KMD, BACKEND_WATTSON
@@ -24,6 +25,8 @@ CAP_FORECAST = "forecast"
 CAP_MITID = "mitid"
 CAP_REMINDER = "reminder"
 CAP_AUTO_SYNC = "auto_sync"
+# Normtal: average consumption per m² for similar properties (E|Forsyning only).
+CAP_BENCHMARK = "benchmark"
 
 # Data capabilities a backend can fill at all.
 BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
@@ -54,6 +57,7 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
             CAP_SETTLEMENT,
             CAP_REMINDER,
             CAP_AUTO_SYNC,
+            CAP_BENCHMARK,
         }
     ),
     # Watts On (Aalborg Forsyning): expected hourly heat data, but the heat
@@ -78,7 +82,8 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
 # created after a sync or option detected matching data (the entry reloads once then).
 DETECTED_CAPABILITIES: dict[str, frozenset[str]] = {
     BACKEND_KMD: frozenset({CAP_SETTLEMENT}),
-    BACKEND_EFORSYNING: frozenset({CAP_SETTLEMENT}),
+    # Benchmark: only utilities with a "Sammenlign forbrug" page deliver it.
+    BACKEND_EFORSYNING: frozenset({CAP_SETTLEMENT, CAP_BENCHMARK}),
     BACKEND_WATTSON: frozenset({CAP_HOURLY, CAP_TEMPERATURES, CAP_VOLUME, CAP_SETTLEMENT}),
 }
 
@@ -92,7 +97,20 @@ _DATA_CAPS = (
     CAP_BILLING,
     CAP_SETTLEMENT,
     CAP_FORECAST,
+    CAP_BENCHMARK,
 )
+
+
+def has_benchmark(state: Any) -> bool:
+    """True when the cache holds a fetched normtal benchmark (even 'insufficient data')."""
+    bm = state.get("benchmark") if isinstance(state, Mapping) else None
+    return isinstance(bm, Mapping) and bm.get("year") is not None and (
+        bm.get("insufficient_data") is True
+        or any(
+            isinstance(bm.get(k), (int, float)) and not isinstance(bm.get(k), bool)
+            for k in ("normtal_kwh_per_m2", "normtal_m3_per_m2")
+        )
+    )
 
 
 def backend_capabilities(backend: str | None) -> frozenset[str]:
@@ -181,6 +199,8 @@ def data_capabilities(state: dict[str, Any] | None) -> set[str]:
     exp_kwh = (s.get("forecast") or {}).get("expected_kwh")
     if isinstance(exp_kwh, (int, float)) and not isinstance(exp_kwh, bool) and float(exp_kwh) > 0:
         caps.add(CAP_FORECAST)
+    if has_benchmark(s):
+        caps.add(CAP_BENCHMARK)
     return caps
 
 

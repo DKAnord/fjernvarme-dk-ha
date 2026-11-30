@@ -18,7 +18,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .capabilities import CAP_BILLING, CAP_COST, CAP_SETTLEMENT, CAP_TEMPERATURES, CAP_VOLUME
+from .capabilities import (
+    CAP_BENCHMARK,
+    CAP_BILLING,
+    CAP_COST,
+    CAP_SETTLEMENT,
+    CAP_TEMPERATURES,
+    CAP_VOLUME,
+)
 from .coordinator import KMDEasyEnergyCoordinator
 from .insights import DK_TZ
 
@@ -58,6 +65,7 @@ SENSOR_CAPABILITY: dict[str, str] = {
     "KMDLatestDayCostSensor": CAP_COST,
     "KMDMonthCostSensor": CAP_COST,
     "KMDYearCostSensor": CAP_COST,
+    "KMDBenchmarkSensor": CAP_BENCHMARK,
 }
 
 
@@ -83,6 +91,7 @@ def sensors_for(coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> li
         KMDKwhPerHddSensor,
         KMDNormalizedAnnualSensor,
         KMDForecastAnnualSensor,
+        KMDBenchmarkSensor,
         KMDLastSyncSensor,
     ]
     return [
@@ -264,6 +273,7 @@ class KMDOverviewSensor(KMDBaseSensor):
             "billing": data.get("billing") or {},
             "settlement": data.get("settlement") or {},
             "cost_estimate": data.get("cost_estimate") or {},
+            "benchmark": data.get("benchmark") or {},
             "available_units": data.get("available_units") or [],
             **_sync_attrs(self.coordinator),
         }
@@ -739,6 +749,42 @@ class KMDForecastAnnualSensor(KMDBaseSensor):
     def extra_state_attributes(self) -> dict[str, Any]:
         dd = dict((self.coordinator.data or {}).get("degree_day") or {})
         return dd
+
+
+class KMDBenchmarkSensor(KMDBaseSensor):
+    """E|Forsyning normtal: last year's average kWh/m² for similar properties."""
+
+    _attr_translation_key = "benchmark_normtal"
+    _attr_native_unit_of_measurement = "kWh/m²"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+    _attr_icon = "mdi:home-analytics"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_benchmark_normtal"
+
+    @property
+    def native_value(self) -> float | None:
+        value = ((self.coordinator.data or {}).get("benchmark") or {}).get("normtal_kwh_per_m2")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        bm = (self.coordinator.data or {}).get("benchmark") or {}
+        return {
+            k: bm.get(k)
+            for k in (
+                "year",
+                "realiseret_kwh_per_m2",
+                "realiseret_partial_year",
+                "area_m2",
+                "insufficient_data",
+            )
+            if k in bm
+        }
 
 
 class KMDLastSyncSensor(KMDBaseSensor):

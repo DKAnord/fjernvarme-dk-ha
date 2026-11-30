@@ -2,7 +2,13 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.6.0] - 2026-11-30
+
+### Tilføjet & Bekræftet (E|Forsyning-værker)
+- **SONFOR Varme bekræftet live ([issue #99](https://github.com/DKAnord/fjernvarme-dk-ha/issues/99), tak til `@DevNullGamer`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`sonfor-varme`, `https://eforsyning.dk/sonfor/`, verificeret med `kWh`, `m³` og `°C`) inkl. officielle 2026- og 2027-takster.
+- **Mosede Fjernvarmeværk a.m.b.a. tilføjet og bekræftet live + 2026-takster ([issue #100](https://github.com/DKAnord/fjernvarme-dk-ha/issues/100), tak til `@PerseusDK`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`mosede-fjernvarmevaerk`, `forsyningId: CA63442F-C524-4FA0-A8FC-BDBC688D0E2D`, `https://eforsyning.dk/mosede/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026-takster inkl. moms (`0,4197 kr./kWh` variabel + `0,60868 kr./kWh` 3-års gennemsnitsbidrag = `1,02838 kr./kWh`, `6,83 kr./m²/år`, `2.093,74 kr./år` enhedsbidrag).
+- **Løkken Varmeværk A.m.b.a. tilføjet og bekræftet live + 2026-takster ([issue #101](https://github.com/DKAnord/fjernvarme-dk-ha/issues/101), tak til `@r6hcmc`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`lokken-varmevaerk`, `forsyningId: 54EA9177-8AAB-4D90-8E08-66694AD324E4`, `https://eforsyning.dk/lokken/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026-takster inkl. moms (`0,44375 kr./kWh`, `23,65 kr./m²/år`, `2.343,75 kr./år` fast abonnement + målerleje samt `±1 %/°C` fremløbsafhængig motivationstarif).
+- **Trustrup-Lyngby Varmeværk A.m.b.a. tilføjet og bekræftet live + 2026/2027-takster ([issue #102](https://github.com/DKAnord/fjernvarme-dk-ha/issues/102), tak til `@cm7raul7`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`trustrup-lyngby-varmevaerk`, `forsyningId: 6D41BB37-CDD5-45ED-8E49-E81C97804BE0`, `https://eforsyning.dk/tlv-varme/`, automatisk opgradering fra `eforsyning-custom` — nu **57** live-bekræftede værker og **86/86** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026/2027-takster inkl. moms (Zone 1: `0,57125` / `0,61 kr./kWh`, BBR `30,00` / `31,25 kr./m²/år`, målerbidrag `1.000,00` / `1.050,00 kr./år` samt asymmetrisk motivationstarif `-1 %/°C` bonus under `30 °C` og `+2 %/°C` tillæg over `35 °C`, maks. `25 %`).
 
 ### Tilføjet (Ny platform: KMD EnergyKey / Webtools 3)
 - **Ny backend `webtools` for Frederiksberg Forsyning ([issue #96](https://github.com/DKAnord/fjernvarme-dk-ha/issues/96), tak til `@dabstar`):**
@@ -19,6 +25,7 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 
 ### Rettet
 - **Kortets returtemperatur-indstillinger bevarer automatisk `Forv_Retur`-kurve ([issue #70](https://github.com/DKAnord/fjernvarme-dk-ha/issues/70), tak til `@simonruds-sandcraft`):** Indstillingspanelet (`⚙️`) på E|Forsyning / ikke-MitID værker forudfylder og fastfryser ikke længere automatiske `Forv_Retur`- eller dynamiske fremløbsgrænser, når der gemmes varmepris, faste bidrag eller boligareal; nulstilling til `0` nulstiller nu både `bonus_temp` og `penalty_temp`, og ved aktiv manuel overstyring vises en 1-klik knap `↳ Brug automatisk forventet retur`.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.6.0`.
 
 ## [1.5.2] - 2026-11-29
 

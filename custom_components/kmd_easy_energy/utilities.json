@@ -1051,14 +1051,14 @@
       "name": "SONFOR Varme",
       "city": "Sønderborg",
       "portal_url": "https://eforsyning.dk/sonfor/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "Forbrugernummer + webpinkode",
       "backend": "eforsyning",
       "eforsyning_supplier_id": "EA025A06-81B4-4FAA-83CE-320CE1346BAB",
       "latitude": 54.914,
       "longitude": 9.79,
-      "notes": "E|Forsyning (afventer 1. test). forsyningid og AppServerUri bekræftet offentligt via GetVaerkSettings. Login med forbrugernummer + webpinkode fra regningen; daglige aflæsninger.",
+      "notes": "E|Forsyning (bekræftet live via issue #99 af @DevNullGamer — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/sonfor/) bekræftet live via GetVaerkSettings. Login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger.",
       "tariffs": [
         {
           "year": 2026,
@@ -1971,6 +1971,196 @@
           "fixed_fee_dkk_per_year": 1875.0,
           "source": "https://vtv-vildbjerg.dk/p/Vildbjerg%20Tekniske%20V%C3%A6rker/Vildbjerg%20Varmev%C3%A6rk/Priser/takstblad-2026-april---december.pdf",
           "source_note": "Takstblad pr. 1. april 2026 (Vildbjerg Varme A/S, apr–dec 2026): Forbrugsbidrag 217,00 kr./MWh ekskl. moms / 271,25 kr./MWh inkl. moms (0,27125 kr./kWh) samt 3,00 ekskl. / 3,75 kr./m³ inkl. moms (afkøling afregnes via vandmængden). Faste bidrag: effektbidrag bolig/erhverv (BBR) 12,00 ekskl. / 15,00 kr./m²/år inkl. moms og abonnementsbidrag 1.500,00 ekskl. / 1.875,00 kr./måler/år inkl. moms (ekstra bidrag i Timring: +2.400,00 ekskl. / +3.000,00 kr./år inkl. moms)."
+        }
+      ]
+    },
+    {
+      "id": "mosede-fjernvarmevaerk",
+      "name": "Mosede Fjernvarmeværk a.m.b.a.",
+      "city": "Greve",
+      "portal_url": "https://eforsyning.dk/mosede/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "CA63442F-C524-4FA0-A8FC-BDBC688D0E2D",
+      "latitude": 55.582,
+      "longitude": 12.299,
+      "notes": "E|Forsyning (bekræftet live via issue #100 af @PerseusDK — kWh og m³, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/mosede/) bekræftet live via GetVaerkSettings; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Tarifblad 2026 (inkl. moms): variabelt bidrag 419,70 kr./MWh + 3-års gennemsnitsbidrag 608,68 kr./MWh = 1.028,38 kr./MWh (1,02838 kr./kWh; ønsker man kun ren variabel sats 0,4197 kr./kWh, kan den overstyres under ⚙️), arealbidrag 6,83 kr./m²/år samt enhedsbidrag for parcelhus (≤250 m²) 2.093,74 kr./år; ingen motivationstarif. Bemærk at Greve Fjernvarme A.m.b.a. overtager forsyningen pr. 01.01.2027.",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 1.02838,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 6.83,
+          "fixed_fee_dkk_per_year": 2093.74,
+          "source": "https://mosedefv.dk/wordpress2/wp-content/uploads/Tarif-2026-MFV.pdf",
+          "source_note": "Tarifblad 2026 (Mosede Fjernvarmeværk a.m.b.a., gældende fra 01-01-2026, inkl. 25 % moms): Variabelt bidrag 419,70 kr./MWh (335,76 ekskl.) + bidrag for 3-års gennemsnit 608,68 kr./MWh (486,94 ekskl.) = 1.028,38 kr./MWh (1,02838 kr./kWh; ren variabel sats 0,4197 kr./kWh kan vælges under ⚙️). Fast bidrag: 6,83 kr./m²/år (5,46 ekskl.) og enhedsbidrag ved parcelhuse ≤250 m²: 2.093,74 kr./år (1.674,99 ekskl.). Greve Fjernvarme A.m.b.a. overtager driften pr. 01-01-2027."
+        }
+      ]
+    },
+    {
+      "id": "lokken-varmevaerk",
+      "name": "Løkken Varmeværk A.m.b.a.",
+      "city": "Løkken",
+      "portal_url": "https://eforsyning.dk/lokken/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "54EA9177-8AAB-4D90-8E08-66694AD324E4",
+      "latitude": 57.372,
+      "longitude": 9.714,
+      "notes": "E|Forsyning (bekræftet live via issue #101 af @r6hcmc — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/lokken/) bekræftet live via GetVaerkSettings; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Prisblad 2026 (inkl. moms): forbrugspris 443,75 kr./MWh (0,44375 kr./kWh), fast bidrag 23,65 kr./m²/år (min. 80 m²) samt abonnement 2.000,00 kr./år + målerleje 343,75 kr./år = 2.343,75 kr./år. Motivationstarif 2026: ±1 %/°C (både bonus og tillæg) ift. fremløbsafhængig kurve (55→41 °C til 75→34 °C; bruger automatisk Forv_Retur når tilgængelig).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.44375,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 23.65,
+          "fixed_fee_dkk_per_year": 2343.75,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": true,
+          "bonus_temp": 37.0,
+          "penalty_temp": 37.0,
+          "expected_return_by_forward_temp": [
+            [
+              55.0,
+              41.0
+            ],
+            [
+              56.0,
+              41.0
+            ],
+            [
+              57.0,
+              40.0
+            ],
+            [
+              58.0,
+              40.0
+            ],
+            [
+              59.0,
+              39.0
+            ],
+            [
+              60.0,
+              39.0
+            ],
+            [
+              61.0,
+              39.0
+            ],
+            [
+              62.0,
+              38.0
+            ],
+            [
+              63.0,
+              38.0
+            ],
+            [
+              64.0,
+              37.0
+            ],
+            [
+              65.0,
+              37.0
+            ],
+            [
+              66.0,
+              37.0
+            ],
+            [
+              67.0,
+              36.0
+            ],
+            [
+              68.0,
+              36.0
+            ],
+            [
+              69.0,
+              36.0
+            ],
+            [
+              70.0,
+              35.0
+            ],
+            [
+              71.0,
+              35.0
+            ],
+            [
+              72.0,
+              35.0
+            ],
+            [
+              73.0,
+              34.0
+            ],
+            [
+              74.0,
+              34.0
+            ],
+            [
+              75.0,
+              34.0
+            ]
+          ],
+          "source": "https://www.loekkenvarmevaerk.dk/prisblad",
+          "source_note": "Prisblad 2026 & Motivationstarif 2026 (https://www.loekkenvarmevaerk.dk/motivationstarif, Løkken Varmeværk A.m.b.a., inkl. moms): Forbrug 355,00 ekskl. / 443,75 kr./MWh inkl. moms (0,44375 kr./kWh). Fastbidrag 18,92 ekskl. / 23,65 kr./m²/år (min. 80 m²). Abonnement 1.600,00 ekskl. / 2.000,00 kr./år + målerleje 275,00 ekskl. / 343,75 kr./år = 2.343,75 kr./år. Motivationstarif: ±1 %/°C af MWh-prisen mod fremløbsafhængig tabel (55–75 °C → 41–34 °C)."
+        }
+      ]
+    },
+    {
+      "id": "trustrup-lyngby-varmevaerk",
+      "name": "Trustrup-Lyngby Varmeværk A.m.b.a.",
+      "city": "Trustrup",
+      "portal_url": "https://eforsyning.dk/tlv-varme/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "6D41BB37-CDD5-45ED-8E49-E81C97804BE0",
+      "latitude": 56.348,
+      "longitude": 10.768,
+      "notes": "E|Forsyning (bekræftet live via issue #102 af @cm7raul7 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/tlv/) bekræftet live via GetVaerkSettings; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Tarifblad 2026/2027 (inkl. moms, Zone 1 standard; Zone 2 Balle/Hoed/Glatved m.fl. 0,79875 kr./kWh i 2026 / 0,8375 kr./kWh i 2027 kan overstyres under ⚙️): forbrug 0,57125 kr./kWh (2026) / 0,61 kr./kWh (2027), fast BBR-afgift 30,00 kr./m²/år (2026) / 31,25 kr./m²/år (2027, maks. 250 m²) og måler-/abonnementsbidrag 1.000,00 kr./år (2026) / 1.050,00 kr./år (2027). Motivationstarif: neutralzone 30–35 °C ved fremløb ≥65 °C (forskydes +0,5 °C pr. °C under 65 °C), -1 %/°C bonus under nedre grænse og +2 %/°C tillæg over øvre grænse (maks. 25 %).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.57125,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 30.0,
+          "fixed_fee_dkk_per_year": 1000.0,
+          "bonus_temp": 30.0,
+          "penalty_temp": 35.0,
+          "motivation_bonus": true,
+          "motivation_bonus_pct_per_k": 1.0,
+          "motivation_penalty_pct_per_k": 2.0,
+          "motivation_max_pct": 25.0,
+          "source": "https://tlvforsyning.dk/p/TLV%20Forsyning/Tarifblad/tarifblad-2026-trustrup-lyngby-varmevaerk-amba.pdf",
+          "source_note": "Tarifblad 2026 (Trustrup-Lyngby Varmeværk A.m.b.a., gældende 01-01-2026 til 31-12-2026, inkl. moms): Forbrug Zone 1: 457,00 ekskl. / 571,25 kr./MWh inkl. moms (0,57125 kr./kWh; Zone 2: 639,00 ekskl. / 798,75 kr./MWh = 0,79875 kr./kWh). Fast afgift alm. bolig 0–250 m²: 24,00 ekskl. / 30,00 kr./m²/år inkl. moms. Målerbidrag: 800,00 ekskl. / 1.000,00 kr./år inkl. moms. Motivationstarif: neutralzone 30–35 °C ved fremløb >=65 °C (+0,5 °C pr. °C under 65 °C), -1 %/°C bonus, +2 %/°C tillæg (maks. 25 %)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.61,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 31.25,
+          "fixed_fee_dkk_per_year": 1050.0,
+          "bonus_temp": 30.0,
+          "penalty_temp": 35.0,
+          "motivation_bonus": true,
+          "motivation_bonus_pct_per_k": 1.0,
+          "motivation_penalty_pct_per_k": 2.0,
+          "motivation_max_pct": 25.0,
+          "source": "https://tlvforsyning.dk/p/TLV%20Forsyning/Tarifblad/Tarifblad_2027_Trustrup-Lyngby_Varmevaerk.pdf",
+          "source_note": "Tarifblad 2027 (Trustrup-Lyngby Varmeværk A.m.b.a., gældende fra 01-01-2027, inkl. moms): Forbrug Zone 1: 488,00 ekskl. / 610,00 kr./MWh inkl. moms (0,61 kr./kWh; Zone 2: 670,00 ekskl. / 837,50 kr./MWh = 0,8375 kr./kWh). Fast afgift alm. bolig 0–250 m²: 25,00 ekskl. / 31,25 kr./m²/år inkl. moms. Abonnementsbidrag: 840,00 ekskl. / 1.050,00 kr./år inkl. moms. Motivationstarif: neutralzone 30–35 °C ved fremløb >=65 °C (+0,5 °C pr. °C under 65 °C), -1 %/°C bonus (maks. 25 %) og +2 %/°C tillæg (maks. 25 %)."
         }
       ]
     },
@@ -3403,5 +3593,5 @@
       ]
     }
   ],
-  "last_updated": "2026-11-29"
+  "last_updated": "2026-11-30"
 }

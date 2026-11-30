@@ -566,7 +566,7 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert fh["tier"] == "confirmed"
 
     eforsyning = {u["id"] for u in data["utilities"] if u.get("backend") == "eforsyning"}
-    assert len(eforsyning) == 61
+    assert len(eforsyning) == 64
     assert "hoje-taastrup-fjernvarme" not in by_id
     assert eforsyning >= {
         "soroe-fjernvarme",
@@ -594,6 +594,10 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
         "vraa-varmevaerk",
         "varmega",
         "vildbjerg-varme",
+        "sonfor-varme",
+        "mosede-fjernvarmevaerk",
+        "lokken-varmevaerk",
+        "trustrup-lyngby-varmevaerk",
         "gladsaxe-fjernvarme",
         "aalestrup-norager-energi",
         "greve-fjernvarme",
@@ -771,6 +775,26 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert vildbjerg["tier"] == "confirmed"
     assert vildbjerg["eforsyning_supplier_id"] == "A931B607-13BB-4306-AEB2-619B7DCEC992"
     assert vildbjerg["portal_url"] == "https://eforsyning.dk/vtvvarme/"
+    sonfor = by_id["sonfor-varme"]
+    assert sonfor["status"] == "confirmed"
+    assert sonfor["tier"] == "confirmed"
+    assert sonfor["eforsyning_supplier_id"] == "EA025A06-81B4-4FAA-83CE-320CE1346BAB"
+    assert sonfor["portal_url"] == "https://eforsyning.dk/sonfor/"
+    mosede = by_id["mosede-fjernvarmevaerk"]
+    assert mosede["status"] == "confirmed"
+    assert mosede["tier"] == "confirmed"
+    assert mosede["eforsyning_supplier_id"] == "CA63442F-C524-4FA0-A8FC-BDBC688D0E2D"
+    assert mosede["portal_url"] == "https://eforsyning.dk/mosede/"
+    lokken = by_id["lokken-varmevaerk"]
+    assert lokken["status"] == "confirmed"
+    assert lokken["tier"] == "confirmed"
+    assert lokken["eforsyning_supplier_id"] == "54EA9177-8AAB-4D90-8E08-66694AD324E4"
+    assert lokken["portal_url"] == "https://eforsyning.dk/lokken/"
+    tlv = by_id["trustrup-lyngby-varmevaerk"]
+    assert tlv["status"] == "confirmed"
+    assert tlv["tier"] == "confirmed"
+    assert tlv["eforsyning_supplier_id"] == "6D41BB37-CDD5-45ED-8E49-E81C97804BE0"
+    assert tlv["portal_url"] == "https://eforsyning.dk/tlv-varme/"
     gladsaxe = by_id["gladsaxe-fjernvarme"]
     assert gladsaxe["status"] == "confirmed"
     assert gladsaxe["tier"] == "confirmed"

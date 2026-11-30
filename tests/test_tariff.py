@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 83
+    assert len(utilities) == 86
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 83
-    assert len({u["id"] for u in utilities}) == 83
+    assert len(with_tariffs) == len(utilities) == 86
+    assert len({u["id"] for u in utilities}) == 86
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 17, "eforsyning": 61, "wattson": 4, "webtools": 1}
+    assert backends == {"kmd": 17, "eforsyning": 64, "wattson": 4, "webtools": 1}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -873,6 +873,9 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     assert enva.fixed_fee_dkk_per_m2_year == 27.13
     assert enva.suggested_fixed_fee_dkk_per_year == 828.75
 
+    sonfor_meta = {u["id"]: u for u in utilities}["sonfor-varme"]
+    assert sonfor_meta["status"] == "confirmed"
+    assert sonfor_meta["tier"] == "confirmed"
     sonfor_26 = resolve_tariff(
         _entry(data={"utility_id": "sonfor-varme"}),
         today=date(2026, 11, 27),
@@ -2831,3 +2834,175 @@ def test_vildbjerg_varme_confirmed_2026_and_custom_matching() -> None:
     assert r_nov.price_dkk_per_m3 == 3.75
     assert r_nov.fixed_fee_dkk_per_m2_year == 15.0
     assert r_nov.suggested_fixed_fee_dkk_per_year == 1875.0
+
+
+def test_mosede_confirmed_2026_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    mosede = by_id["mosede-fjernvarmevaerk"]
+    assert mosede["status"] == "confirmed"
+    assert mosede["tier"] == "confirmed"
+    assert mosede["eforsyning_supplier_id"] == "CA63442F-C524-4FA0-A8FC-BDBC688D0E2D"
+    assert mosede["portal_url"] == "https://eforsyning.dk/mosede/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "ca63442f-c524-4fa0-a8fc-bdbc688d0e2d",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "mosede-fjernvarmevaerk"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/mosede",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "mosede-fjernvarmevaerk"
+
+    r_26 = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/mosede/",
+            },
+        ),
+        today=date(2026, 11, 30),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "mosede-fjernvarmevaerk"
+    assert r_26.price_dkk_per_kwh == 1.02838
+    assert r_26.fixed_fee_dkk_per_m2_year == 6.83
+    assert r_26.suggested_fixed_fee_dkk_per_year == 2093.74
+
+
+def test_lokken_confirmed_2026_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    lokken = by_id["lokken-varmevaerk"]
+    assert lokken["status"] == "confirmed"
+    assert lokken["tier"] == "confirmed"
+    assert lokken["eforsyning_supplier_id"] == "54EA9177-8AAB-4D90-8E08-66694AD324E4"
+    assert lokken["portal_url"] == "https://eforsyning.dk/lokken/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "54ea9177-8aab-4d90-8e08-66694ad324e4",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "lokken-varmevaerk"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/lokken",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "lokken-varmevaerk"
+
+    r_65 = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/lokken/",
+            },
+        ),
+        today=date(2026, 11, 30),
+        forward_temp=65.0,
+        utilities=utilities,
+    )
+    assert r_65.utility_id == "lokken-varmevaerk"
+    assert r_65.price_dkk_per_kwh == 0.44375
+    assert r_65.fixed_fee_dkk_per_m2_year == 23.65
+    assert r_65.suggested_fixed_fee_dkk_per_year == 2343.75
+    assert r_65.motivation_pct_per_k == 1.0
+    assert r_65.motivation_bonus is True
+    assert r_65.bonus_temp == 37.0
+    assert r_65.penalty_temp == 37.0
+
+    r_70 = resolve_tariff(
+        _entry(data={"utility_id": "lokken-varmevaerk"}),
+        today=date(2026, 11, 30),
+        forward_temp=70.0,
+        utilities=utilities,
+    )
+    assert r_70.bonus_temp == 35.0
+    assert r_70.penalty_temp == 35.0
+
+
+def test_trustrup_lyngby_confirmed_2026_2027_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    tlv = by_id["trustrup-lyngby-varmevaerk"]
+    assert tlv["status"] == "confirmed"
+    assert tlv["tier"] == "confirmed"
+    assert tlv["eforsyning_supplier_id"] == "6D41BB37-CDD5-45ED-8E49-E81C97804BE0"
+    assert tlv["portal_url"] == "https://eforsyning.dk/tlv-varme/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "6d41bb37-cdd5-45ed-8e49-e81c97804be0",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "trustrup-lyngby-varmevaerk"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/tlv-varme",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "trustrup-lyngby-varmevaerk"
+
+    r_26 = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/tlv-varme/",
+            },
+        ),
+        today=date(2026, 11, 30),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "trustrup-lyngby-varmevaerk"
+    assert r_26.price_dkk_per_kwh == 0.57125
+    assert r_26.fixed_fee_dkk_per_m2_year == 30.0
+    assert r_26.suggested_fixed_fee_dkk_per_year == 1000.0
+    assert r_26.bonus_temp == 30.0
+    assert r_26.penalty_temp == 35.0
+    assert r_26.motivation_bonus is True
+    assert r_26.motivation_bonus_pct_per_k == 1.0
+    assert r_26.motivation_penalty_pct_per_k == 2.0
+    assert r_26.motivation_max_pct == 25.0
+
+    r_27 = resolve_tariff(
+        _entry(data={"utility_id": "trustrup-lyngby-varmevaerk"}),
+        today=date(2027, 2, 1),
+        utilities=utilities,
+    )
+    assert r_27.price_dkk_per_kwh == 0.61
+    assert r_27.fixed_fee_dkk_per_m2_year == 31.25
+    assert r_27.suggested_fixed_fee_dkk_per_year == 1050.0
+    assert r_27.bonus_temp == 30.0
+    assert r_27.penalty_temp == 35.0
+    assert r_27.motivation_bonus_pct_per_k == 1.0
+    assert r_27.motivation_penalty_pct_per_k == 2.0
+    assert r_27.motivation_max_pct == 25.0

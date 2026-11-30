@@ -799,21 +799,32 @@ class KMDForecastAnnualSensor(KMDBaseSensor):
 
 
 class KMDBenchmarkSensor(KMDBaseSensor):
-    """E|Forsyning normtal: last year's average kWh/m² for similar properties."""
+    """E|Forsyning normtal: last year's average kWh/m² or m³/m² for similar properties."""
 
     _attr_translation_key = "benchmark_normtal"
-    _attr_native_unit_of_measurement = "kWh/m²"
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_suggested_display_precision = 0
     _attr_icon = "mdi:home-analytics"
+
+    def _is_m3(self) -> bool:
+        bm = (self.coordinator.data or {}).get("benchmark") or {}
+        return bool(bm.get("unit") == "m³/m²" or "normtal_m3_per_m2" in bm)
 
     @property
     def unique_id(self) -> str:
         return f"{self._entry.entry_id}_benchmark_normtal"
 
     @property
+    def native_unit_of_measurement(self) -> str:
+        return "m³/m²" if self._is_m3() else "kWh/m²"
+
+    @property
+    def suggested_display_precision(self) -> int:
+        return 2 if self._is_m3() else 0
+
+    @property
     def native_value(self) -> float | None:
-        value = ((self.coordinator.data or {}).get("benchmark") or {}).get("normtal_kwh_per_m2")
+        key = "normtal_m3_per_m2" if self._is_m3() else "normtal_kwh_per_m2"
+        value = ((self.coordinator.data or {}).get("benchmark") or {}).get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return float(value)
         return None
@@ -826,6 +837,7 @@ class KMDBenchmarkSensor(KMDBaseSensor):
             for k in (
                 "year",
                 "realiseret_kwh_per_m2",
+                "realiseret_m3_per_m2",
                 "realiseret_partial_year",
                 "area_m2",
                 "insufficient_data",

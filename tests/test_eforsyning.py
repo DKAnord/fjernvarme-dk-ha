@@ -1800,7 +1800,28 @@ def test_benchmark_sensor_only_for_eforsyning_with_data(tmp_path: Path) -> None:
     assert "benchmark" in entity_capabilities("eforsyning", ["benchmark"])
     assert "benchmark" not in entity_capabilities("kmd", ["benchmark"])
     assert "benchmark" not in entity_capabilities("wattson", ["benchmark"])
+    assert "benchmark" not in entity_capabilities("webtools", ["benchmark"])
     coord, _, _, _ = _ef_coord(tmp_path)
     insufficient = {"benchmark": {"year": 2025, "insufficient_data": True, "normtal_kwh_per_m2": None}}
     assert "benchmark" in (coord._detected_capabilities_for(insufficient) or [])
     assert coord._detected_capabilities_for({"benchmark": {}}) is None
+
+
+def test_benchmark_sensor_supports_m3_unit(tmp_path: Path) -> None:
+    from kmd_easy_energy.sensor import KMDBenchmarkSensor
+
+    bm = parse_normtal({**fx.NORMTAL, "Enhed": "m3", "Normtal": "1,25", "Realiseret": "0,95"}, year=2025)
+    coord, _, entry, _ = _ef_coord(tmp_path)
+    coord.data = {"benchmark": bm}
+    assert "benchmark" in (coord._detected_capabilities_for(coord.data) or [])
+
+    sensor = KMDBenchmarkSensor(coord, entry)
+    assert sensor.native_unit_of_measurement == "m³/m²"
+    assert sensor.suggested_display_precision == 2
+    assert sensor.native_value == 1.25
+    assert sensor.extra_state_attributes == {
+        "year": 2025,
+        "realiseret_m3_per_m2": 0.95,
+        "area_m2": 148.0,
+        "insufficient_data": False,
+    }

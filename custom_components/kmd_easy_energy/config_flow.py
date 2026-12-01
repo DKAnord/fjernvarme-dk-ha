@@ -57,11 +57,18 @@ from .api.webtools_client import (
     async_get_webtools_ssl_context,
     normalize_webtools_url,
 )
+from .api.verdo_client import (
+    VerdoClient,
+    VerdoError,
+    VerdoLoginError,
+    normalize_verdo_url,
+)
 
 from .const import (
     AUTO_SYNC_BACKENDS,
     BACKEND_EFORSYNING,
     BACKEND_KMD,
+    BACKEND_VERDO,
     BACKEND_WATTSON,
     BACKEND_WEBTOOLS,
     BACKENDS,
@@ -100,6 +107,11 @@ from .const import (
     CONF_UTILITY,
     CONF_UTILITY_ID,
     CONF_UTILITY_STATUS,
+    CONF_VERDO_AUTH_METHOD,
+    CONF_VERDO_CID,
+    CONF_VERDO_CONTRACT,
+    CONF_VERDO_PASSWORD,
+    CONF_VERDO_USERNAME,
     CONF_WATTS_DEVICE_ID,
     CONF_WATTS_ENDPOINT,
     CONF_WATTS_ENERGY_UNIT,
@@ -117,6 +129,9 @@ from .const import (
     DEFAULT_SYNC_REMINDER_BY_BACKEND,
     DEFAULT_WT_ITEM_CATEGORY,
     DOMAIN,
+    VERDO_AUTH_MITID,
+    VERDO_AUTH_PASSWORD,
+    VERDO_DEFAULT_PORTAL_URL,
 )
 from .util import unique_id_for
 
@@ -262,6 +277,41 @@ def _webtools_meter_label(idx: int, meter: dict[str, Any]) -> str:
     return f"🔥 Fjernvarmemåler {idx} ({tail})" if tail else f"🔥 Fjernvarmemåler {idx}"
 
 
+def verdo_unique_id(utility_id: str, username: str) -> str:
+    """One entry per Verdo utility + email login, without storing email in unique_id."""
+    uid = str(utility_id or "verdo").strip().lower()
+    norm_user = str(username or "").strip().lower()
+    digest = hashlib.sha256(f"{uid}|{norm_user}".encode()).hexdigest()[:12]
+    return f"verdo:{uid}:{digest}"
+
+
+async def async_validate_verdo_password(
+    hass: Any, portal_url: str, username: str, password: str
+) -> list[dict[str, Any]]:
+    """Log in once to Verdo Selvbetjening with email+password and return heat contracts."""
+    client = VerdoClient(portal_url, username, password)
+
+    def _run() -> list[dict[str, Any]]:
+        try:
+            client.login_password()
+            return client.list_heat_contracts()
+        finally:
+            client.discard_credentials()
+
+    return await hass.async_add_executor_job(_run)
+
+
+def _verdo_contract_label(idx: int, contract: dict[str, Any]) -> str:
+    cnum = str(contract.get("contract") or "")
+    tail = f"…{cnum[-4:]}" if len(cnum) > 4 else cnum
+    addr = str(contract.get("address") or "").strip()
+    if addr and tail:
+        return f"🔥 Varme {idx} · aftale {tail} ({addr})"
+    if tail:
+        return f"🔥 Varme {idx} · aftale {tail}"
+    return f"🔥 Varme {idx}"
+
+
 def _has_duplicate_installation_nr(installs: list[dict[str, Any]]) -> bool:
     return len(installs) > 1 and len({str(i.get("InstallationNr")) for i in installs}) < len(installs)
 
@@ -328,6 +378,10 @@ def _format_utility_label(u: dict[str, Any]) -> str:
         if u.get("status") == "confirmed":
             return f"✅ {u['name']}{city} — Webtools (bekræftet live)"
         return f"🧪 {u['name']}{city} — Webtools (afventer 1. test)"
+    if utility_backend(u) == BACKEND_VERDO:
+        if u.get("status") == "confirmed":
+            return f"✅ {u['name']}{city} — Verdo Selvbetjening (bekræftet live)"
+        return f"🧪 {u['name']}{city} — Verdo Selvbetjening (MitID eller e-mail/kode)"
     if u.get("status") == "confirmed":
         return f"✅ {u['name']}{city} — Bekræftet / Confirmed"
     if tier == "candidate":
@@ -465,6 +519,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._watts_devices: list[dict[str, Any]] = []
         self._wt_pending: dict[str, Any] = {}
         self._wt_meters: list[dict[str, Any]] = []
+        self._verdo_pending: dict[str, Any] = {}
+        self._verdo_contracts: list[dict[str, Any]] = []
 
     async def _async_set_entry_unique_id(
         self, utility_id: str | None, portal_url: str | None
@@ -507,6 +563,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_wattson()
             if utility_backend(self._selected_utility) == BACKEND_WEBTOOLS:
                 return await self.async_step_webtools()
+            if utility_backend(self._selected_utility) == BACKEND_VERDO:
+                return await self.async_step_verdo_auth_method()
             return await self.async_step_auth()
 
         options: list[SelectOptionDict] = [
@@ -1141,6 +1199,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_reconfigure_wattson(user_input)
         if entry.data.get(CONF_BACKEND) == BACKEND_WEBTOOLS:
             return await self.async_step_reconfigure_webtools(user_input)
+        if entry.data.get(CONF_BACKEND) == BACKEND_VERDO:
+            return await self.async_step_reconfigure_verdo(user_input)
 
         if user_input is not None:
             portal_url = (user_input.get(CONF_PORTAL_URL) or current_data.get(CONF_PORTAL_URL) or "").strip()
@@ -1466,6 +1526,323 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders={"utility_name": str(data.get(CONF_UTILITY) or entry.title)},
         )
 
+    # ------------------------------------------------------------------
+    # Verdo Selvbetjening: choose MitID or Email + Password
+    # ------------------------------------------------------------------
+    async def async_step_verdo_auth_method(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 2 for Verdo: pick MitID or Email + Password login."""
+        u = self._selected_utility
+        if user_input is not None:
+            method = str(user_input.get(CONF_VERDO_AUTH_METHOD) or VERDO_AUTH_MITID).strip().lower()
+            if method == VERDO_AUTH_PASSWORD:
+                return await self.async_step_verdo_password()
+            return await self.async_step_verdo_mitid()
+
+        options = [
+            SelectOptionDict(
+                value=VERDO_AUTH_MITID,
+                label="MitID (QR / engangskode direkte i Home Assistant)",
+            ),
+            SelectOptionDict(
+                value=VERDO_AUTH_PASSWORD,
+                label="E-mail + adgangskode (automatisk daglig synkronisering)",
+            ),
+        ]
+        return self.async_show_form(
+            step_id="verdo_auth_method",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_VERDO_AUTH_METHOD, default=VERDO_AUTH_MITID): SelectSelector(
+                        SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST)
+                    )
+                }
+            ),
+            description_placeholders={
+                "utility_name": str(u.get("name") or "Verdo Varme"),
+                "portal_url": str(u.get("portal_url") or VERDO_DEFAULT_PORTAL_URL),
+                "status_badge": _status_badge(u.get("status")),
+                "notes": str(u.get("notes") or ""),
+            },
+        )
+
+    async def async_step_verdo_mitid(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Verdo Selvbetjening setup with MitID (no password stored)."""
+        u = self._selected_utility
+        portal_url = normalize_verdo_url(str(u.get("portal_url") or VERDO_DEFAULT_PORTAL_URL))
+        if user_input is not None:
+            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
+            mitid_username = (user_input.get(CONF_MITID_USERNAME) or "").strip()
+            notify_service = (user_input.get(CONF_NOTIFY_SERVICE) or "").strip()
+
+            entry_data: dict[str, Any] = {
+                CONF_BACKEND: BACKEND_VERDO,
+                CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID,
+                CONF_UTILITY: u.get("name") or "Verdo Varme",
+                CONF_UTILITY_ID: u.get("id", "verdo-randers"),
+                CONF_UTILITY_STATUS: u.get("status", "pending_test"),
+                CONF_PORTAL_URL: portal_url,
+                CONF_LOCATION_NAME: location_name,
+            }
+            if mitid_username:
+                entry_data[CONF_MITID_USERNAME] = mitid_username
+            if notify_service:
+                entry_data[CONF_NOTIFY_SERVICE] = notify_service
+            if u.get("latitude") is not None:
+                entry_data[CONF_UTILITY_LATITUDE] = u["latitude"]
+                entry_data[CONF_UTILITY_LONGITUDE] = u["longitude"]
+
+            await self._async_set_entry_unique_id(
+                entry_data[CONF_UTILITY_ID], entry_data[CONF_PORTAL_URL]
+            )
+            return self.async_create_entry(
+                title=entry_data[CONF_UTILITY],
+                data=entry_data,
+            )
+
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_MITID_USERNAME, default=""): str,
+                vol.Optional(CONF_NOTIFY_SERVICE, default=""): _notify_service_selector(self.hass),
+                vol.Optional(CONF_LOCATION_NAME, default=u.get("city", "")): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="verdo_mitid",
+            data_schema=schema,
+            description_placeholders={
+                "utility_name": str(u.get("name") or "Verdo Varme"),
+                "portal_url": portal_url,
+                "status_badge": _status_badge(u.get("status")),
+            },
+        )
+
+    async def async_step_verdo_password(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Verdo Selvbetjening setup with email + password (supports auto-sync)."""
+        errors: dict[str, str] = {}
+        u = self._selected_utility
+        portal_url = normalize_verdo_url(str(u.get("portal_url") or VERDO_DEFAULT_PORTAL_URL))
+        if user_input is not None:
+            username = str(user_input.get(CONF_VERDO_USERNAME) or "").strip()
+            password = str(user_input.get(CONF_VERDO_PASSWORD) or "")
+            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
+            if not username or not password:
+                errors["base"] = "verdo_missing"
+            else:
+                await self.async_set_unique_id(
+                    verdo_unique_id(str(u.get("id") or "verdo"), username)
+                )
+                self._abort_if_unique_id_configured()
+                try:
+                    contracts = await async_validate_verdo_password(
+                        self.hass, portal_url, username, password
+                    )
+                except VerdoLoginError:
+                    errors["base"] = "verdo_invalid_auth"
+                except VerdoError:
+                    errors["base"] = "verdo_cannot_connect"
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Unexpected Verdo error during setup")
+                    errors["base"] = "unknown"
+                else:
+                    if not contracts:
+                        errors["base"] = "verdo_no_heat_contract"
+                    else:
+                        self._verdo_pending = {
+                            CONF_BACKEND: BACKEND_VERDO,
+                            CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+                            CONF_UTILITY: u.get("name") or "Verdo Varme",
+                            CONF_UTILITY_ID: u.get("id", "verdo-randers"),
+                            CONF_UTILITY_STATUS: u.get("status", "pending_test"),
+                            CONF_PORTAL_URL: portal_url,
+                            CONF_LOCATION_NAME: location_name,
+                            CONF_VERDO_USERNAME: username,
+                            CONF_VERDO_PASSWORD: password,
+                        }
+                        if u.get("latitude") is not None:
+                            self._verdo_pending[CONF_UTILITY_LATITUDE] = u["latitude"]
+                            self._verdo_pending[CONF_UTILITY_LONGITUDE] = u["longitude"]
+                        self._verdo_contracts = contracts
+                        if len(contracts) > 1:
+                            return await self.async_step_verdo_contract()
+                        self._verdo_pending[CONF_VERDO_CID] = contracts[0]["cid"]
+                        self._verdo_pending[CONF_VERDO_CONTRACT] = contracts[0]["contract"]
+                        return self._create_verdo_password_entry()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_VERDO_USERNAME, default=""): str,
+                vol.Required(CONF_VERDO_PASSWORD): _PASSWORD_SELECTOR,
+                vol.Optional(CONF_LOCATION_NAME, default=u.get("city", "")): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="verdo_password",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "utility_name": str(u.get("name") or "Verdo Varme"),
+                "portal_url": portal_url,
+                "status_badge": _status_badge(u.get("status")),
+            },
+        )
+
+    async def async_step_verdo_contract(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Pick the district heating contract when the Verdo account has more than one."""
+        if user_input is not None:
+            chosen_cid = str(user_input[CONF_VERDO_CID])
+            chosen = next((c for c in self._verdo_contracts if c["cid"] == chosen_cid), None)
+            self._verdo_pending[CONF_VERDO_CID] = chosen_cid
+            if chosen:
+                self._verdo_pending[CONF_VERDO_CONTRACT] = chosen["contract"]
+            return self._create_verdo_password_entry()
+        options = [
+            SelectOptionDict(value=str(c["cid"]), label=_verdo_contract_label(i, c))
+            for i, c in enumerate(self._verdo_contracts, 1)
+        ]
+        return self.async_show_form(
+            step_id="verdo_contract",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_VERDO_CID, default=options[0]["value"]): SelectSelector(
+                        SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN)
+                    )
+                }
+            ),
+        )
+
+    def _create_verdo_password_entry(self) -> FlowResult:
+        data = dict(self._verdo_pending)
+        self._verdo_pending = {}
+        self._verdo_contracts = []
+        return self.async_create_entry(
+            title=str(data.get(CONF_UTILITY) or "Verdo Varme"),
+            data=data,
+            options={
+                CONF_AUTO_SYNC: DEFAULT_AUTO_SYNC,
+                CONF_AUTO_SYNC_HOUR: DEFAULT_AUTO_SYNC_HOUR,
+                CONF_SYNC_REMINDER: False,
+            },
+        )
+
+    async def async_step_reconfigure_verdo(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Update Verdo auth method (MitID vs email+password) and credentials."""
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+        data = dict(entry.data)
+        portal_url = normalize_verdo_url(str(data.get(CONF_PORTAL_URL) or VERDO_DEFAULT_PORTAL_URL))
+        cur_method = str(data.get(CONF_VERDO_AUTH_METHOD) or VERDO_AUTH_MITID).strip().lower()
+
+        if user_input is not None:
+            method = str(user_input.get(CONF_VERDO_AUTH_METHOD) or cur_method).strip().lower()
+            location_name = (user_input.get(CONF_LOCATION_NAME) or data.get(CONF_LOCATION_NAME) or "").strip()
+            if method == VERDO_AUTH_PASSWORD:
+                username = str(user_input.get(CONF_VERDO_USERNAME) or "").strip()
+                password = str(user_input.get(CONF_VERDO_PASSWORD) or "") or str(
+                    data.get(CONF_VERDO_PASSWORD) or ""
+                )
+                if not username or not password:
+                    errors["base"] = "verdo_missing"
+                else:
+                    try:
+                        contracts = await async_validate_verdo_password(
+                            self.hass, portal_url, username, password
+                        )
+                    except VerdoLoginError:
+                        errors["base"] = "verdo_invalid_auth"
+                    except VerdoError:
+                        errors["base"] = "verdo_cannot_connect"
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.exception("Unexpected Verdo error during reconfigure")
+                        errors["base"] = "unknown"
+                    else:
+                        if not contracts:
+                            errors["base"] = "verdo_no_heat_contract"
+                        else:
+                            updates: dict[str, Any] = {
+                                CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+                                CONF_VERDO_USERNAME: username,
+                                CONF_VERDO_PASSWORD: password,
+                                CONF_LOCATION_NAME: location_name,
+                            }
+                            if not data.get(CONF_VERDO_CID):
+                                updates[CONF_VERDO_CID] = contracts[0]["cid"]
+                                updates[CONF_VERDO_CONTRACT] = contracts[0]["contract"]
+                            new_opts = dict(entry.options)
+                            if cur_method != VERDO_AUTH_PASSWORD:
+                                new_opts.setdefault(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC)
+                                new_opts.setdefault(CONF_AUTO_SYNC_HOUR, DEFAULT_AUTO_SYNC_HOUR)
+                                new_opts[CONF_SYNC_REMINDER] = False
+                                self.hass.config_entries.async_update_entry(entry, options=new_opts)
+                            return self.async_update_reload_and_abort(entry, data_updates=updates)
+            else:
+                mitid_username = (user_input.get(CONF_MITID_USERNAME) or "").strip()
+                notify_service = (user_input.get(CONF_NOTIFY_SERVICE) or "").strip()
+                updates = {
+                    CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID,
+                    CONF_MITID_USERNAME: mitid_username,
+                    CONF_NOTIFY_SERVICE: notify_service,
+                    CONF_LOCATION_NAME: location_name,
+                    CONF_VERDO_PASSWORD: "",
+                }
+                if cur_method != VERDO_AUTH_MITID:
+                    new_opts = dict(entry.options)
+                    new_opts[CONF_SYNC_REMINDER] = True
+                    self.hass.config_entries.async_update_entry(entry, options=new_opts)
+                return self.async_update_reload_and_abort(entry, data_updates=updates)
+
+        method_options = [
+            SelectOptionDict(
+                value=VERDO_AUTH_MITID,
+                label="MitID (QR / engangskode direkte i Home Assistant)",
+            ),
+            SelectOptionDict(
+                value=VERDO_AUTH_PASSWORD,
+                label="E-mail + adgangskode (automatisk daglig synkronisering)",
+            ),
+        ]
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_VERDO_AUTH_METHOD, default=cur_method): SelectSelector(
+                    SelectSelectorConfig(options=method_options, mode=SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Optional(
+                    CONF_MITID_USERNAME, default=str(data.get(CONF_MITID_USERNAME) or "")
+                ): str,
+                vol.Optional(
+                    CONF_NOTIFY_SERVICE,
+                    default=str(data.get(CONF_NOTIFY_SERVICE, "")).replace("notify.", "").strip(),
+                ): _notify_service_selector(
+                    self.hass, str(data.get(CONF_NOTIFY_SERVICE, ""))
+                ),
+                vol.Optional(
+                    CONF_VERDO_USERNAME, default=str(data.get(CONF_VERDO_USERNAME) or "")
+                ): str,
+                vol.Optional(CONF_VERDO_PASSWORD, default=""): _PASSWORD_SELECTOR,
+                vol.Optional(
+                    CONF_LOCATION_NAME, default=str(data.get(CONF_LOCATION_NAME) or "")
+                ): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="reconfigure_verdo",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "utility_name": str(data.get(CONF_UTILITY) or entry.title),
+                "portal_url": portal_url,
+            },
+        )
+
 
 class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
     """Handle options for KMD Easy Energy."""
@@ -1503,7 +1880,16 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             explicit = {**explicit, **user_input}
         backend = str(self.config_entry.data.get(CONF_BACKEND) or BACKEND_KMD)
-        reminder_default = DEFAULT_SYNC_REMINDER_BY_BACKEND.get(backend, DEFAULT_SYNC_REMINDER)
+        verdo_password_mode = (
+            backend == BACKEND_VERDO
+            and str(opts.get(CONF_VERDO_AUTH_METHOD, VERDO_AUTH_MITID)).strip().lower()
+            == VERDO_AUTH_PASSWORD
+        )
+        reminder_default = (
+            False
+            if verdo_password_mode
+            else DEFAULT_SYNC_REMINDER_BY_BACKEND.get(backend, DEFAULT_SYNC_REMINDER)
+        )
         schema = vol.Schema(
             {
                 vol.Required(
@@ -1588,7 +1974,7 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
                 ): bool,
             }
         )
-        if backend in AUTO_SYNC_BACKENDS:
+        if backend in AUTO_SYNC_BACKENDS or verdo_password_mode:
             schema = schema.extend(
                 {
                     vol.Optional(

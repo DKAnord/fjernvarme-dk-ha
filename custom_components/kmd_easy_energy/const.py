@@ -102,7 +102,8 @@ BACKEND_KMD = "kmd"
 BACKEND_EFORSYNING = "eforsyning"
 BACKEND_WATTSON = "wattson"
 BACKEND_WEBTOOLS = "webtools"
-BACKENDS = (BACKEND_KMD, BACKEND_EFORSYNING, BACKEND_WATTSON, BACKEND_WEBTOOLS)
+BACKEND_VERDO = "verdo"
+BACKENDS = (BACKEND_KMD, BACKEND_EFORSYNING, BACKEND_WATTSON, BACKEND_WEBTOOLS, BACKEND_VERDO)
 # Backends that log in without MitID and may sync automatically every day.
 AUTO_SYNC_BACKENDS = (BACKEND_EFORSYNING, BACKEND_WATTSON, BACKEND_WEBTOOLS)
 
@@ -120,6 +121,16 @@ CONF_WT_PASSWORD = "webtools_password"
 CONF_WT_ITEM_ID = "webtools_item_id"
 CONF_WT_ITEM_CATEGORY = "webtools_item_category"
 DEFAULT_WT_ITEM_CATEGORY = "EnergyKeyMeter"
+
+# Verdo Selvbetjening credentials / contract identifiers (stored in config entry, never logged).
+CONF_VERDO_AUTH_METHOD = "verdo_auth_method"
+VERDO_AUTH_MITID = "mitid"
+VERDO_AUTH_PASSWORD = "password"
+CONF_VERDO_USERNAME = "verdo_username"
+CONF_VERDO_PASSWORD = "verdo_password"
+CONF_VERDO_CONTRACT = "verdo_contract"
+CONF_VERDO_CID = "verdo_cid"
+VERDO_DEFAULT_PORTAL_URL = "https://selvbetjening.verdo.dk/"
 
 # Watts On. The refresh token is a credential: stored in the config entry
 # (rotated tokens are persisted), never logged, redacted in diagnostics.
@@ -143,4 +154,5 @@ DEFAULT_SYNC_REMINDER_BY_BACKEND = {
     BACKEND_EFORSYNING: False,
     BACKEND_WATTSON: False,
     BACKEND_WEBTOOLS: False,
+    BACKEND_VERDO: True,
 }

@@ -142,3 +142,93 @@ def test_diagnostics_summarizes_eforsyning_billing_summary() -> None:
         "has_billing_summary": True,
         "has_benchmark": False,
     }
+
+
+def test_diagnostics_redacts_verdo_secrets_and_summarizes_non_pii() -> None:
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from homeassistant.helpers.redact import async_redact_data
+    from kmd_easy_energy.diagnostics import TO_REDACT, async_get_config_entry_diagnostics
+
+    summary = _summarize_coordinator(
+        {
+            "backend": "verdo",
+            "verdo": {
+                "energy_unit": "kWh",
+                "energy_source": "direct",
+                "cooling_unit": "°C",
+                "daily_rows_last_fetch": 42,
+                "hourly_points_stored": 24,
+                "requests_last_sync": 8,
+                "detected": ["cooling", "daily", "hourly", "monthly", "volume"],
+                "secret_raw_leak": "DO_NOT_FORWARD",
+            },
+        }
+    )
+    assert summary["verdo"] == {
+        "energy_unit": "kWh",
+        "energy_source": "direct",
+        "cooling_unit": "°C",
+        "daily_rows_last_fetch": 42,
+        "hourly_points_stored": 24,
+        "requests_last_sync": 8,
+        "detected": ["cooling", "daily", "hourly", "monthly", "volume"],
+    }
+
+    entry = SimpleNamespace(
+        entry_id="e_vd",
+        title="Verdo Varme (Randers)",
+        unique_id="verdo:verdo-randers:abc123",
+        domain="kmd_easy_energy",
+        version=1,
+        data={
+            "backend": "verdo",
+            "utility_id": "verdo-randers",
+            "verdo_auth_method": "password",
+            "verdo_username": "demo@example.invalid",
+            "verdo_password": "super-secret-verdo-password",
+            "verdo_contract": "99887766",
+            "verdo_cid": "9990001_1",
+            "verdo_token": "00000000-0000-0000-0000-000000000001",
+        },
+        options={},
+    )
+    hass = SimpleNamespace(
+        data={
+            "kmd_easy_energy": {
+                "e_vd": SimpleNamespace(
+                    data={
+                        "backend": "verdo",
+                        "verdo": summary["verdo"],
+                        "contractnumber": "99887766",
+                        "meter_ids_consumption": ["570000000000000001"],
+                    }
+                )
+            }
+        }
+    )
+    diag = asyncio.run(async_get_config_entry_diagnostics(hass, entry))
+    dumped = json.dumps(diag, default=str)
+    for secret in (
+        "demo@example.invalid",
+        "super-secret-verdo-password",
+        "99887766",
+        "9990001_1",
+        "00000000-0000-0000-0000-000000000001",
+    ):
+        assert secret not in dumped
+    assert diag["coordinator"]["verdo"] == summary["verdo"]
+
+    redacted_payload = async_redact_data(
+        {
+            "verdo_token": "tok-1",
+            "contractnumber": "99887766",
+            "meter_ids_consumption": ["m1"],
+            "meter_ids_production": ["m2"],
+            "meter_infos": [{"id": "m1"}],
+        },
+        TO_REDACT,
+    )
+    for k in ("verdo_token", "contractnumber", "meter_ids_consumption", "meter_ids_production", "meter_infos"):
+        assert redacted_payload[k] == "**REDACTED**"

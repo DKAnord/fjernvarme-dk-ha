@@ -855,15 +855,21 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert vestforsyning["auth_method"] == "MitID"
     wattson = {u["id"] for u in data["utilities"] if u.get("backend") == "wattson"}
     webtools = {u["id"] for u in data["utilities"] if u.get("backend") == "webtools"}
-    others = eforsyning | wattson | webtools
+    verdo = {u["id"] for u in data["utilities"] if u.get("backend") == "verdo"}
+    others = eforsyning | wattson | webtools | verdo
     assert wattson >= {"aalborg-forsyning", "forsyning-helsingor", "fjernvarme-fyn", "hillerod-forsyning"}
     assert webtools == {"frederiksberg-forsyning"}
+    assert verdo == {"verdo-randers", "verdo-herning"}
     frb = by_id["frederiksberg-forsyning"]
     assert frb["backend"] == "webtools"
     assert frb["portal_url"] == "https://webtools.frb-forsyning.dk/"
     assert (
         _format_utility_label(frb)
         == "🧪 Frederiksberg Forsyning (Frederiksberg) — Webtools (afventer 1. test)"
+    )
+    assert (
+        _format_utility_label(by_id["verdo-randers"])
+        == "🧪 Verdo Varme (Randers) (Randers) — Verdo Selvbetjening (MitID eller e-mail/kode)"
     )
     assert by_id["hillerod-forsyning"]["status"] == "confirmed"
     assert by_id["hillerod-forsyning"]["tier"] == "confirmed"

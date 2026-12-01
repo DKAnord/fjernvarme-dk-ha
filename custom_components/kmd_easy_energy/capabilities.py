@@ -11,7 +11,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .const import BACKEND_EFORSYNING, BACKEND_KMD, BACKEND_WATTSON, BACKEND_WEBTOOLS
+from .const import (
+    BACKEND_EFORSYNING,
+    BACKEND_KMD,
+    BACKEND_VERDO,
+    BACKEND_WATTSON,
+    BACKEND_WEBTOOLS,
+)
 
 CAP_HOURLY = "hourly"
 CAP_DAILY = "daily"
@@ -95,6 +101,22 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
             CAP_AUTO_SYNC,
         }
     ),
+    # Verdo Selvbetjening (Randers & Herning): hourly/daily/monthly energy & volume +
+    # cooling (ΔT °C); supports either MitID or email+password (auto_sync).
+    BACKEND_VERDO: frozenset(
+        {
+            CAP_HOURLY,
+            CAP_DAILY,
+            CAP_MONTHLY,
+            CAP_COOLING,
+            CAP_VOLUME,
+            CAP_COST,
+            CAP_SETTLEMENT,
+            CAP_MITID,
+            CAP_REMINDER,
+            CAP_AUTO_SYNC,
+        }
+    ),
 }
 
 # Capabilities that a backend may or may not deliver: their entities are only
@@ -107,6 +129,7 @@ DETECTED_CAPABILITIES: dict[str, frozenset[str]] = {
     BACKEND_WEBTOOLS: frozenset(
         {CAP_HOURLY, CAP_TEMPERATURES, CAP_COOLING, CAP_VOLUME, CAP_FORECAST, CAP_SETTLEMENT}
     ),
+    BACKEND_VERDO: frozenset({CAP_HOURLY, CAP_COOLING, CAP_VOLUME, CAP_SETTLEMENT}),
 }
 
 _DATA_CAPS = (
@@ -247,12 +270,13 @@ def effective_capabilities(
     *,
     reminder_enabled: bool = True,
     auto_sync_enabled: bool = False,
+    mitid_enabled: bool | None = None,
 ) -> list[str]:
     """Static backend caps ∩ data present (+ enabled feature flags), sorted."""
     static = backend_capabilities(backend)
     present = data_capabilities(state)
     caps = {c for c in static if c in _DATA_CAPS and c in present}
-    if CAP_MITID in static:
+    if CAP_MITID in static and (mitid_enabled is None or mitid_enabled):
         caps.add(CAP_MITID)
     if CAP_REMINDER in static and reminder_enabled:
         caps.add(CAP_REMINDER)

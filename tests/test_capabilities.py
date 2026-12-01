@@ -33,6 +33,9 @@ def test_static_backend_capabilities() -> None:
     wt = BACKEND_CAPABILITIES["webtools"]
     assert {"hourly", "daily", "monthly", "cooling", "temperatures", "volume", "cost", "forecast", "auto_sync"} <= wt
     assert not wt & {"mitid", "billing"}
+    vd = BACKEND_CAPABILITIES["verdo"]
+    assert {"hourly", "daily", "monthly", "cooling", "volume", "cost", "settlement", "mitid", "reminder", "auto_sync"} <= vd
+    assert not vd & {"temperatures", "billing", "forecast"}
 
 
 def test_kmd_full_data_has_everything() -> None:
@@ -182,3 +185,23 @@ def test_tightened_capability_predicates() -> None:
     assert "KMDCoolingSensor" not in wt_no_cool and "KMDReturnTempSensor" not in wt_no_cool
     wt_with_cool = {type(s).__name__ for s in sensors_for(_coord("webtools", ["cooling", "hourly", "forecast"]), entry)}
     assert "KMDCoolingSensor" in wt_with_cool and "KMDReturnTempSensor" not in wt_with_cool
+
+    # Verdo effective_capabilities toggles mitid vs auto_sync cleanly and exposes KMDCoolingSensor without KMDReturnTempSensor
+    vd_state = {
+        "daily": {"days": {"1": 40}},
+        "monthly": {"2026": {"Nov": 1200}},
+        "hourly": {"kwh": [1.5] * 24},
+        "daily_m3": {"total": 1.2, "days": {"1": 1.2}},
+        "cooling": {"latest": 33.0, "annual": {"2026": 33.0}},
+    }
+    vd_mitid = effective_capabilities("verdo", vd_state, mitid_enabled=True, reminder_enabled=True, auto_sync_enabled=False)
+    assert "mitid" in vd_mitid and "reminder" in vd_mitid and "auto_sync" not in vd_mitid
+    assert {"cooling", "hourly", "volume", "daily", "monthly"} <= set(vd_mitid)
+    assert "temperatures" not in vd_mitid
+
+    vd_pw = effective_capabilities("verdo", vd_state, mitid_enabled=False, reminder_enabled=False, auto_sync_enabled=True)
+    assert "auto_sync" in vd_pw and "mitid" not in vd_pw and "reminder" not in vd_pw
+
+    vd_sensors = {type(s).__name__ for s in sensors_for(_coord("verdo", ["cooling", "hourly", "volume"]), entry)}
+    assert {"KMDCoolingSensor", "KMDVolumeSensor", "KMDEnergySensor"} <= vd_sensors
+    assert "KMDReturnTempSensor" not in vd_sensors

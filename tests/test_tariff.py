@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 86
+    assert len(utilities) == 88
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 86
-    assert len({u["id"] for u in utilities}) == 86
+    assert len(with_tariffs) == len(utilities) == 88
+    assert len({u["id"] for u in utilities}) == 88
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 17, "eforsyning": 64, "wattson": 4, "webtools": 1}
+    assert backends == {"kmd": 17, "eforsyning": 64, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3006,3 +3006,48 @@ def test_trustrup_lyngby_confirmed_2026_2027_and_custom_matching() -> None:
     assert r_27.motivation_bonus_pct_per_k == 1.0
     assert r_27.motivation_penalty_pct_per_k == 2.0
     assert r_27.motivation_max_pct == 25.0
+
+
+def test_bundled_verdo_randers_and_herning_tariffs() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    randers = by_id["verdo-randers"]
+    herning = by_id["verdo-herning"]
+    assert randers["backend"] == "verdo"
+    assert herning["backend"] == "verdo"
+    assert randers["portal_url"] == "https://selvbetjening.verdo.dk/"
+    assert herning["portal_url"] == "https://selvbetjening.verdo.dk/"
+
+    # Shared portal URL must still distinguish Randers vs Herning by utility_id / name
+    matched_randers = match_utility_for_entry({"utility_id": "verdo-randers", "portal_url": "https://selvbetjening.verdo.dk/"}, utilities)
+    matched_herning = match_utility_for_entry({"utility_id": "verdo-herning", "portal_url": "https://selvbetjening.verdo.dk/"}, utilities)
+    assert matched_randers is not None and matched_randers["id"] == "verdo-randers"
+    assert matched_herning is not None and matched_herning["id"] == "verdo-herning"
+
+    r_26 = resolve_tariff(_entry(data={"utility_id": "verdo-randers"}), today=date(2026, 12, 1), utilities=utilities)
+    assert r_26.price_dkk_per_kwh == 0.5963
+    assert r_26.fixed_fee_dkk_per_m2_year == 10.0
+    assert r_26.suggested_fixed_fee_dkk_per_year == 500.0
+
+    # Randers 2027 tariff takes effect 2027-02-01, so 2027-01-15 still uses 2026 rates
+    r_27_jan = resolve_tariff(_entry(data={"utility_id": "verdo-randers"}), today=date(2027, 1, 15), utilities=utilities)
+    assert r_27_jan.price_dkk_per_kwh == 0.5963
+
+    r_27 = resolve_tariff(_entry(data={"utility_id": "verdo-randers"}), today=date(2027, 2, 1), utilities=utilities)
+    assert r_27.price_dkk_per_kwh == 0.6875
+    assert r_27.fixed_fee_dkk_per_m2_year == 11.0
+    assert r_27.suggested_fixed_fee_dkk_per_year == 600.0
+
+    h_26 = resolve_tariff(_entry(data={"utility_id": "verdo-herning"}), today=date(2026, 12, 1), utilities=utilities)
+    assert h_26.price_dkk_per_kwh == 0.42
+    assert h_26.price_dkk_per_m3 == 3.125
+    assert h_26.fixed_fee_dkk_per_m2_year == 15.375
+    assert h_26.suggested_fixed_fee_dkk_per_year == 937.5
+
+    h_27 = resolve_tariff(_entry(data={"utility_id": "verdo-herning"}), today=date(2027, 1, 1), utilities=utilities)
+    assert h_27.price_dkk_per_kwh == 0.4612
+    assert h_27.price_dkk_per_m3 == 3.125
+    assert h_27.fixed_fee_dkk_per_m2_year == 15.375
+    assert h_27.suggested_fixed_fee_dkk_per_year == 600.0

@@ -1,0 +1,1078 @@
+"""Pure-Python client and MitID/password authenticators for Verdo Selvbetjening."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from datetime import date, datetime, timedelta, timezone
+import html as html_mod
+import json
+import logging
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Callable
+from urllib.parse import urljoin, urlparse
+from zoneinfo import ZoneInfo
+
+from bs4 import BeautifulSoup
+
+from ..mitid_browserclient.BrowserClient import BrowserClient
+from .kmd_mitid_auth import (
+    MSG_MITID_PARALLEL_SESSION,
+    MSG_MITID_USER_NOT_FOUND,
+    UrllibSession,
+    _form_action_url,
+    _form_payload,
+    _is_auto_post_form,
+    _qr_to_svg,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+CPH_TZ = ZoneInfo("Europe/Copenhagen")
+
+DEFAULT_VERDO_URL = "https://selvbetjening.verdo.dk/"
+VERDO_OIDC_MITID_ID = 1
+VERDO_OIDC_PASSWORD_ID = 2
+
+VERDO_CONSUMPTION_OWNER_ID = "561"
+VERDO_COOLING_OWNER_ID = "568"
+VERDO_LAYOUT_ID = "2"
+
+VERDO_HOURLY_FIRST_SYNC_DAYS = 14
+VERDO_HOURLY_INCREMENTAL_DAYS = 7
+VERDO_HOURLY_RETENTION_DAYS = 90
+VERDO_DAILY_RETENTION_MONTHS = 12
+
+# Specific heat capacity of water (~4.186 kJ/(kg·K) / 3600 ≈ 0.001163 kWh/(kg·K) -> 1.163 kWh/(m³·K)).
+WATER_HEAT_CAPACITY_KWH_PER_M3_K = 1.163
+VERDO_COOLING_MIN_TARGET_C = 25.0
+
+_META_REFRESH_RE = re.compile(
+    r"""http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["']\d+\s*;\s*URL\s*=\s*['"]?([^'">\s]+)""",
+    re.IGNORECASE,
+)
+_ENERGY_FACTORS: dict[str, float] = {
+    "kwh": 1.0,
+    "mwh": 1000.0,
+    "gj": 277.777778,
+}
+_OIDC_POST_FIELDS = {"code", "state", "id_token", "session_state", "SAMLResponse"}
+_LOGIN_ERROR_RE = re.compile(
+    r"validation-summary-errors|field-validation-error|invalid|forkert|ukendt|fejl",
+    re.IGNORECASE,
+)
+
+
+class VerdoError(Exception):
+    """Base error for Verdo Selvbetjening communication."""
+
+
+class VerdoLoginError(VerdoError):
+    """Raised when Verdo login fails (bad credentials, MitID error, or missing session)."""
+
+
+class _VerdoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Standard redirect handler that strips explicit :443/ without swallowing OIDC codes."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        clean_url = newurl.replace(":443/", "/")
+        return super().redirect_request(req, fp, code, msg, headers, clean_url)
+
+
+class VerdoSession(UrllibSession):
+    """UrllibSession configured for Verdo + FoxIDs + Nets eID Broker redirects."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.redirect_handler = _VerdoRedirectHandler()
+        headers = list(self.opener.addheaders)
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.cj),
+            self.redirect_handler,
+        )
+        self.opener.addheaders = headers
+
+
+def normalize_verdo_url(raw: str | None) -> str:
+    """Normalize a Verdo portal URL to ``https://<host>/``."""
+    text = str(raw or "").strip()
+    if not text:
+        return DEFAULT_VERDO_URL
+    if not re.match(r"^https?://", text, re.IGNORECASE):
+        text = f"https://{text}"
+    parsed = urlparse(text)
+    if not parsed.netloc:
+        raise VerdoError(f"Ugyldig Verdo-portaladresse: {raw}")
+    scheme = "https" if parsed.scheme.lower() not in ("http", "https") else parsed.scheme.lower()
+    return f"{scheme}://{parsed.netloc.lower()}/"
+
+
+def _meta_refresh_target(html_text: str, base_url: str) -> str | None:
+    m = _META_REFRESH_RE.search(html_text or "")
+    if not m:
+        return None
+    target = html_mod.unescape(m.group(1)).strip()
+    return urljoin(base_url, target) if target else None
+
+
+def _follow_redirects_and_forms(
+    session: UrllibSession,
+    resp: Any,
+    *,
+    timeout: int = 25,
+    max_hops: int = 12,
+    stop_if: Callable[[Any], bool] | None = None,
+) -> Any:
+    """Follow Tangora/FoxIDs meta-refreshes and auto-submitting OIDC GET/POST forms."""
+    cur = resp
+    for _ in range(max_hops):
+        if stop_if is not None and stop_if(cur):
+            return cur
+        body = getattr(cur, "text", "") or ""
+        cur_url = getattr(cur, "url", "") or ""
+
+        refresh_url = _meta_refresh_target(body, cur_url)
+        if refresh_url:
+            cur = session.get(refresh_url, headers={"Referer": cur_url}, timeout=timeout)
+            cur.raise_for_status()
+            continue
+
+        soup = BeautifulSoup(body, "html.parser")
+        followed = False
+        for form in soup.find_all("form"):
+            method = (form.get("method") or "get").strip().lower()
+            action = _form_action_url(form, cur_url)
+            payload = _form_payload(form)
+            if method == "get" and payload and (
+                "netseidbroker.dk" in action.lower() or _is_auto_post_form(form)
+            ):
+                cur = session.get(
+                    action,
+                    params=payload,
+                    headers={"Referer": cur_url},
+                    timeout=timeout,
+                )
+                cur.raise_for_status()
+                followed = True
+                break
+            if method == "post" and _is_auto_post_form(form) and (
+                _OIDC_POST_FIELDS.intersection(payload.keys())
+            ):
+                cur = session.post(
+                    action,
+                    data=payload,
+                    headers={"Referer": cur_url},
+                    timeout=timeout,
+                )
+                cur.raise_for_status()
+                followed = True
+                break
+        if not followed:
+            return cur
+    return cur
+
+
+def _extract_verdo_token(html_text: str) -> str:
+    """Extract the Verdo user GUID token from Tangora <meta name='me'|'token'>."""
+    if not html_text:
+        return ""
+    soup = BeautifulSoup(html_text, "html.parser")
+    for meta_name in ("me", "token"):
+        tag = soup.find("meta", attrs={"name": re.compile(f"^{meta_name}$", re.I)})
+        if not tag:
+            continue
+        val = str(tag.get("content") or tag.get("value") or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _extract_verdo_groups(html_text: str) -> str:
+    if not html_text:
+        return ""
+    soup = BeautifulSoup(html_text, "html.parser")
+    tag = soup.find("meta", attrs={"name": re.compile("^groups$", re.I)})
+    if not tag:
+        return ""
+    return str(tag.get("value") or tag.get("content") or "").strip()
+
+
+def _hydrate_session_and_token(
+    session: UrllibSession,
+    portal_url: str,
+    landing_resp: Any,
+    *,
+    timeout: int = 25,
+    retry_delay: float = 0.35,
+) -> str:
+    """Confirm Verdo portal session and extract the authenticated user token GUID."""
+    portal_host = (urlparse(portal_url).hostname or "").lower()
+    cur = landing_resp
+    cur_host = (urlparse(getattr(cur, "url", "") or "").hostname or "").lower()
+    cur_path = urlparse(getattr(cur, "url", "") or "").path.lower()
+
+    if cur_host != portal_host or "/fejl" in cur_path:
+        raise VerdoLoginError("Verdo-login blev ikke fuldført til selvbetjeningsportalen")
+
+    token = _extract_verdo_token(getattr(cur, "text", "") or "")
+    groups = _extract_verdo_groups(getattr(cur, "text", "") or "")
+
+    if not token and "/login" in cur_path:
+        raise VerdoLoginError("Verdo-login mislykkedes — sessionen blev sendt tilbage til login")
+
+    if not groups:
+        # Tangora Resource #63 polls /api/usergroups briefly right after OIDC callback.
+        for _ in range(6):
+            try:
+                r_grp = session.get(f"{portal_url}api/usergroups", timeout=timeout)
+                if r_grp.status_code == 200:
+                    gdata = r_grp.json()
+                    if isinstance(gdata, dict) and gdata.get("groups"):
+                        break
+            except Exception:  # noqa: BLE001
+                pass
+            if retry_delay > 0:
+                time.sleep(retry_delay)
+
+    if not token:
+        r_page = session.get(f"{portal_url}mit-forbrug", timeout=timeout)
+        r_page.raise_for_status()
+        r_page = _follow_redirects_and_forms(session, r_page, timeout=timeout)
+        page_path = urlparse(getattr(r_page, "url", "") or "").path.lower()
+        if "/login" in page_path and not _extract_verdo_token(getattr(r_page, "text", "") or ""):
+            raise VerdoLoginError("Verdo-sessionen udløb før forbrugsdata kunne hentes")
+        token = _extract_verdo_token(getattr(r_page, "text", "") or "")
+
+    if not token:
+        raise VerdoLoginError("Kunne ikke finde Verdo-brugertoken efter login")
+    return token
+
+
+def parse_heat_contracts(payload: Any) -> list[dict[str, Any]]:
+    """Extract normalized district-heating (``Varme``) contracts from ``dr-usercontracts``."""
+    if not isinstance(payload, dict):
+        return []
+    result = payload.get("result")
+    rows = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(rows, list):
+        return []
+
+    active_rows = [r for r in rows if isinstance(r, dict) and str(r.get("active")) in ("1", "True", "true")]
+    source_rows = active_rows or [r for r in rows if isinstance(r, dict)]
+
+    out: list[dict[str, Any]] = []
+    for row in source_rows:
+        raw_id = row.get("id")
+        if raw_id is None:
+            continue
+        contract = str(row.get("contractnumber") or "").strip()
+        if not contract:
+            continue
+        raw_types = [t.strip() for t in str(row.get("types") or "").split(",") if t.strip()]
+        varme_indices = [idx for idx, t in enumerate(raw_types) if "varme" in t.lower()]
+        if not varme_indices:
+            continue
+
+        meter_items: list[dict[str, Any]] = []
+        raw_infos = row.get("meter_infos")
+        if isinstance(raw_infos, str) and raw_infos.strip():
+            try:
+                parsed_infos = json.loads(raw_infos)
+                if isinstance(parsed_infos, dict) and isinstance(parsed_infos.get("items"), list):
+                    meter_items = [x for x in parsed_infos["items"] if isinstance(x, dict)]
+            except ValueError:
+                meter_items = []
+        elif isinstance(raw_infos, dict) and isinstance(raw_infos.get("items"), list):
+            meter_items = [x for x in raw_infos["items"] if isinstance(x, dict)]
+
+        heat_info = next(
+            (
+                it
+                for it in meter_items
+                if str(it.get("delivery_category") or "").lower() == "heat"
+                and (
+                    not it.get("contract_number")
+                    or str(it.get("contract_number")).strip() == contract
+                )
+            ),
+            None,
+        ) or next(
+            (
+                it
+                for it in meter_items
+                if str(it.get("delivery_category") or "").lower() == "heat"
+            ),
+            None,
+        )
+
+        meter_id = str(
+            (heat_info or {}).get("meter_ids") or row.get("meter_ids_consumption") or ""
+        ).strip()
+        meter_type = str(
+            (heat_info or {}).get("meter_type") or row.get("meter_type") or "målernummer"
+        ).strip()
+        address = re.sub(r"\s+", " ", str(row.get("address") or "").replace(";", ",")).strip()
+        is_active = str(row.get("active")) in ("1", "True", "true")
+
+        for idx in varme_indices:
+            cid = f"{raw_id}_{idx}" if len(raw_types) > 1 else str(raw_id)
+            out.append(
+                {
+                    "cid": cid,
+                    "contract": contract,
+                    "raw_id": str(raw_id),
+                    "active": is_active,
+                    "address": address,
+                    "meter_id": meter_id,
+                    "meter_type": meter_type,
+                }
+            )
+
+    out.sort(key=lambda c: (not c["active"], c["contract"], c["cid"]))
+    return out
+
+
+def parse_chart_response(payload: Any) -> tuple[list[tuple[str, float]], str | None, list[dict[str, Any]]]:
+    """Parse ``listchartdata.ashx`` JSON into ``([(ident, value), ...], unit, messages)``."""
+    if not isinstance(payload, dict):
+        return ([], None, [])
+
+    dynamic = payload.get("dynamic")
+    unit: str | None = None
+    messages: list[dict[str, Any]] = []
+    if isinstance(dynamic, list) and dynamic and isinstance(dynamic[0], dict):
+        raw_unit = dynamic[0].get("unit")
+        unit = str(raw_unit).strip() if raw_unit else None
+        extra = dynamic[0].get("extra")
+        if isinstance(extra, dict) and isinstance(extra.get("messages"), list):
+            messages = [m for m in extra["messages"] if isinstance(m, dict)]
+
+    points: list[tuple[str, float]] = []
+    items = payload.get("items")
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            ident = str(item.get("ident") or "").strip()
+            vals = item.get("values")
+            if not ident or not isinstance(vals, list) or not vals or not isinstance(vals[0], dict):
+                continue
+            raw_val = vals[0].get("value")
+            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+                continue
+            points.append((ident, float(raw_val)))
+
+    has_nodata = any(str(m.get("ident") or "").lower() == "nodata" for m in messages)
+    if has_nodata and all(abs(v) < 1e-9 for _, v in points):
+        return ([], unit, messages)
+    return (points, unit, messages)
+
+
+def _energy_unit_factor(unit: str | None) -> float | None:
+    if not unit:
+        return None
+    return _ENERGY_FACTORS.get(unit.strip().lower())
+
+
+def _cph_midnight_utc_iso(day: date) -> str:
+    dt = datetime(day.year, day.month, day.day, tzinfo=CPH_TZ)
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _month_bounds(year: int, month: int) -> tuple[date, date]:
+    first = date(year, month, 1)
+    next_first = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    return (first, next_first)
+
+
+def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
+    total = year * 12 + (month - 1) + delta
+    return (total // 12, (total % 12) + 1)
+
+
+def _ident_to_cph_datetime(ident: str) -> datetime | None:
+    raw = str(ident or "").strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=CPH_TZ)
+    return dt.astimezone(CPH_TZ)
+
+
+def _nodata_code(messages: list[dict[str, Any]]) -> int | None:
+    for msg in messages:
+        if str(msg.get("ident") or "").lower() != "nodata":
+            continue
+        raw = str(msg.get("message") or "")
+        if "{" in raw:
+            try:
+                parsed = json.loads(raw)
+                code = (parsed.get("detail") or {}).get("code")
+                if isinstance(code, int):
+                    return code
+            except ValueError:
+                continue
+    return None
+
+
+class VerdoMitIDAuthenticator:
+    """Pure-Python MitID + Nets eID Broker + FoxIDs OIDC authenticator for Verdo."""
+
+    def __init__(self, portal_url: str = DEFAULT_VERDO_URL, timeout: int = 25) -> None:
+        self.portal_url = normalize_verdo_url(portal_url)
+        self.timeout = timeout
+        self.session = VerdoSession()
+        self.mitid_client: BrowserClient | None = None
+        self._signin_url: str = ""
+        self._signin_referer: str = ""
+        self._signin_payload: dict[str, str] = {}
+
+    def start_session(self, portal_url: str, mitid_username: str) -> None:
+        """Start OIDC -> FoxIDs -> Nets eID Broker -> MitID APP session."""
+        self.portal_url = normalize_verdo_url(portal_url or self.portal_url)
+        r1 = self.session.get(
+            f"{self.portal_url}login?login=1&oidcid={VERDO_OIDC_MITID_ID}",
+            timeout=self.timeout,
+        )
+        r1.raise_for_status()
+        r_mitid = _follow_redirects_and_forms(
+            self.session,
+            r1,
+            timeout=self.timeout,
+            stop_if=lambda r: "clientInfoAux" in (getattr(r, "text", "") or ""),
+        )
+        soup = BeautifulSoup(getattr(r_mitid, "text", "") or "", "html.parser")
+        aux_el = soup.find("input", {"id": "clientInfoAux"}) or soup.find(
+            "input", {"name": "ClientInfo.Aux"}
+        )
+        if not aux_el or not aux_el.get("value"):
+            raise VerdoLoginError(
+                "Kunne ikke starte MitID-login hos Verdo (ClientInfo.Aux mangler)"
+            )
+
+        try:
+            aux = json.loads(base64.b64decode(str(aux_el["value"])).decode("utf-8"))
+            client_hash = binascii.hexlify(
+                base64.b64decode(aux["coreClient"]["checksum"])
+            ).decode("ascii")
+            auth_session_id = str(aux["parameters"]["authenticationSessionId"])
+        except Exception as err:  # noqa: BLE001
+            raise VerdoLoginError("Kunne ikke læse MitID-sessionsdata fra Verdo") from err
+
+        login_form = soup.find("form", {"id": "loginForm"}) or soup.find(
+            "form", action=re.compile(r"signin", re.I)
+        )
+        if not login_form:
+            raise VerdoLoginError("MitID-loginformular mangler på Verdo Nets-broker")
+        self._signin_url = _form_action_url(login_form, r_mitid.url)
+        self._signin_referer = r_mitid.url
+        self._signin_payload = _form_payload(login_form)
+
+        self.mitid_client = BrowserClient(client_hash, auth_session_id, self.session)
+        try:
+            authenticators = self.mitid_client.identify_as_user_and_get_available_authenticators(
+                mitid_username.strip()
+            )
+            if "APP" not in authenticators:
+                raise RuntimeError(
+                    f"MitID APP authenticator not available for user ({authenticators})"
+                )
+            self.mitid_client.start_app_authentication()
+        except Exception as err:
+            err_text = str(err)
+            if "control.identity_not_found" in err_text:
+                raise RuntimeError(MSG_MITID_USER_NOT_FOUND) from err
+            if "parallel_sessions_detected" in err_text or "Parallel app sessions detected" in err_text:
+                raise RuntimeError(MSG_MITID_PARALLEL_SESSION) from err
+            raise
+
+    def poll_once(self) -> dict[str, Any]:
+        """Poll MitID APP status once (blocking, run in executor)."""
+        if not self.mitid_client:
+            raise RuntimeError("MitID session not started")
+        res = self.mitid_client.poll_app_authentication_status()
+        if res.get("status") == "qr_ready":
+            qrs = self.mitid_client.get_current_qr_codes()
+            if qrs and all(qrs):
+                frames = [_qr_to_svg(qr) for qr in qrs]
+                res["qr_frames"] = frames
+                res["qr_svg"] = frames[0]
+        return res
+
+    def finalize_and_get_session(self) -> tuple[VerdoSession, str]:
+        """Complete MitID SRP, submit OIDC callbacks, and return authenticated session + token."""
+        if not self.mitid_client:
+            raise RuntimeError("MitID session not started")
+        self.mitid_client.complete_app_authentication()
+        auth_code = self.mitid_client.finalize_authentication_and_get_authorization_code()
+
+        payload = dict(self._signin_payload)
+        payload["AuthCode"] = auth_code
+        parsed_signin = urlparse(self._signin_url)
+        r_signin = self.session.post(
+            self._signin_url,
+            data=payload,
+            headers={
+                "Referer": self._signin_referer,
+                "Origin": f"{parsed_signin.scheme}://{parsed_signin.netloc}",
+            },
+            timeout=self.timeout,
+        )
+        r_signin.raise_for_status()
+        r_final = _follow_redirects_and_forms(
+            self.session,
+            r_signin,
+            timeout=self.timeout,
+            stop_if=lambda r: bool(_extract_verdo_token(getattr(r, "text", "") or "")),
+        )
+        token = _hydrate_session_and_token(
+            self.session,
+            self.portal_url,
+            r_final,
+            timeout=self.timeout,
+        )
+        return (self.session, token)
+
+
+class VerdoClient:
+    """Synchronous Verdo Selvbetjening REST/chart client (run in executor)."""
+
+    def __init__(
+        self,
+        portal_url: str = DEFAULT_VERDO_URL,
+        username: str = "",
+        password: str = "",
+        *,
+        contract: str | None = None,
+        cid: str | None = None,
+        session: UrllibSession | None = None,
+        user_token: str | None = None,
+        timeout: int = 25,
+        retry_delay: float = 0.35,
+    ) -> None:
+        self.portal_url = normalize_verdo_url(portal_url)
+        self.username = username.strip()
+        self.password = password
+        self.contract = str(contract).strip() if contract else None
+        self.cid = str(cid).strip() if cid else None
+        self.session: UrllibSession = session or VerdoSession()
+        self.user_token: str = str(user_token or "").strip()
+        self.timeout = timeout
+        self.retry_delay = retry_delay
+        self.requests = 0
+
+    def discard_credentials(self) -> None:
+        """Clear credentials and session references after sync."""
+        self.username = ""
+        self.password = ""
+        self.user_token = ""
+
+    def login_password(self) -> str:
+        """Log in with Verdo email + password via FoxIDs 2-step form (``oidcid=2``)."""
+        if not self.username or not self.password:
+            raise VerdoLoginError("Manglende Verdo e-mail eller adgangskode")
+
+        r1 = self.session.get(
+            f"{self.portal_url}login?login=1&oidcid={VERDO_OIDC_PASSWORD_ID}",
+            timeout=self.timeout,
+        )
+        r1.raise_for_status()
+        r_email_page = _follow_redirects_and_forms(self.session, r1, timeout=self.timeout)
+
+        soup1 = BeautifulSoup(getattr(r_email_page, "text", "") or "", "html.parser")
+        email_form = soup1.find("form")
+        if not email_form:
+            raise VerdoLoginError("Verdo loginformular (e-mail) blev ikke fundet")
+        email_inp = (
+            email_form.find("input", {"type": "email"})
+            or email_form.find("input", attrs={"name": re.compile(r"email|user", re.I)})
+            or email_form.find("input", {"type": "text"})
+        )
+        if not email_inp or not email_inp.get("name"):
+            raise VerdoLoginError("Kunne ikke finde e-mail-felt på Verdo-login")
+
+        email_payload = _form_payload(email_form)
+        email_payload[str(email_inp["name"])] = self.username
+        email_action = _form_action_url(email_form, r_email_page.url)
+        r_email_post = self.session.post(
+            email_action,
+            data=email_payload,
+            headers={"Referer": r_email_page.url},
+            timeout=self.timeout,
+        )
+        r_email_post.raise_for_status()
+        r_pw_page = _follow_redirects_and_forms(self.session, r_email_post, timeout=self.timeout)
+
+        soup2 = BeautifulSoup(getattr(r_pw_page, "text", "") or "", "html.parser")
+        pw_inp = soup2.find("input", {"type": "password"})
+        if not pw_inp:
+            raise VerdoLoginError("Forkert e-mail eller adgangskode hos Verdo Selvbetjening")
+        pw_form = pw_inp.find_parent("form") or soup2.find("form")
+        if not pw_form:
+            raise VerdoLoginError("Verdo adgangskodeformular blev ikke fundet")
+
+        pw_payload = _form_payload(pw_form)
+        pw_field = str(pw_inp.get("name") or "Password")
+        pw_payload[pw_field] = self.password
+        pw_action = _form_action_url(pw_form, r_pw_page.url)
+        r_pw_post = self.session.post(
+            pw_action,
+            data=pw_payload,
+            headers={"Referer": r_pw_page.url},
+            timeout=self.timeout,
+        )
+        r_pw_post.raise_for_status()
+        r_final = _follow_redirects_and_forms(
+            self.session,
+            r_pw_post,
+            timeout=self.timeout,
+            stop_if=lambda r: bool(_extract_verdo_token(getattr(r, "text", "") or "")),
+        )
+
+        final_html = getattr(r_final, "text", "") or ""
+        final_soup = BeautifulSoup(final_html, "html.parser")
+        if final_soup.find("input", {"type": "password"}) or (
+            urlparse(getattr(r_final, "url", "") or "").hostname != urlparse(self.portal_url).hostname
+            and _LOGIN_ERROR_RE.search(final_html)
+        ):
+            raise VerdoLoginError("Forkert e-mail eller adgangskode hos Verdo Selvbetjening")
+
+        self.user_token = _hydrate_session_and_token(
+            self.session,
+            self.portal_url,
+            r_final,
+            timeout=self.timeout,
+            retry_delay=self.retry_delay,
+        )
+        return self.user_token
+
+    def list_heat_contracts(self) -> list[dict[str, Any]]:
+        """List active district-heating contracts for the authenticated session."""
+        if not self.user_token:
+            raise VerdoLoginError("Verdo-brugertoken mangler")
+        # Tangora's REST filter parser expects literal `$eq:` (not percent-encoded).
+        url = (
+            f"{self.portal_url}services/api/rest/v1/dr-usercontracts"
+            f"?pagesize=200&filter=token$eq:{urllib.parse.quote(self.user_token, safe='-_')}"
+        )
+        last_payload: Any = None
+        for attempt in range(4):
+            resp = self.session.get(url, timeout=self.timeout)
+            self.requests += 1
+            if resp.status_code in (401, 403):
+                raise VerdoLoginError("Verdo-session afvist ved opslag af kontrakter")
+            resp.raise_for_status()
+            payload = resp.json()
+            last_payload = payload
+            contracts = parse_heat_contracts(payload)
+            if contracts:
+                return contracts
+            count = (payload.get("result") or {}).get("count") if isinstance(payload, dict) else None
+            if count == 0 and attempt < 3:
+                if self.retry_delay > 0:
+                    time.sleep(self.retry_delay)
+                continue
+            break
+        return parse_heat_contracts(last_payload)
+
+    def _fetch_chart(
+        self,
+        *,
+        owner_id: str,
+        cid: str,
+        contract: str,
+        measure: str,
+        unit: str,
+        resolution: str,
+        start_iso: str,
+        end_iso: str,
+    ) -> tuple[list[tuple[str, float]], str | None, list[dict[str, Any]]]:
+        params = {
+            "ownerid": owner_id,
+            "layoutid": VERDO_LAYOUT_ID,
+            "cid": cid,
+            "category": "heat",
+            "measure": measure,
+            "contract": contract,
+            "unit": unit,
+            "active": "1",
+            "pagenumber": "1",
+            "recordid": "0",
+            "groupvalue": "",
+            "inclusivefrom": start_iso,
+            "exclusiveto": end_iso,
+            "resolution": resolution,
+            "culture": "da-DK",
+        }
+        resp = self.session.get(
+            f"{self.portal_url}listchartdata.ashx",
+            params=params,
+            timeout=self.timeout,
+        )
+        self.requests += 1
+        if resp.status_code in (401, 403):
+            raise VerdoLoginError("Verdo-session udløbet under hentning af forbrugsdata")
+        resp.raise_for_status()
+        try:
+            payload = resp.json()
+        except ValueError:
+            # Tangora redirects an expired API call to /login HTML.
+            if "/login" in (getattr(resp, "url", "") or "").lower():
+                raise VerdoLoginError("Verdo-session udløbet — log ind igen")
+            return ([], None, [])
+        return parse_chart_response(payload)
+
+    def _select_contract(self, contracts: list[dict[str, Any]]) -> dict[str, Any]:
+        if not contracts:
+            raise VerdoError("Ingen fjernvarmekontrakt fundet på Verdo-kontoen")
+        if self.cid:
+            match = next((c for c in contracts if c["cid"] == self.cid), None)
+            if match:
+                return match
+        if self.contract:
+            match = next((c for c in contracts if c["contract"] == self.contract), None)
+            if match:
+                return match
+        return contracts[0]
+
+    def fetch(
+        self,
+        today: date,
+        *,
+        first_sync: bool = False,
+        cached_hourly_days: set[str] | None = None,
+    ) -> dict[str, Any]:
+        """Fetch yearly, monthly, daily, cooling, and recent hourly Verdo heat data."""
+        if not self.user_token:
+            self.login_password()
+        chosen = self._select_contract(self.list_heat_contracts())
+        cid = chosen["cid"]
+        contract = chosen["contract"]
+        today_s = today.isoformat()
+
+        # 1. Yearly totals (for historical multi-year overview)
+        yr_from = _cph_midnight_utc_iso(date(today.year - 2, 1, 1))
+        yr_to = _cph_midnight_utc_iso(date(today.year + 1, 1, 1))
+        yr_e_pts, yr_e_unit, _ = self._fetch_chart(
+            owner_id=VERDO_CONSUMPTION_OWNER_ID,
+            cid=cid,
+            contract=contract,
+            measure="energy",
+            unit="kWh",
+            resolution="year",
+            start_iso=yr_from,
+            end_iso=yr_to,
+        )
+        yr_v_pts, _, _ = self._fetch_chart(
+            owner_id=VERDO_CONSUMPTION_OWNER_ID,
+            cid=cid,
+            contract=contract,
+            measure="volume",
+            unit="m3",
+            resolution="year",
+            start_iso=yr_from,
+            end_iso=yr_to,
+        )
+        yr_c_pts, yr_c_unit, _ = self._fetch_chart(
+            owner_id=VERDO_COOLING_OWNER_ID,
+            cid=cid,
+            contract=contract,
+            measure="cooling_degree",
+            unit="kWh",
+            resolution="year",
+            start_iso=yr_from,
+            end_iso=yr_to,
+        )
+
+        # 2. Monthly totals for current year (+ previous year on first sync / Jan-Feb)
+        mo_years = [today.year]
+        if first_sync or today.month <= 2:
+            mo_years.append(today.year - 1)
+        mo_e_raw: list[tuple[str, float, str | None]] = []
+        mo_v_raw: dict[tuple[int, int], float] = {}
+        mo_c_raw: dict[tuple[int, int], float] = {}
+        for yr in mo_years:
+            m_from = _cph_midnight_utc_iso(date(yr, 1, 1))
+            m_to = _cph_midnight_utc_iso(date(yr + 1, 1, 1))
+            pts_e, u_e, _ = self._fetch_chart(
+                owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="energy",
+                unit="kWh",
+                resolution="month",
+                start_iso=m_from,
+                end_iso=m_to,
+            )
+            for ident, val in pts_e:
+                mo_e_raw.append((ident, val, u_e))
+            pts_v, _, _ = self._fetch_chart(
+                owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="volume",
+                unit="m3",
+                resolution="month",
+                start_iso=m_from,
+                end_iso=m_to,
+            )
+            for ident, val in pts_v:
+                dt = _ident_to_cph_datetime(ident)
+                if dt and val > 0:
+                    mo_v_raw[(dt.year, dt.month)] = val
+            pts_c, c_u, _ = self._fetch_chart(
+                owner_id=VERDO_COOLING_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="cooling_degree",
+                unit="kWh",
+                resolution="month",
+                start_iso=m_from,
+                end_iso=m_to,
+            )
+            yr_c_unit = yr_c_unit or c_u
+            for ident, val in pts_c:
+                dt = _ident_to_cph_datetime(ident)
+                if dt and 0 < val < 150:
+                    mo_c_raw[(dt.year, dt.month)] = round(val, 2)
+
+        # 3. Daily points (`resolution="week"` returns daily bars for the requested month!)
+        max_months = VERDO_DAILY_RETENTION_MONTHS if first_sync else (3 if today.day <= 5 else 2)
+        daily_e_raw: dict[str, tuple[float, str | None]] = {}
+        daily_m3: dict[str, float] = {}
+        daily_cooling: dict[str, float] = {}
+        detected_energy_unit: str | None = yr_e_unit if (yr_e_pts and _energy_unit_factor(yr_e_unit)) else None
+
+        for offset in range(max_months):
+            m_yr, m_mo = _shift_month(today.year, today.month, -offset)
+            d_from, d_to = _month_bounds(m_yr, m_mo)
+            s_from = _cph_midnight_utc_iso(d_from)
+            s_to = _cph_midnight_utc_iso(d_to)
+
+            pts_de, u_de, msg_de = self._fetch_chart(
+                owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="energy",
+                unit="kWh",
+                resolution="week",
+                start_iso=s_from,
+                end_iso=s_to,
+            )
+            if pts_de and _energy_unit_factor(u_de):
+                detected_energy_unit = u_de
+            for ident, val in pts_de:
+                dt = _ident_to_cph_datetime(ident)
+                if dt and dt.date().isoformat() < today_s:
+                    daily_e_raw[dt.date().isoformat()] = (val, u_de)
+
+            pts_dv, _, msg_dv = self._fetch_chart(
+                owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="volume",
+                unit="m3",
+                resolution="week",
+                start_iso=s_from,
+                end_iso=s_to,
+            )
+            for ident, val in pts_dv:
+                dt = _ident_to_cph_datetime(ident)
+                if dt and dt.date().isoformat() < today_s:
+                    daily_m3[dt.date().isoformat()] = round(val, 4)
+
+            pts_dc, c_u, _ = self._fetch_chart(
+                owner_id=VERDO_COOLING_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="cooling_degree",
+                unit="kWh",
+                resolution="week",
+                start_iso=s_from,
+                end_iso=s_to,
+            )
+            yr_c_unit = yr_c_unit or c_u
+            for ident, val in pts_dc:
+                dt = _ident_to_cph_datetime(ident)
+                if dt and dt.date().isoformat() < today_s and 0 < val < 150:
+                    daily_cooling[dt.date().isoformat()] = round(val, 2)
+
+            if offset >= 2 and not pts_de and not pts_dv:
+                if _nodata_code(msg_de) in (1, 2) and _nodata_code(msg_dv) in (1, 2):
+                    break
+
+        # Convert direct energy if present; otherwise safely derive from m³ × ΔT × 1.163.
+        energy_factor = _energy_unit_factor(detected_energy_unit) or 1.0
+        has_direct_daily_energy = any(
+            v > 0 and _energy_unit_factor(u) is not None for v, u in daily_e_raw.values()
+        )
+        has_direct_monthly_energy = any(
+            v > 0 and _energy_unit_factor(u) is not None for _, v, u in mo_e_raw
+        )
+
+        daily_kwh: dict[str, float] = {}
+        monthly_energy: dict[int, dict[int, float]] = {}
+        annual_energy: dict[str, int] = {}
+
+        if has_direct_daily_energy or has_direct_monthly_energy:
+            energy_source = "direct"
+            for day_s, (val, u) in daily_e_raw.items():
+                fac = _energy_unit_factor(u) or energy_factor
+                daily_kwh[day_s] = round(val * fac, 3)
+            for ident, val, u in mo_e_raw:
+                dt = _ident_to_cph_datetime(ident)
+                fac = _energy_unit_factor(u) or energy_factor
+                if dt and val > 0:
+                    monthly_energy.setdefault(dt.year, {})[dt.month] = round(val * fac, 2)
+            yr_fac = _energy_unit_factor(yr_e_unit) or energy_factor
+            for ident, val in yr_e_pts:
+                dt = _ident_to_cph_datetime(ident)
+                if dt and val > 0:
+                    annual_energy[str(dt.year)] = round(val * yr_fac)
+        else:
+            energy_source = "derived_from_m3_and_cooling"
+            detected_energy_unit = detected_energy_unit or "kWh"
+            for day_s, m3_val in daily_m3.items():
+                cool_val = daily_cooling.get(day_s)
+                if m3_val > 0 and cool_val and cool_val > 0:
+                    daily_kwh[day_s] = round(
+                        m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 3
+                    )
+                elif m3_val == 0:
+                    daily_kwh[day_s] = 0.0
+            for (yr, mo), m3_val in mo_v_raw.items():
+                cool_val = mo_c_raw.get((yr, mo))
+                if m3_val > 0 and cool_val and cool_val > 0:
+                    monthly_energy.setdefault(yr, {})[mo] = round(
+                        m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 2
+                    )
+            yr_c_map = {
+                dt.year: val
+                for ident, val in yr_c_pts
+                if (dt := _ident_to_cph_datetime(ident)) and val > 0
+            }
+            for ident, m3_val in yr_v_pts:
+                dt = _ident_to_cph_datetime(ident)
+                cool_val = yr_c_map.get(dt.year) if dt else None
+                if dt and m3_val > 0 and cool_val and cool_val > 0:
+                    annual_energy[str(dt.year)] = round(
+                        m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K
+                    )
+
+        # Trim trailing zero-only unsettled lag days after the last active reading day.
+        all_days = sorted(set(daily_kwh) | set(daily_m3) | set(daily_cooling))
+        nonzero_days = [
+            d
+            for d in all_days
+            if daily_kwh.get(d, 0.0) > 0 or daily_m3.get(d, 0.0) > 0 or daily_cooling.get(d, 0.0) > 0
+        ]
+        last_active_day = max(nonzero_days) if nonzero_days else None
+        if last_active_day is not None:
+            all_days = [d for d in all_days if d <= last_active_day]
+            daily_cooling = {d: v for d, v in daily_cooling.items() if d <= last_active_day}
+        else:
+            all_days = []
+            daily_cooling = {}
+
+        daily_rows: list[dict[str, Any]] = []
+        for day_s in all_days:
+            row: dict[str, Any] = {"date": day_s}
+            if day_s in daily_kwh:
+                row["kwh"] = daily_kwh[day_s]
+            if day_s in daily_m3:
+                row["m3"] = daily_m3[day_s]
+            if "kwh" in row or "m3" in row:
+                daily_rows.append(row)
+
+        # 4. Hourly consumption for newest complete days (within 90-day retention)
+        hr_limit = VERDO_HOURLY_FIRST_SYNC_DAYS if first_sync else VERDO_HOURLY_INCREMENTAL_DAYS
+        hr_floor = (today - timedelta(days=VERDO_HOURLY_RETENTION_DAYS)).isoformat()
+        cached = cached_hourly_days or set()
+        candidate_days = [
+            d
+            for d in reversed(nonzero_days)
+            if d >= hr_floor and d not in cached
+        ][:hr_limit]
+
+        hourly_intervals: list[dict[str, Any]] = []
+        for day_s in sorted(candidate_days):
+            d_obj = date.fromisoformat(day_s)
+            h_from = _cph_midnight_utc_iso(d_obj)
+            h_to = _cph_midnight_utc_iso(d_obj + timedelta(days=1))
+            if energy_source == "direct":
+                pts_h, u_h, _ = self._fetch_chart(
+                    owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                    cid=cid,
+                    contract=contract,
+                    measure="energy",
+                    unit="kWh",
+                    resolution="hour",
+                    start_iso=h_from,
+                    end_iso=h_to,
+                )
+                h_fac = _energy_unit_factor(u_h) or energy_factor
+                for ident, val in pts_h:
+                    dt = _ident_to_cph_datetime(ident)
+                    if dt:
+                        hourly_intervals.append(
+                            {"start": dt.isoformat(), "kwh": round(val * h_fac, 4)}
+                        )
+            else:
+                cool_day = daily_cooling.get(day_s)
+                if not cool_day or cool_day <= 0:
+                    continue
+                pts_h, _, _ = self._fetch_chart(
+                    owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                    cid=cid,
+                    contract=contract,
+                    measure="volume",
+                    unit="m3",
+                    resolution="hour",
+                    start_iso=h_from,
+                    end_iso=h_to,
+                )
+                for ident, m3_val in pts_h:
+                    dt = _ident_to_cph_datetime(ident)
+                    if dt:
+                        hourly_intervals.append(
+                            {
+                                "start": dt.isoformat(),
+                                "kwh": round(
+                                    m3_val * cool_day * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 4
+                                ),
+                            }
+                        )
+
+        monthly_cooling: dict[int, dict[int, float]] = {}
+        for (yr, mo), val in mo_c_raw.items():
+            monthly_cooling.setdefault(yr, {})[mo] = val
+        annual_cooling: dict[str, float] = {}
+        for ident, val in yr_c_pts:
+            dt = _ident_to_cph_datetime(ident)
+            if dt and 0 < val < 150:
+                annual_cooling[str(dt.year)] = round(val, 2)
+
+        return {
+            "contract_meta": {"cid": cid, "contract": contract},
+            "daily_rows": daily_rows,
+            "daily_cooling": daily_cooling,
+            "monthly_energy": monthly_energy,
+            "annual_energy": annual_energy,
+            "monthly_cooling": monthly_cooling,
+            "annual_cooling": annual_cooling,
+            "hourly_intervals": hourly_intervals,
+            "energy_unit": detected_energy_unit or "kWh",
+            "energy_source": energy_source,
+            "cooling_unit": yr_c_unit or "°C",
+            "requests": self.requests,
+        }

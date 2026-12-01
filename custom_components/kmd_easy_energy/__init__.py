@@ -18,6 +18,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.service import async_register_admin_service
 
 from .const import (
+    BACKEND_KMD,
     CONF_ACCESS_TOKEN,
     CONF_ACONTO_DKK_PER_YEAR,
     CONF_BONUS_TEMP,
@@ -215,7 +216,7 @@ async def _async_setup_services(hass: HomeAssistant) -> None:
         coord: KMDEasyEnergyCoordinator = hass.data[DOMAIN][entry.entry_id]
 
         updates: dict[str, Any] = {}
-        if coord.uses_mitid:
+        if getattr(coord, "backend", BACKEND_KMD) == BACKEND_KMD:
             utility_id = str(
                 call.data.get("utility_id") or entry.data.get(CONF_UTILITY_ID, "kredslob")
             ).strip()

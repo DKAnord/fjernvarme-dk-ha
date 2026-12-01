@@ -1,0 +1,823 @@
+"""Tests for the Verdo Selvbetjening backend (MitID & Email+Password)."""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from kmd_easy_energy.api.verdo_client import (
+    DEFAULT_VERDO_URL,
+    WATER_HEAT_CAPACITY_KWH_PER_M3_K,
+    VerdoClient,
+    VerdoError,
+    VerdoLoginError,
+    VerdoMitIDAuthenticator,
+    normalize_verdo_url,
+    parse_chart_response,
+    parse_heat_contracts,
+)
+from kmd_easy_energy.config_flow import (
+    KMDEasyEnergyConfigFlow,
+    KMDEasyEnergyOptionsFlow,
+    verdo_unique_id,
+)
+from kmd_easy_energy.const import (
+    BACKEND_VERDO,
+    CONF_AUTO_SYNC,
+    CONF_AUTO_SYNC_HOUR,
+    CONF_BACKEND,
+    CONF_MITID_USERNAME,
+    CONF_PORTAL_URL,
+    CONF_SYNC_REMINDER,
+    CONF_UTILITY,
+    CONF_UTILITY_ID,
+    CONF_VERDO_AUTH_METHOD,
+    CONF_VERDO_CID,
+    CONF_VERDO_CONTRACT,
+    CONF_VERDO_PASSWORD,
+    CONF_VERDO_USERNAME,
+    VERDO_AUTH_MITID,
+    VERDO_AUTH_PASSWORD,
+)
+from kmd_easy_energy.verdo_mapping import apply_verdo_data
+
+CPH_TZ = ZoneInfo("Europe/Copenhagen")
+
+PORTAL_URL = "https://selvbetjening.verdo.dk/"
+DEMO_EMAIL = "demo.varme@example.invalid"
+DEMO_PASS = "synthetic-verdo-pass-99"
+DEMO_TOKEN = "00000000-0000-4000-8000-000000000042"
+DEMO_CONTRACT = "88776655"
+DEMO_CID = "900001_1"
+DEMO_METER = "570000000000000001"
+TODAY = date(2026, 12, 1)
+
+RANDERS_UTILITY = {
+    "id": "verdo-randers",
+    "name": "Verdo Varme (Randers)",
+    "city": "Randers",
+    "portal_url": PORTAL_URL,
+    "status": "pending_test",
+    "backend": BACKEND_VERDO,
+    "latitude": 56.461,
+    "longitude": 10.036,
+    "notes": "Demo Verdo notes",
+}
+
+HERNING_UTILITY = {
+    "id": "verdo-herning",
+    "name": "Verdo Varme (Herning)",
+    "city": "Herning",
+    "portal_url": PORTAL_URL,
+    "status": "pending_test",
+    "backend": BACKEND_VERDO,
+    "latitude": 56.139,
+    "longitude": 8.974,
+    "notes": "Demo Verdo Herning notes",
+}
+
+
+class _FakeHttpResp:
+    def __init__(self, url: str, body: str | dict | list = "", status_code: int = 200) -> None:
+        self.url = url
+        self.status_code = status_code
+        self._body = body
+
+    @property
+    def text(self) -> str:
+        if isinstance(self._body, str):
+            return self._body
+        return json.dumps(self._body)
+
+    def json(self):
+        if isinstance(self._body, str):
+            return json.loads(self._body)
+        return self._body
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class FakeVerdoHttpSession:
+    """Synchronous UrllibSession stub simulating FoxIDs/Nets/Tangora responses."""
+
+    def __init__(self, handler) -> None:
+        self.calls: list[dict] = []
+        self._handler = handler
+
+    def get(self, url: str, *, params=None, headers=None, timeout=None) -> _FakeHttpResp:  # noqa: ARG002
+        call = {"method": "GET", "url": url, "params": dict(params or {}), "headers": dict(headers or {})}
+        self.calls.append(call)
+        return self._handler("GET", url, call)
+
+    def post(self, url: str, *, data=None, headers=None, timeout=None) -> _FakeHttpResp:  # noqa: ARG002
+        call = {"method": "POST", "url": url, "data": dict(data or {}) if isinstance(data, dict) else data, "headers": dict(headers or {})}
+        self.calls.append(call)
+        return self._handler("POST", url, call)
+
+
+def _chart_payload(items: list[tuple[str, float]], unit: str = "kWh", nodata_code: int | None = None) -> dict:
+    extra = {}
+    if nodata_code is not None:
+        extra["messages"] = [
+            {"ident": "nodata", "message": json.dumps({"detail": {"code": nodata_code}})}
+        ]
+    return {
+        "dynamic": [{"unit": unit, "extra": extra}],
+        "items": [
+            {"ident": ident, "values": [{"value": val}]}
+            for ident, val in items
+        ],
+    }
+
+
+def _cph_iso(day: date, hour: int = 0) -> str:
+    return datetime(day.year, day.month, day.day, hour, tzinfo=CPH_TZ).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+# ------------------------------------------------------------------ normalization & parsers
+
+
+def test_normalize_verdo_url_and_unique_id() -> None:
+    assert normalize_verdo_url(None) == DEFAULT_VERDO_URL
+    assert normalize_verdo_url("selvbetjening.verdo.dk/login") == "https://selvbetjening.verdo.dk/"
+    uid = verdo_unique_id("verdo-randers", "Demo.User@Example.Invalid ")
+    assert uid.startswith("verdo:verdo-randers:")
+    assert "demo" not in uid.lower()
+    assert uid == verdo_unique_id("verdo-randers", "demo.user@example.invalid")
+
+
+def test_parse_heat_contracts_single_multi_and_inactive() -> None:
+    payload = {
+        "result": {
+            "count": 3,
+            "data": [
+                {
+                    "id": 900001,
+                    "contractnumber": "88776655",
+                    "types": "Vand, Varme",
+                    "active": "1",
+                    "address": "Eksempelvej 1; 8900 Randers",
+                    "meter_ids_consumption": "570000000000000001",
+                    "meter_infos": json.dumps(
+                        {
+                            "items": [
+                                {"delivery_category": "water", "meter_ids": "111", "contract_number": "88776655"},
+                                {
+                                    "delivery_category": "heat",
+                                    "meter_ids": "570000000000000001",
+                                    "meter_type": "Kamstrup-Heat",
+                                    "contract_number": "88776655",
+                                },
+                            ]
+                        }
+                    ),
+                },
+                {
+                    "id": 900002,
+                    "contractnumber": "77665544",
+                    "types": "Varme",
+                    "active": "1",
+                    "address": "Eksempelvej 2, 7400 Herning",
+                    "meter_ids_consumption": "570000000000000002",
+                },
+                {
+                    "id": 900003,
+                    "contractnumber": "66554433",
+                    "types": "Varme",
+                    "active": "0",
+                    "address": "Tidligere Adresse 9",
+                    "meter_ids_consumption": "570000000000000003",
+                },
+                {
+                    "id": 900004,
+                    "contractnumber": "55443322",
+                    "types": "Vand",
+                    "active": "1",
+                    "address": "Kun Vandvej 4",
+                },
+            ],
+        }
+    }
+    contracts = parse_heat_contracts(payload)
+    # Inactive & water-only rows filtered out when active heat rows exist; sorted by contract
+    assert [c["contract"] for c in contracts] == ["77665544", "88776655"]
+    assert contracts[0]["cid"] == "900002"
+    assert contracts[1]["cid"] == "900001_1"
+    assert contracts[1]["meter_type"] == "Kamstrup-Heat"
+    assert contracts[1]["address"] == "Eksempelvej 1, 8900 Randers"
+
+    # Inactive-only fallback still returns heat contracts sorted active-first
+    inactive_only = {
+        "result": {
+            "count": 1,
+            "data": [{"id": 900005, "contractnumber": "11112222", "types": "Varme", "active": "0"}],
+        }
+    }
+    assert parse_heat_contracts(inactive_only)[0]["cid"] == "900005"
+    assert parse_heat_contracts({}) == []
+
+
+def test_parse_chart_response_units_and_nodata() -> None:
+    pts, unit, msgs = parse_chart_response(
+        _chart_payload([("2026-11-01T00:00:00", 1.25), ("2026-11-02T00:00:00", 2.5)], unit="MWh")
+    )
+    assert unit == "MWh"
+    assert msgs == []
+    assert pts == [("2026-11-01T00:00:00", 1.25), ("2026-11-02T00:00:00", 2.5)]
+
+    # Nodata + all-zero points returns empty point list while preserving messages
+    pts_nd, unit_nd, msgs_nd = parse_chart_response(
+        _chart_payload([("2026-01-01T00:00:00", 0.0)], unit="kWh", nodata_code=2)
+    )
+    assert pts_nd == []
+    assert unit_nd == "kWh"
+    assert msgs_nd and msgs_nd[0]["ident"] == "nodata"
+
+
+# ------------------------------------------------------------------ VerdoClient.fetch
+
+
+def test_verdo_client_fetch_direct_mwh_trims_lag_and_skips_cached_hours() -> None:
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:
+        assert method == "GET"
+        if "dr-usercontracts" in url:
+            assert "filter=token$eq:" in url
+            return _FakeHttpResp(
+                url,
+                {
+                    "result": {
+                        "count": 1,
+                        "data": [
+                            {
+                                "id": 900001,
+                                "contractnumber": DEMO_CONTRACT,
+                                "types": "Vand, Varme",
+                                "active": "1",
+                                "meter_ids_consumption": DEMO_METER,
+                            }
+                        ],
+                    }
+                },
+            )
+        p = call["params"]
+        res = p["resolution"]
+        measure = p["measure"]
+        owner = p["ownerid"]
+        if res == "year":
+            if owner == "568":
+                return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 34.2)], unit="°C"))
+            if measure == "energy":
+                return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 9.5)], unit="MWh"))
+            return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 240.0)], unit="m3"))
+        if res == "month":
+            if owner == "568":
+                return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 33.0)], unit="°C"))
+            if measure == "energy":
+                return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 1.2)], unit="MWh"))
+            return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 30.0)], unit="m3"))
+        if res == "week":
+            # Only return rows for November 2026
+            if p["inclusivefrom"].startswith("2026-10-31") or p["inclusivefrom"].startswith("2026-11-01"):
+                # Nov 27 active, Nov 28 & 29 trailing zero unsettled lag days
+                days = [
+                    (_cph_iso(date(2026, 11, 26)), 0.040, 1.0, 32.0),
+                    (_cph_iso(date(2026, 11, 27)), 0.050, 1.2, 34.0),
+                    (_cph_iso(date(2026, 11, 28)), 0.0, 0.0, 0.0),
+                    (_cph_iso(date(2026, 11, 29)), 0.0, 0.0, 0.0),
+                ]
+                if owner == "568":
+                    return _FakeHttpResp(url, _chart_payload([(d, c) for d, _, _, c in days], unit="°C"))
+                if measure == "energy":
+                    return _FakeHttpResp(url, _chart_payload([(d, e) for d, e, _, _ in days], unit="MWh"))
+                return _FakeHttpResp(url, _chart_payload([(d, v) for d, _, v, _ in days], unit="m3"))
+            return _FakeHttpResp(url, _chart_payload([], unit="kWh", nodata_code=2))
+        if res == "hour":
+            day_base = date(2026, 11, 27)
+            return _FakeHttpResp(
+                url,
+                _chart_payload([(_cph_iso(day_base, h), 0.002) for h in range(24)], unit="MWh"),
+            )
+        raise AssertionError(f"Unexpected call: {url} {p}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, contract=DEMO_CONTRACT, cid=DEMO_CID, retry_delay=0)
+    fetched = client.fetch(TODAY, first_sync=False, cached_hourly_days={"2026-11-26"})
+
+    assert fetched["energy_source"] == "direct"
+    assert fetched["energy_unit"] == "MWh"
+    assert fetched["cooling_unit"] == "°C"
+    assert fetched["contract_meta"] == {"cid": DEMO_CID, "contract": DEMO_CONTRACT}
+    # Trailing zero unsettled days (Nov 28, Nov 29) trimmed off
+    assert [r["date"] for r in fetched["daily_rows"]] == ["2026-11-26", "2026-11-27"]
+    assert fetched["daily_rows"][0]["kwh"] == 40.0
+    assert fetched["daily_rows"][1]["kwh"] == 50.0
+    assert fetched["monthly_energy"][2026][11] == 1200.0
+    assert fetched["annual_energy"]["2026"] == 9500
+    # Cached day 2026-11-26 skipped -> only 24 hourly intervals for 2026-11-27
+    assert len(fetched["hourly_intervals"]) == 24
+    assert fetched["hourly_intervals"][0]["kwh"] == 2.0
+
+
+def test_verdo_client_fetch_derives_energy_when_direct_energy_absent() -> None:
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900002, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        p = call["params"]
+        res = p["resolution"]
+        measure = p["measure"]
+        owner = p["ownerid"]
+        if measure == "energy":
+            return _FakeHttpResp(url, _chart_payload([], unit="kWh", nodata_code=2))
+        if res == "year":
+            return _FakeHttpResp(
+                url,
+                _chart_payload([("2026-01-01T00:00:00", 30.0 if owner == "568" else 100.0)], unit="°C" if owner == "568" else "m3"),
+            )
+        if res == "month":
+            return _FakeHttpResp(
+                url,
+                _chart_payload([("2026-11-01T00:00:00", 30.0 if owner == "568" else 20.0)], unit="°C" if owner == "568" else "m3"),
+            )
+        if res == "week":
+            if p["inclusivefrom"].startswith("2026-10-31") or p["inclusivefrom"].startswith("2026-11-01"):
+                return _FakeHttpResp(
+                    url,
+                    _chart_payload([(_cph_iso(date(2026, 11, 27)), 30.0 if owner == "568" else 1.5)], unit="°C" if owner == "568" else "m3"),
+                )
+            return _FakeHttpResp(url, _chart_payload([], unit="m3", nodata_code=2))
+        if res == "hour":
+            return _FakeHttpResp(
+                url,
+                _chart_payload([(_cph_iso(date(2026, 11, 27), h), 0.1) for h in range(24)], unit="m3"),
+            )
+        raise AssertionError(url)
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, retry_delay=0)
+    fetched = client.fetch(TODAY, first_sync=False)
+
+    assert fetched["energy_source"] == "derived_from_m3_and_cooling"
+    expected_day = round(1.5 * 30.0 * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 3)
+    assert fetched["daily_rows"] == [{"date": "2026-11-27", "kwh": expected_day, "m3": 1.5}]
+    assert fetched["annual_energy"]["2026"] == round(100.0 * 30.0 * WATER_HEAT_CAPACITY_KWH_PER_M3_K)
+    assert len(fetched["hourly_intervals"]) == 24
+    assert fetched["hourly_intervals"][0]["kwh"] == round(0.1 * 30.0 * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 4)
+
+
+# ------------------------------------------------------------------ Auth flows (MitID & FoxIDs Password)
+
+
+def test_verdo_mitid_authenticator_full_oidc_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    aux_b64 = base64.b64encode(
+        json.dumps(
+            {
+                "coreClient": {"checksum": base64.b64encode(b"\x01\x02\x03").decode()},
+                "parameters": {"authenticationSessionId": "auth-sess-synthetic-1"},
+            }
+        ).encode()
+    ).decode()
+    groups_polled = {"count": 0}
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:
+        if method == "GET" and "oidcid=1" in url:
+            return _FakeHttpResp(
+                url,
+                '<meta http-equiv="refresh" content="0;url=https://id.verdo.com/authorize">',
+            )
+        if method == "GET" and "id.verdo.com/authorize" in url:
+            return _FakeHttpResp(
+                url,
+                '<form method="get" action="https://netseidbroker.dk/op/connect/authorize">'
+                '<input type="hidden" name="client_id" value="foxids">'
+                "</form>",
+            )
+        if method == "GET" and "netseidbroker.dk/op/connect/authorize" in url:
+            return _FakeHttpResp(
+                "https://netseidbroker.mitid.dk/login",
+                f'<input id="clientInfoAux" name="ClientInfo.Aux" value="{aux_b64}">'
+                '<form id="loginForm" method="post" action="https://netseidbroker.mitid.dk/signin">'
+                '<input type="hidden" name="__RequestVerificationToken" value="anti-xsrf-1">'
+                '<input type="hidden" name="ReturnUrl" value="/op/connect/authorize/callback">'
+                '<input type="hidden" name="AuthCode" value="">'
+                "</form>",
+            )
+        if method == "POST" and "netseidbroker.mitid.dk/signin" in url:
+            assert call["data"]["AuthCode"] == "mitid-auth-code-xyz"
+            return _FakeHttpResp(
+                "https://netseidbroker.dk/op/connect/authorize/callback",
+                '<form method="post" action="https://id.verdo.com/signin-oidc">'
+                '<input type="hidden" name="code" value="oidc-code-1">'
+                '<input type="hidden" name="state" value="st-1">'
+                "</form>",
+            )
+        if method == "POST" and "id.verdo.com/signin-oidc" in url:
+            return _FakeHttpResp(
+                f"{PORTAL_URL}mit-forbrug",
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"><meta name="groups" value=""></head></html>',
+            )
+        if method == "GET" and url.endswith("/api/usergroups"):
+            groups_polled["count"] += 1
+            return _FakeHttpResp(url, {"groups": ["kunder"]})
+        raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+    fake_bc = MagicMock()
+    fake_bc.identify_as_user_and_get_available_authenticators.return_value = ["APP"]
+    fake_bc.poll_app_authentication_status.return_value = {"status": "qr_ready"}
+    fake_bc.get_current_qr_codes.return_value = ("frame1", "frame2")
+    fake_bc.finalize_authentication_and_get_authorization_code.return_value = "mitid-auth-code-xyz"
+
+    monkeypatch.setattr("kmd_easy_energy.api.verdo_client.BrowserClient", MagicMock(return_value=fake_bc))
+    monkeypatch.setattr("kmd_easy_energy.api.verdo_client._qr_to_svg", lambda s: f"<svg>{s}</svg>")
+
+    auth = VerdoMitIDAuthenticator(PORTAL_URL)
+    auth.session = FakeVerdoHttpSession(handler)
+    auth.start_session(PORTAL_URL, "synthetic-mitid-id")
+    poll_res = auth.poll_once()
+    assert poll_res["status"] == "qr_ready"
+    assert poll_res["qr_frames"] == ["<svg>frame1</svg>", "<svg>frame2</svg>"]
+
+    sess, tok = auth.finalize_and_get_session()
+    assert sess is auth.session
+    assert tok == DEMO_TOKEN
+    assert groups_polled["count"] == 1
+
+
+def test_verdo_client_login_password_success_and_wrong_password() -> None:
+    def ok_handler(method: str, url: str, call: dict) -> _FakeHttpResp:
+        if method == "GET" and "oidcid=2" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/email",
+                '<form method="post" action="https://id.verdo.com/login/email">'
+                '<input type="hidden" name="__RequestVerificationToken" value="tok1">'
+                '<input type="email" name="Email" value="">'
+                "</form>",
+            )
+        if method == "POST" and "login/email" in url:
+            assert call["data"]["Email"] == DEMO_EMAIL
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/password",
+                '<form method="post" action="https://id.verdo.com/login/password">'
+                '<input type="hidden" name="__RequestVerificationToken" value="tok2">'
+                '<input type="password" name="Password" value="">'
+                "</form>",
+            )
+        if method == "POST" and "login/password" in url:
+            if call["data"]["Password"] != DEMO_PASS:
+                return _FakeHttpResp(
+                    "https://id.verdo.com/login/password",
+                    '<div class="error">Forkert adgangskode</div><form><input type="password" name="Password"></form>',
+                )
+            return _FakeHttpResp(
+                "https://id.verdo.com/callback",
+                f'<form method="post" action="{PORTAL_URL}signin-oidc">'
+                '<input type="hidden" name="id_token" value="id-tok">'
+                "</form>",
+            )
+        if method == "POST" and "signin-oidc" in url:
+            return _FakeHttpResp(
+                f"{PORTAL_URL}mit-forbrug",
+                f'<html><head><meta name="token" value="{DEMO_TOKEN}"><meta name="groups" value="1"></head></html>',
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    ok_client = VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, session=FakeVerdoHttpSession(ok_handler), retry_delay=0)
+    assert ok_client.login_password() == DEMO_TOKEN
+    ok_client.discard_credentials()
+    assert ok_client.password == ""
+    assert ok_client.user_token == ""
+
+    bad_client = VerdoClient(PORTAL_URL, DEMO_EMAIL, "wrong-pw", session=FakeVerdoHttpSession(ok_handler), retry_delay=0)
+    with pytest.raises(VerdoLoginError):
+        bad_client.login_password()
+
+
+# ------------------------------------------------------------------ Mapping (apply_verdo_data)
+
+
+def test_apply_verdo_data_maps_consumption_cooling_hours_and_prior_year() -> None:
+    state: dict = {}
+    day_prev = date(2026, 11, 29)
+    day_last = date(2026, 11, 30)
+    fetched = {
+        "contract_meta": {"cid": DEMO_CID, "contract": DEMO_CONTRACT},
+        "daily_rows": [
+            {"date": day_prev.isoformat(), "kwh": 40.0, "m3": 1.0},
+            {"date": day_last.isoformat(), "kwh": 60.0, "m3": 2.0},
+        ],
+        "daily_cooling": {day_prev.isoformat(): 30.0, day_last.isoformat(): 36.0},
+        "monthly_energy": {2025: {1: 1800.0, 11: 1100.0}, 2026: {10: 950.0, 11: 5000.0}},
+        "annual_energy": {"2025": 11500, "2026": 99999},
+        "monthly_cooling": {2025: {11: 31.5}},
+        "annual_cooling": {"2025": 31.5},
+        "hourly_intervals": [
+            {"start": _cph_iso(day_last, h), "kwh": 2.5} for h in range(24)
+        ],
+        "energy_unit": "kWh",
+        "energy_source": "direct",
+        "cooling_unit": "°C",
+        "requests": 14,
+    }
+
+    apply_verdo_data(state, fetched, TODAY, cooling_low_limit=25.0)
+
+    # Prior year & non-daily months overlaid without overwriting daily-computed Nov 2026 (100 kWh);
+    # partial-year daily history (< full year) falls back to annual_energy["2026"] (99999)
+    assert state["monthly"]["2025"]["Jan"] == 1800
+    assert state["monthly"]["2026"]["Okt"] == 950
+    assert state["monthly"]["2026"]["Nov"] == 100
+    assert state["annual"]["2025"] == 11500
+    assert state["annual"]["2026"] == 99999
+
+    # Cooling (ΔT) stays strictly separate from return_temp; m3-weighted (30*1 + 36*2)/3 = 34.0
+    assert state["return_temp"] == {"annual": {}}
+    assert state["cooling"]["latest"] == 36.0
+    assert state["cooling"]["latest_date"] == "2026-11-30"
+    assert state["cooling"]["annual"]["2026"] == 34.0
+    assert state["cooling"]["annual"]["2025"] == 31.5
+    assert state["cooling"]["low_limit"] == 25.0
+    assert state["cooling"]["penalty_type"] == "cooling"
+
+    # Hourly profile & Energy stats separation
+    assert state["hourly_kwh"] == []
+    assert len(state["verdo_hours"]) == 24
+    assert len(state["hourly"]["kwh"]) == 24
+    assert state["hourly"]["kwh"][0] == 2.5
+    assert state["data_granularity"] == "hourly"
+    assert state["has_direct_temp"] is False
+    assert [u["Name"] for u in state["available_units"]] == ["kWh", "m3", "°C"]
+    assert state["verdo"]["detected"] == ["cooling", "hourly", "volume"]
+
+
+# ------------------------------------------------------------------ Config flow & Reconfigure & Options
+
+
+def _flow(utility: dict | None = None) -> KMDEasyEnergyConfigFlow:
+    flow = KMDEasyEnergyConfigFlow()
+    flow.hass = MagicMock()
+    flow.hass.services.async_services.return_value = {"notify": {}}
+    flow.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *a: fn(*a))
+    flow.hass.config_entries.async_update_entry = MagicMock()
+    flow.context = {"source": "user"}
+    flow._selected_utility = dict(utility or RANDERS_UTILITY)
+    flow.async_set_unique_id = AsyncMock()
+    flow._abort_if_unique_id_configured = MagicMock()
+    flow.async_create_entry = MagicMock(side_effect=lambda **kw: {"type": "create_entry", **kw})
+    flow.async_show_form = MagicMock(side_effect=lambda **kw: {"type": "form", **kw})
+    flow.async_update_reload_and_abort = MagicMock(side_effect=lambda e, **kw: {"type": "abort", **kw})
+    return flow
+
+
+@pytest.mark.asyncio
+async def test_verdo_config_flow_mitid_and_password_single_multi() -> None:
+    # 1) Verdo Randers MitID setup
+    flow_m = _flow(RANDERS_UTILITY)
+    step2 = await flow_m.async_step_verdo_auth_method()
+    assert step2["type"] == "form" and step2["step_id"] == "verdo_auth_method"
+    mitid_form = await flow_m.async_step_verdo_auth_method({CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID})
+    assert mitid_form["type"] == "form" and mitid_form["step_id"] == "verdo_mitid"
+
+    res_m = await flow_m.async_step_verdo_mitid(
+        {CONF_MITID_USERNAME: "mitid-demo-id", "location_name": "Randers"}
+    )
+    assert res_m["type"] == "create_entry"
+    assert res_m["data"][CONF_BACKEND] == BACKEND_VERDO
+    assert res_m["data"][CONF_VERDO_AUTH_METHOD] == VERDO_AUTH_MITID
+    assert res_m["data"][CONF_UTILITY_ID] == "verdo-randers"
+    assert CONF_VERDO_PASSWORD not in res_m["data"]
+
+    # 2) Verdo Herning Email+Password single contract
+    flow_p = _flow(HERNING_UTILITY)
+    contracts_one = [{"cid": DEMO_CID, "contract": DEMO_CONTRACT, "active": True, "address": "Herning 1", "meter_id": DEMO_METER}]
+    with patch("kmd_easy_energy.config_flow.async_validate_verdo_password", AsyncMock(return_value=contracts_one)):
+        res_p = await flow_p.async_step_verdo_password(
+            {CONF_VERDO_USERNAME: DEMO_EMAIL, CONF_VERDO_PASSWORD: DEMO_PASS}
+        )
+    assert res_p["type"] == "create_entry"
+    assert res_p["data"][CONF_BACKEND] == BACKEND_VERDO
+    assert res_p["data"][CONF_VERDO_AUTH_METHOD] == VERDO_AUTH_PASSWORD
+    assert res_p["data"][CONF_VERDO_CID] == DEMO_CID
+    assert res_p["data"][CONF_VERDO_CONTRACT] == DEMO_CONTRACT
+    assert res_p["options"] == {CONF_AUTO_SYNC: True, CONF_AUTO_SYNC_HOUR: 6, CONF_SYNC_REMINDER: False}
+    uid = flow_p.async_set_unique_id.await_args.args[0]
+    assert uid == verdo_unique_id("verdo-herning", DEMO_EMAIL)
+    assert DEMO_EMAIL.split("@")[0] not in uid
+
+    # 3) Multi-contract account prompts verdo_contract picker
+    flow_multi = _flow(HERNING_UTILITY)
+    contracts_two = [
+        {"cid": "900001_1", "contract": "88776655", "active": True, "address": "Adresse A", "meter_id": "m1"},
+        {"cid": "900002", "contract": "77665544", "active": True, "address": "Adresse B", "meter_id": "m2"},
+    ]
+    with patch("kmd_easy_energy.config_flow.async_validate_verdo_password", AsyncMock(return_value=contracts_two)):
+        pick = await flow_multi.async_step_verdo_password(
+            {CONF_VERDO_USERNAME: DEMO_EMAIL, CONF_VERDO_PASSWORD: DEMO_PASS}
+        )
+    assert pick["type"] == "form" and pick["step_id"] == "verdo_contract"
+    res_multi = await flow_multi.async_step_verdo_contract({CONF_VERDO_CID: "900002"})
+    assert res_multi["type"] == "create_entry"
+    assert res_multi["data"][CONF_VERDO_CID] == "900002"
+    assert res_multi["data"][CONF_VERDO_CONTRACT] == "77665544"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (VerdoLoginError("x"), "verdo_invalid_auth"),
+        (VerdoError("x"), "verdo_cannot_connect"),
+        (RuntimeError("x"), "unknown"),
+    ],
+)
+async def test_verdo_password_error_mapping(exc, expected) -> None:
+    flow = _flow(RANDERS_UTILITY)
+    with patch("kmd_easy_energy.config_flow.async_validate_verdo_password", AsyncMock(side_effect=exc)):
+        res = await flow.async_step_verdo_password({CONF_VERDO_USERNAME: DEMO_EMAIL, CONF_VERDO_PASSWORD: DEMO_PASS})
+    assert res["type"] == "form" and res["errors"]["base"] == expected
+
+    with patch("kmd_easy_energy.config_flow.async_validate_verdo_password", AsyncMock(return_value=[])):
+        res_empty = await flow.async_step_verdo_password({CONF_VERDO_USERNAME: DEMO_EMAIL, CONF_VERDO_PASSWORD: DEMO_PASS})
+    assert res_empty["errors"]["base"] == "verdo_no_heat_contract"
+
+
+@pytest.mark.asyncio
+async def test_verdo_reconfigure_mode_switching_and_options_auto_sync() -> None:
+    entry = SimpleNamespace(
+        entry_id="e_vd",
+        title="Verdo Varme (Randers)",
+        data={
+            CONF_BACKEND: BACKEND_VERDO,
+            CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+            CONF_UTILITY: "Verdo Varme (Randers)",
+            CONF_UTILITY_ID: "verdo-randers",
+            CONF_PORTAL_URL: PORTAL_URL,
+            CONF_VERDO_USERNAME: DEMO_EMAIL,
+            CONF_VERDO_PASSWORD: DEMO_PASS,
+            CONF_VERDO_CID: DEMO_CID,
+            CONF_VERDO_CONTRACT: DEMO_CONTRACT,
+        },
+        options={CONF_AUTO_SYNC: True, CONF_AUTO_SYNC_HOUR: 6},
+    )
+
+    # OptionsFlow shows auto_sync in password mode
+    opt_flow = KMDEasyEnergyOptionsFlow()
+    opt_flow.hass = MagicMock()
+    opt_flow.hass.services.async_services.return_value = {"notify": {}}
+    with patch.object(KMDEasyEnergyOptionsFlow, "config_entry", new=entry, create=True):
+        opt_pw = await opt_flow.async_step_init()
+    pw_fields = [str(k) for k in opt_pw["data_schema"].schema]
+    assert CONF_AUTO_SYNC in pw_fields and CONF_AUTO_SYNC_HOUR in pw_fields
+
+    # Reconfigure keeps blank password when staying in password mode
+    flow = _flow(RANDERS_UTILITY)
+    flow._get_reconfigure_entry = MagicMock(return_value=entry)
+    with patch(
+        "kmd_easy_energy.config_flow.async_validate_verdo_password",
+        AsyncMock(return_value=[{"cid": DEMO_CID, "contract": DEMO_CONTRACT}]),
+    ):
+        res_pw = await flow.async_step_reconfigure_verdo(
+            {
+                CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+                CONF_VERDO_USERNAME: "updated@example.invalid",
+                CONF_VERDO_PASSWORD: "",
+            }
+        )
+    assert res_pw["type"] == "abort"
+    assert res_pw["data_updates"][CONF_VERDO_PASSWORD] == DEMO_PASS
+    assert res_pw["data_updates"][CONF_VERDO_USERNAME] == "updated@example.invalid"
+
+    # Reconfigure switching Password -> MitID clears password and sets sync_reminder=True
+    res_mitid = await flow.async_step_reconfigure_verdo(
+        {
+            CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID,
+            CONF_MITID_USERNAME: "mitid-demo-id",
+        }
+    )
+    assert res_mitid["type"] == "abort"
+    assert res_mitid["data_updates"][CONF_VERDO_AUTH_METHOD] == VERDO_AUTH_MITID
+    assert res_mitid["data_updates"][CONF_VERDO_PASSWORD] == ""
+    flow.hass.config_entries.async_update_entry.assert_called()
+
+    # OptionsFlow hides auto_sync in MitID mode
+    mitid_entry = SimpleNamespace(**{**entry.__dict__, "data": {**entry.data, CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID}})
+    with patch.object(KMDEasyEnergyOptionsFlow, "config_entry", new=mitid_entry, create=True):
+        opt_m = await opt_flow.async_step_init()
+    m_fields = [str(k) for k in opt_m["data_schema"].schema]
+    assert CONF_AUTO_SYNC not in m_fields and CONF_AUTO_SYNC_HOUR not in m_fields
+
+
+# ------------------------------------------------------------------ Coordinator integration
+
+
+@pytest.mark.asyncio
+async def test_coordinator_verdo_password_and_mitid_sync(tmp_path: Path) -> None:
+    from kmd_easy_energy.coordinator import KMDEasyEnergyCoordinator
+    from test_coordinator import FakeStore, make_coordinator
+
+    def sample_handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Vand, Varme", "active": "1"}]}},
+            )
+        p = call["params"]
+        res, measure, owner = p["resolution"], p["measure"], p["ownerid"]
+        if res == "year":
+            val, unit = ((33.5, "°C") if owner == "568" else ((4200.0, "kWh") if measure == "energy" else (110.0, "m3")))
+            return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", val)], unit=unit))
+        if res == "month":
+            val, unit = ((33.5, "°C") if owner == "568" else ((900.0, "kWh") if measure == "energy" else (25.0, "m3")))
+            return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", val)], unit=unit))
+        if res == "week":
+            if p["inclusivefrom"].startswith("2026-10-31") or p["inclusivefrom"].startswith("2026-11-01"):
+                val, unit = ((33.5, "°C") if owner == "568" else ((45.0, "kWh") if measure == "energy" else (1.2, "m3")))
+                return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 29)), val)], unit=unit))
+            return _FakeHttpResp(url, _chart_payload([], unit="kWh", nodata_code=2))
+        if res == "hour":
+            return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 29), h), 1.8) for h in range(24)], unit="kWh"))
+        raise AssertionError(url)
+
+    # 1) Password mode
+    store = FakeStore({})
+    _, hass, entry, _ = make_coordinator(tmp_path, store=store)
+    entry.data = {
+        **entry.data,
+        CONF_BACKEND: BACKEND_VERDO,
+        CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+        CONF_UTILITY: "Verdo Varme (Randers)",
+        CONF_UTILITY_ID: "verdo-randers",
+        CONF_PORTAL_URL: PORTAL_URL,
+        CONF_VERDO_USERNAME: DEMO_EMAIL,
+        CONF_VERDO_PASSWORD: DEMO_PASS,
+    }
+    entry.options = {CONF_AUTO_SYNC: True, CONF_AUTO_SYNC_HOUR: 6, CONF_SYNC_REMINDER: False}
+    with patch("kmd_easy_energy.coordinator.store_for", return_value=store):
+        coord = KMDEasyEnergyCoordinator(hass, entry, PORTAL_URL)
+
+    assert coord.is_verdo is True
+    assert coord.verdo_auth_method == VERDO_AUTH_PASSWORD
+    assert coord.uses_mitid is False
+    assert coord.auto_sync_enabled is True
+    assert coord.data_source == "Verdo Selvbetjening"
+
+    sess = FakeVerdoHttpSession(sample_handler)
+    client = VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, session=sess, user_token=DEMO_TOKEN, retry_delay=0)
+    with patch.object(coord, "_make_verdo_client", return_value=client), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord.async_sync_verdo()
+
+    assert client.password == ""
+    assert client.user_token == ""
+    assert store.data["cooling"]["annual"]["2026"] == 33.5
+    assert store.data["return_temp"]["annual"] == {}
+    assert "temperatures" not in coord.capabilities()
+    assert store.data["hourly"]["kwh"][0] == 1.8
+    assert store.data["verdo"]["energy_source"] == "direct"
+    assert {"cooling", "hourly", "volume"} <= coord.backend_capabilities
+    assert "auto_sync" in coord.capabilities()
+    assert "mitid" not in coord.capabilities()
+    assert hass.config_entries.async_update_entry.called
+
+    # 2) MitID mode
+    store_m = FakeStore({})
+    _, hass_m, entry_m, _ = make_coordinator(tmp_path, store=store_m)
+    entry_m.data = {
+        **entry_m.data,
+        CONF_BACKEND: BACKEND_VERDO,
+        CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID,
+        CONF_UTILITY: "Verdo Varme (Randers)",
+        CONF_UTILITY_ID: "verdo-randers",
+        CONF_PORTAL_URL: PORTAL_URL,
+        CONF_VERDO_CID: DEMO_CID,
+        CONF_VERDO_CONTRACT: DEMO_CONTRACT,
+    }
+    entry_m.options = {CONF_SYNC_REMINDER: True}
+    with patch("kmd_easy_energy.coordinator.store_for", return_value=store_m):
+        coord_m = KMDEasyEnergyCoordinator(hass_m, entry_m, PORTAL_URL)
+
+    assert coord_m.uses_mitid is True
+    assert coord_m.auto_sync_enabled is False
+    assert "mitid" in coord_m.capabilities()
+    assert "auto_sync" not in coord_m.capabilities()
+
+    client_m = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, cid=DEMO_CID, contract=DEMO_CONTRACT, retry_delay=0)
+    with patch.object(coord_m, "_make_verdo_client", return_value=client_m), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord_m.async_sync_verdo_with_session(sess, DEMO_TOKEN)
+
+    assert client_m.user_token == ""
+    assert store_m.data["cooling"]["annual"]["2026"] == 33.5
+    assert store_m.data["verdo"]["energy_source"] == "direct"

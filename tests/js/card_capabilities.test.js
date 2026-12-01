@@ -1108,4 +1108,124 @@ let manualZeroPayload = calls.pop()[2];
 assert.strictEqual(manualZeroPayload.bonus_temp, 0, "manual 0 sends bonus_temp: 0");
 assert.strictEqual(manualZeroPayload.penalty_temp, 0, "manual 0 sends penalty_temp: 0");
 
+// 32) Verdo Selvbetjening: MitID onboarding + synced cooling (ΔT), AND Email+Password mode
+calls = [];
+const vdMitidUnsynced = render({
+  backend: "verdo",
+  utility: "Verdo Varme (Randers)",
+  utility_id: "verdo-randers",
+  entry_id: "e_vd",
+  portal_url: "https://selvbetjening.verdo.dk/",
+  data_source: "Verdo Selvbetjening",
+  initial_setup_complete: false,
+  capabilities: ["mitid", "reminder"],
+  annual: {},
+  monthly: {},
+  daily: {},
+}, calls);
+const vdMitidUnsyncedHtml = vdMitidUnsynced.shadowRoot.innerHTML;
+assert.ok(vdMitidUnsyncedHtml.includes("Førstegangsopsætning — Verdo Varme (Randers)"), "Verdo MitID shows utility onboarding title");
+assert.ok(vdMitidUnsyncedHtml.includes("1. Indtast dit MitID Bruger-ID"), "Verdo MitID step 1 omits KMD utility dropdown heading");
+assert.ok(vdMitidUnsyncedHtml.includes('id="mitidUserInput"') && vdMitidUnsyncedHtml.includes('id="startMitidBtn"'), "Verdo MitID renders MitID inputs");
+for (const forbidden of ['id="utilSel"', 'id="portalUrlInput"', 'id="manualTokenInput"', 'id="saveTokenBtn"', 'id="bonusInput"', 'id="penaltyInput"']) {
+  assert.ok(!vdMitidUnsyncedHtml.includes(forbidden), `Verdo MitID hides ${forbidden}`);
+}
+const origSetTimeout = global.setTimeout;
+global.setTimeout = () => 0;
+try {
+  vdMitidUnsynced.shadowRoot.getElementById("mitidUserInput").value = "demo-mitid";
+  vdMitidUnsynced.shadowRoot.getElementById("startMitidBtn").listeners.click();
+} finally {
+  global.setTimeout = origSetTimeout;
+}
+assert.strictEqual(calls.length, 1, "startMitidBtn triggers configure_utility");
+assert.strictEqual(calls[0][0], "kmd_easy_energy");
+assert.strictEqual(calls[0][1], "configure_utility");
+const vdStartPayload = calls[0][2];
+assert.strictEqual(vdStartPayload.entry_id, "e_vd", "passes entry_id");
+assert.strictEqual(vdStartPayload.mitid_username, "demo-mitid", "passes mitid_username");
+assert.strictEqual(vdStartPayload.start_sync, true, "requests start_sync");
+assert.strictEqual(vdStartPayload.utility_id, undefined, "does not overwrite utility_id");
+assert.strictEqual(vdStartPayload.portal_url, undefined, "does not overwrite portal_url");
+
+const vdMitidSynced = render({
+  backend: "verdo",
+  utility: "Verdo Varme (Randers)",
+  utility_id: "verdo-randers",
+  entry_id: "e_vd",
+  portal_url: "https://selvbetjening.verdo.dk/",
+  data_source: "Verdo Selvbetjening",
+  capabilities: ["cooling", "cost", "daily", "hourly", "mitid", "monthly", "reminder", "volume"],
+  annual: { "2026": 8200 },
+  monthly: { "2026": { Jan: 1400, Nov: 900 } },
+  daily: { month: "Nov 2026", total: 900, days: { "1": 30, "2": 32 } },
+  hourly: { kwh: Array(24).fill(1.5), days_averaged: 7 },
+  cooling: { latest: 33.4, latest_date: "2026-11-30", annual: { "2026": 33.4 }, monthly_2026: { Nov: 33.4 }, low_limit: 25, penalty_type: "cooling" },
+  return_temp: {},
+  cost_estimate: { effective_price_dkk_per_kwh: 0.5963, ytd_dkk: 4890, current_month_dkk: 537 },
+}, []);
+const vdMitidSyncedHtml = vdMitidSynced.shadowRoot.innerHTML;
+assert.ok(vdMitidSyncedHtml.includes('data-kpi="cooling"'), "Verdo renders cooling KPI");
+assert.ok(vdMitidSyncedHtml.includes('data-section="cooling"'), "Verdo renders cooling section");
+assert.ok(vdMitidSyncedHtml.includes('data-section="ins-cooling"'), "Verdo renders cooling insight");
+assert.ok(vdMitidSyncedHtml.includes('data-section="hourly"'), "Verdo renders hourly section");
+assert.ok(vdMitidSyncedHtml.includes("Data fra Verdo Selvbetjening"), "Verdo MitID shows data source note");
+assert.ok(!vdMitidSyncedHtml.includes('data-section="return-temp"'), "Verdo never renders return-temp chart");
+assert.ok(!vdMitidSyncedHtml.includes("🌡️ Returtemperatur"), "Verdo never renders Returtemperatur heading");
+const origWindowOpen = global.window.open;
+let openedUrl = "";
+global.window.open = (u) => { openedUrl = u; };
+try {
+  vdMitidSynced.shadowRoot.getElementById("fbGithubBtn").listeners.click();
+  assert.ok(decodeURIComponent(openedUrl).includes("Verdo Selvbetjening (MitID)"), "Verdo MitID feedback report shows MitID auth method");
+} finally {
+  global.window.open = origWindowOpen;
+}
+
+const vdPwUnsyncedHtml = render({
+  backend: "verdo",
+  utility: "Verdo Varme (Herning)",
+  utility_id: "verdo-herning",
+  entry_id: "e_vd",
+  portal_url: "https://selvbetjening.verdo.dk/",
+  data_source: "Verdo Selvbetjening",
+  capabilities: ["auto_sync"],
+  annual: {},
+  monthly: {},
+  daily: {},
+}, []).shadowRoot.innerHTML;
+assert.ok(vdPwUnsyncedHtml.includes("Login med e-mail og adgangskode fra Verdo Selvbetjening (ingen MitID)"), "Verdo password unsynced shows non-MitID explainer");
+assert.ok(!vdPwUnsyncedHtml.includes('id="mitidUserInput"') && !vdPwUnsyncedHtml.includes('id="startMitidBtn"'), "Verdo password hides MitID wizard");
+
+calls = [];
+const vdPwSynced = render({
+  backend: "verdo",
+  utility: "Verdo Varme (Herning)",
+  utility_id: "verdo-herning",
+  entry_id: "e_vd",
+  portal_url: "https://selvbetjening.verdo.dk/",
+  data_source: "Verdo Selvbetjening",
+  capabilities: ["auto_sync", "cooling", "cost", "daily", "hourly", "monthly", "volume"],
+  annual: { "2026": 8200 },
+  monthly: { "2026": { Jan: 1400, Nov: 900 } },
+  daily: { month: "Nov 2026", total: 900, days: { "1": 30, "2": 32 } },
+  hourly: { kwh: Array(24).fill(1.5), days_averaged: 7 },
+  cooling: { latest: 33.4, latest_date: "2026-11-30", annual: { "2026": 33.4 }, monthly_2026: { Nov: 33.4 }, low_limit: 25, penalty_type: "cooling" },
+  return_temp: {},
+  cost_estimate: { effective_price_dkk_per_kwh: 0.42, ytd_dkk: 3444, current_month_dkk: 378 },
+}, calls);
+const vdPwSyncedHtml = vdPwSynced.shadowRoot.innerHTML;
+assert.ok(vdPwSyncedHtml.includes("Data fra Verdo Selvbetjening"), "Verdo password synced shows data source note");
+assert.ok(!vdPwSyncedHtml.includes("MitID"), "Verdo password mode hides all MitID wording");
+let openedPwUrl = "";
+global.window.open = (u) => { openedPwUrl = u; };
+try {
+  vdPwSynced.shadowRoot.getElementById("fbGithubBtn").listeners.click();
+  assert.ok(decodeURIComponent(openedPwUrl).includes("Verdo Selvbetjening (E-mail + adgangskode)"), "Verdo password feedback report shows password auth method");
+} finally {
+  global.window.open = origWindowOpen;
+}
+vdPwSynced.shadowRoot.getElementById("syncBtn").listeners.click();
+assert.deepStrictEqual(calls.pop(), ["kmd_easy_energy", "sync", { entry_id: "e_vd" }], "Verdo password syncBtn calls sync");
+
 console.log("card_capabilities.test.js: OK");

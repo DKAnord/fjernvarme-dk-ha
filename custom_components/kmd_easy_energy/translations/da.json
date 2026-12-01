@@ -131,6 +131,54 @@
           "webtools_password": "Adgangskode (tom = behold)",
           "portal_url": "Portal-URL"
         }
+      },
+      "verdo_auth_method": {
+        "title": "Verdo Selvbetjening — Login-metode ({utility_name})",
+        "description": "Status: {status_badge}\nPortal: {portal_url}\n{notes}\n\nVælg hvordan du vil logge ind på Verdo Selvbetjening:\n- **MitID:** QR-kode eller 4-cifret engangskode direkte i Home Assistant (ingen adgangskode gemmes; manuel synkronisering).\n- **E-mail + adgangskode:** Automatisk daglig synkronisering i baggrunden (gemmes kun lokalt i Home Assistant og fjernes i diagnostik).",
+        "data": {
+          "verdo_auth_method": "Login-metode"
+        }
+      },
+      "verdo_mitid": {
+        "title": "Verdo Selvbetjening — MitID ({utility_name})",
+        "description": "Status: {status_badge}\nLogin-portal: {portal_url}\n\nIndtast dit MitID Bruger-ID (eller udfyld det på dashboard-kortet). Tilføj derefter kortet \"Dansk Fjernvarme: Dashboard\" og tryk 🚀 Gem & Start MitID-synkronisering.",
+        "data": {
+          "mitid_username": "MitID Bruger-ID (gemmes kun lokalt i HA)",
+          "notify_service": "Mobil push-service (valgfri, f.eks. mobile_app_min_telefon)",
+          "location_name": "By / Lokationsnavn"
+        }
+      },
+      "verdo_password": {
+        "title": "Verdo Selvbetjening — E-mail & Adgangskode ({utility_name})",
+        "description": "Status: {status_badge}\nPortal: {portal_url}\n\nLog ind med den e-mail og adgangskode, du bruger på Verdo Selvbetjening. Der bruges ikke MitID, og integrationen synkroniserer automatisk hver dag. Oplysningerne gemmes kun i Home Assistant, logges aldrig og fjernes i diagnostik.",
+        "data": {
+          "verdo_username": "E-mail",
+          "verdo_password": "Adgangskode",
+          "location_name": "By / Lokationsnavn"
+        },
+        "data_description": {
+          "verdo_username": "Den e-mailadresse, du bruger til at logge ind på Verdo Selvbetjening.",
+          "verdo_password": "Din adgangskode til Verdo Selvbetjening (gemmes kun i Home Assistant)."
+        }
+      },
+      "verdo_contract": {
+        "title": "Vælg fjernvarmekontrakt",
+        "description": "Din Verdo-konto har flere fjernvarmekontrakter. Vælg den, denne opsætning skal vise.",
+        "data": {
+          "verdo_cid": "Fjernvarmekontrakt"
+        }
+      },
+      "reconfigure_verdo": {
+        "title": "Opdater Verdo Selvbetjening ({utility_name})",
+        "description": "Portal: {portal_url}\nSkift mellem MitID og E-mail + adgangskode, eller opdater dine loginoplysninger. Lad adgangskodefeltet stå tomt for at beholde den gemte.",
+        "data": {
+          "verdo_auth_method": "Login-metode",
+          "mitid_username": "MitID Bruger-ID (hvis MitID vælges)",
+          "notify_service": "Mobil push-service (valgfri, til MitID)",
+          "verdo_username": "E-mail (hvis e-mail + adgangskode vælges)",
+          "verdo_password": "Adgangskode (tom = behold)",
+          "location_name": "By / Lokationsnavn"
+        }
       }
     },
     "abort": {
@@ -158,7 +206,11 @@
       "webtools_invalid_auth": "Webtools afviste brugernavn eller adgangskode.",
       "webtools_cannot_connect": "Kunne ikke forbinde til Webtools-portalen (tjek URL og netværk).",
       "webtools_no_heat_meter": "Fandt ingen fjernvarmemåler på denne Webtools-konto.",
-      "webtools_portal_required": "Indtast en gyldig portal-URL (f.eks. webtools.frb-forsyning.dk)."
+      "webtools_portal_required": "Indtast en gyldig portal-URL (f.eks. webtools.frb-forsyning.dk).",
+      "verdo_missing": "Udfyld både e-mail og adgangskode.",
+      "verdo_invalid_auth": "Verdo Selvbetjening afviste e-mail eller adgangskode.",
+      "verdo_cannot_connect": "Kunne ikke forbinde til Verdo Selvbetjening (tjek netværk og prøv igen).",
+      "verdo_no_heat_contract": "Fandt ingen fjernvarmekontrakt (Varme) på denne Verdo-konto."
     }
   },
   "options": {
@@ -185,7 +237,7 @@
           "aconto_dkk_per_year": "Årlig aconto inkl. moms (kr./år, valgfri, 0 = fra E|Forsyning / skjul)",
           "normal_hdd_year": "Normalår-graddage HDD17 (0 = skøn 3100)",
           "sync_reminder": "Blød påmindelse i weekenden (vises lør/søn, hvis der ikke er synkroniseret tors–lør)",
-          "auto_sync": "Automatisk daglig synkronisering (E|Forsyning / Watts On / Webtools)",
+          "auto_sync": "Automatisk daglig synkronisering (E|Forsyning / Watts On / Webtools / Verdo kodeord)",
           "auto_sync_hour": "Tidspunkt for automatisk synkronisering (time 0–23)",
           "wattson_energy_unit": "Watts On: energienhed (auto = målerens oplysning/skøn)",
           "wattson_endpoint": "Watts On: avanceret endpoint-skabelon (tom = automatisk, f.eks. heating/api/consumptions/DEVICE_ID)",

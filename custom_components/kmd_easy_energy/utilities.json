@@ -3591,7 +3591,77 @@
           "source_note": "Anmeldt 2027-varmepris: 750,00 kr./MWh inkl. moms (600,00 ekskl.) = 0,75 kr./kWh og 1 %/°C dynamisk afkølingstarif (kun tillæg, ingen bonus)."
         }
       ]
+    },
+    {
+      "id": "verdo-randers",
+      "name": "Verdo Varme (Randers)",
+      "city": "Randers",
+      "portal_url": "https://selvbetjening.verdo.dk/",
+      "status": "pending_test",
+      "tier": "verified_portal",
+      "auth_method": "MitID eller e-mail/adgangskode (Verdo Selvbetjening)",
+      "backend": "verdo",
+      "latitude": 56.461,
+      "longitude": 10.036,
+      "notes": "Verdo Selvbetjening (selvbetjening.verdo.dk — MitID eller e-mail/adgangskode; leverer time-/døgn-/månedsforbrug i kWh og m³ samt afkøling ΔT i °C). Krav om min. 25 °C årsafkøling (+1 % tillæg pr. manglende grad). Afventer 1. live-test i integrationen.",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-04-01",
+          "price_dkk_per_kwh": 0.5963,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 10.0,
+          "fixed_fee_dkk_per_year": 500.0,
+          "source": "https://www.verdo.com/dk/privat/fjernvarme/priserogvilkaar/randers/",
+          "source_note": "Takstblad Verdo Varme A/S (Randers), gældende fra 2026-04-01 / 2026-07-01 inkl. moms: Forbrugsbidrag 0,5963 kr./kWh (0,4770 ekskl. moms), effektbidrag 10,00 kr./m²/år efter BBR-areal (kælder 25 %), abonnement 500,00 kr./år. Afkølingskrav: mindst 25 °C i årligt gennemsnit (20 °C for 1-strengs radiatoranlæg) med +1 % tillægsbetaling af forbrugsbidraget pr. manglende grad."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-02-01",
+          "price_dkk_per_kwh": 0.6875,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 11.0,
+          "fixed_fee_dkk_per_year": 600.0,
+          "source": "https://www.verdo.com/media/12276/samlet-takstblad_verdo-varme-randers-_version-01-02-2027.pdf",
+          "source_note": "Takstblad Verdo Varme A/S (Randers), gældende fra 2027-02-01 inkl. moms: Forbrugsbidrag 0,6875 kr./kWh (0,5500 ekskl. moms), effektbidrag 11,00 kr./m²/år efter BBR-areal, abonnement 600,00 kr./år. Afkølingskrav fortsat min. 25 °C (+1 % pr. manglende grad)."
+        }
+      ]
+    },
+    {
+      "id": "verdo-herning",
+      "name": "Verdo Varme (Herning)",
+      "city": "Herning",
+      "portal_url": "https://selvbetjening.verdo.dk/",
+      "status": "pending_test",
+      "tier": "verified_portal",
+      "auth_method": "MitID eller e-mail/adgangskode (Verdo Selvbetjening)",
+      "backend": "verdo",
+      "latitude": 56.139,
+      "longitude": 8.974,
+      "notes": "Verdo Selvbetjening (selvbetjening.verdo.dk — MitID eller e-mail/adgangskode; leverer time-/døgn-/månedsforbrug i kWh og m³ samt afkøling ΔT i °C). Herning afregner både pr. kWh og pr. m³ (indirekte afkølingsincitament; minimumskrav 25 °C). Afventer 1. live-test i integrationen.",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-04-01",
+          "price_dkk_per_kwh": 0.42,
+          "price_dkk_per_m3": 3.125,
+          "fixed_fee_dkk_per_m2_year": 15.375,
+          "fixed_fee_dkk_per_year": 937.5,
+          "source": "https://www.verdo.com/media/12279/takstblad-samlet-herning-2026.pdf",
+          "source_note": "Takstblad Verdo Varme Herning ApS, gældende fra 2026-04-01 inkl. moms: Energi 0,4200 kr./kWh (0,3360 ekskl.), fjernvarmevand 3,1250 kr./m³ (2,5000 ekskl.), effektbidrag 15,375 kr./m²/år (12,30 ekskl.), abonnement (alm. måler) 937,50 kr./år (750,00 ekskl.). Krav til minimumsafkøling: 25 °C."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.4612,
+          "price_dkk_per_m3": 3.125,
+          "fixed_fee_dkk_per_m2_year": 15.375,
+          "fixed_fee_dkk_per_year": 600.0,
+          "source": "https://www.verdo.com/media/11882/takstblad-samlet-herning.pdf",
+          "source_note": "Takstblad Verdo Varme Herning ApS, gældende fra 2027-01-01 inkl. moms: Energi 0,4612 kr./kWh (0,3689 ekskl.), fjernvarmevand 3,1250 kr./m³ (2,5000 ekskl.), effektbidrag 15,375 kr./m²/år (12,30 ekskl.), abonnement 600,00 kr./år (480,00 ekskl.). Krav til minimumsafkøling: 25 °C."
+        }
+      ]
     }
   ],
-  "last_updated": "2026-11-30"
+  "last_updated": "2026-12-01"
 }

@@ -90,6 +90,16 @@ TO_REDACT = {
     "userId",
     "dataSerieId",
     "wt3SessionId",
+    # Verdo Selvbetjening credentials / identifiers
+    "verdo_username",
+    "verdo_password",
+    "verdo_contract",
+    "verdo_cid",
+    "verdo_token",
+    "contractnumber",
+    "meter_ids_consumption",
+    "meter_ids_production",
+    "meter_infos",
 }
 
 
@@ -175,6 +185,20 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
             )
         }
         if data.get("webtools")
+        else None,
+        "verdo": {
+            k: (data.get("verdo") or {}).get(k)
+            for k in (
+                "energy_unit",
+                "energy_source",
+                "cooling_unit",
+                "daily_rows_last_fetch",
+                "hourly_points_stored",
+                "requests_last_sync",
+                "detected",
+            )
+        }
+        if data.get("verdo")
         else None,
         "location": data.get("location"),
         "last_sync": data.get("last_sync"),

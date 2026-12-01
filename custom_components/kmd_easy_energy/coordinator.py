@@ -41,11 +41,19 @@ from .api.webtools_client import (
     WebtoolsLoginError,
     async_get_webtools_ssl_context,
 )
+from .api.verdo_client import (
+    VERDO_COOLING_MIN_TARGET_C,
+    VerdoClient,
+    VerdoError,
+    VerdoLoginError,
+    VerdoMitIDAuthenticator,
+)
 from .api.kmd_mitid_auth import KMDMitIDAuthenticator
 from .const import (
     AUTO_SYNC_BACKENDS,
     BACKEND_EFORSYNING,
     BACKEND_KMD,
+    BACKEND_VERDO,
     BACKEND_WATTSON,
     BACKEND_WEBTOOLS,
     BACKENDS,
@@ -74,6 +82,11 @@ from .const import (
     CONF_UTILITY,
     CONF_UTILITY_ID,
     CONF_UTILITY_STATUS,
+    CONF_VERDO_AUTH_METHOD,
+    CONF_VERDO_CID,
+    CONF_VERDO_CONTRACT,
+    CONF_VERDO_PASSWORD,
+    CONF_VERDO_USERNAME,
     CONF_WATTS_DEVICE_ID,
     CONF_WATTS_ENDPOINT,
     CONF_WATTS_ENERGY_UNIT,
@@ -95,15 +108,21 @@ from .const import (
     SIGNAL_MITID_CHALLENGE,
     SYNC_BACKFILL_MONTHS,
     UPDATE_INTERVAL,
+    VERDO_AUTH_MITID,
+    VERDO_AUTH_PASSWORD,
+    VERDO_DEFAULT_PORTAL_URL,
 )
 from .capabilities import (
+    CAP_AUTO_SYNC,
     CAP_BENCHMARK,
+    CAP_MITID,
     CAP_SETTLEMENT,
     effective_capabilities,
     entity_capabilities,
     has_benchmark,
 )
 from .eforsyning_mapping import apply_eforsyning_data
+from .verdo_mapping import apply_verdo_data
 from .wattson_mapping import apply_wattson_data
 from .webtools_mapping import apply_webtools_data
 from .outdoor_temp import (
@@ -1063,8 +1082,19 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.backend == BACKEND_WEBTOOLS
 
     @property
+    def is_verdo(self) -> bool:
+        return self.backend == BACKEND_VERDO
+
+    @property
+    def verdo_auth_method(self) -> str:
+        raw = str(self._opt(CONF_VERDO_AUTH_METHOD, VERDO_AUTH_MITID) or VERDO_AUTH_MITID)
+        return VERDO_AUTH_PASSWORD if raw.strip().lower() == VERDO_AUTH_PASSWORD else VERDO_AUTH_MITID
+
+    @property
     def uses_mitid(self) -> bool:
-        """Only KMD Easy Energy logs in with MitID; the others sync on their own."""
+        """KMD Easy Energy and Verdo MitID log in with MitID; the others sync on their own."""
+        if self.is_verdo:
+            return self.verdo_auth_method == VERDO_AUTH_MITID
         return self.backend not in AUTO_SYNC_BACKENDS
 
     @property
@@ -1073,6 +1103,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             BACKEND_EFORSYNING: "E|Forsyning",
             BACKEND_WATTSON: "Watts On",
             BACKEND_WEBTOOLS: "KMD EnergyKey / Webtools",
+            BACKEND_VERDO: "Verdo Selvbetjening",
         }.get(self.backend, "KMD Easy Energy")
 
     def _opt(self, key: str, default: Any = None) -> Any:
@@ -1083,7 +1114,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @property
     def sync_reminder_enabled(self) -> bool:
-        default = DEFAULT_SYNC_REMINDER_BY_BACKEND.get(self.backend, DEFAULT_SYNC_REMINDER)
+        default = (
+            self.uses_mitid
+            if self.is_verdo
+            else DEFAULT_SYNC_REMINDER_BY_BACKEND.get(self.backend, DEFAULT_SYNC_REMINDER)
+        )
         return bool(self._opt(CONF_SYNC_REMINDER, default))
 
     @property
@@ -1092,7 +1127,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return (not self.uses_mitid) and bool(self._opt(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC))
 
     def _detected_capabilities_for(self, state: Mapping[str, Any] | None = None) -> list[str] | None:
-        """Detected capabilities for ``state`` (Watts On / Webtools data + settlement)."""
+        """Detected capabilities for ``state`` (Watts On / Webtools / Verdo data + settlement)."""
         src = state if state is not None else getattr(self, "data", None)
         detected: set[str] = set()
         if isinstance(src, Mapping):
@@ -1102,6 +1137,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             wt = src.get("webtools")
             if isinstance(wt, Mapping):
                 detected.update(str(c) for c in (wt.get("detected") or []) if c)
+            vd = src.get("verdo")
+            if isinstance(vd, Mapping):
+                detected.update(str(c) for c in (vd.get("detected") or []) if c)
             stl = src.get("settlement")
             rem = stl.get("remaining_dkk") if isinstance(stl, Mapping) else None
             if isinstance(rem, (int, float)) and not isinstance(rem, bool):
@@ -1115,14 +1153,25 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Data kinds actually available for optional entities (None before first sync)."""
         return self._detected_capabilities_for(getattr(self, "data", None))
 
+    def _entity_capabilities_for(
+        self, state: Mapping[str, Any] | None = None
+    ) -> frozenset[str]:
+        caps = entity_capabilities(
+            self.backend, self._detected_capabilities_for(state)
+        )
+        if self.is_verdo:
+            drop = {CAP_AUTO_SYNC} if self.uses_mitid else {CAP_MITID}
+            caps = frozenset(c for c in caps if c not in drop)
+        return caps
+
     @property
     def backend_capabilities(self) -> frozenset[str]:
         """Capabilities that decide which entities exist.
 
-        Static for KMD and E|Forsyning; for Watts On, optional capabilities
-        (hourly/temperatures/volume) are only included once detected.
+        Static for KMD and E|Forsyning; for Watts On / Webtools / Verdo,
+        optional capabilities are only included once detected.
         """
-        return entity_capabilities(self.backend, self.detected_capabilities)
+        return self._entity_capabilities_for(getattr(self, "data", None))
 
     def capabilities(self, state: dict[str, Any] | None = None) -> list[str]:
         """Backend capabilities that the cached data can actually fill."""
@@ -1131,6 +1180,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.data if state is None else state,
             reminder_enabled=self.sync_reminder_enabled,
             auto_sync_enabled=self.auto_sync_enabled,
+            mitid_enabled=self.uses_mitid,
         )
 
     @property
@@ -1921,14 +1971,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         outdoor = self._outdoor_temp_summary(state)
         state["outdoor_temp"] = outdoor
         state["temp_source"] = outdoor.get("source")
-        state["backend_capabilities"] = sorted(
-            entity_capabilities(self.backend, self._detected_capabilities_for(state))
-        )
+        state["backend_capabilities"] = sorted(self._entity_capabilities_for(state))
         state["capabilities"] = self.capabilities(state)
         if not state.get("available_units") and self.backend in (
             BACKEND_WATTSON,
             BACKEND_EFORSYNING,
             BACKEND_WEBTOOLS,
+            BACKEND_VERDO,
         ):
             caps = set(state.get("capabilities") or ())
             inferred_units: list[dict[str, str]] = []
@@ -2167,7 +2216,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _schedule_reload_if_capabilities_grew(
         self, state: Mapping[str, Any], before: set[str]
     ) -> None:
-        after = set(entity_capabilities(self.backend, self._detected_capabilities_for(state)))
+        after = set(self._entity_capabilities_for(state))
         registered = getattr(self, "registered_entity_capabilities", None)
         grew = (after - before) or (registered is not None and (after - registered))
         lost_stl = (
@@ -3192,11 +3241,135 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_finish_backend_sync(state, today)
         self._schedule_reload_if_capabilities_grew(state, before)
 
+    # ------------------------------------------------------------------
+    # Verdo Selvbetjening backend (MitID or email + password)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _cached_verdo_hourly_days(state: Mapping[str, Any]) -> set[str]:
+        by_day: dict[str, int] = {}
+        store = state.get("verdo_hours")
+        if not isinstance(store, Mapping):
+            return set()
+        for start_s in store:
+            try:
+                day_iso = datetime.fromisoformat(str(start_s)).astimezone(DK_TZ).date().isoformat()
+            except ValueError:
+                continue
+            by_day[day_iso] = by_day.get(day_iso, 0) + 1
+        return {d for d, cnt in by_day.items() if cnt >= 23}
+
+    def _make_verdo_client(
+        self,
+        *,
+        session: Any = None,
+        user_token: str | None = None,
+    ) -> VerdoClient:
+        portal_url = str(
+            self._opt(CONF_PORTAL_URL, self._portal_url)
+            or self._portal_url
+            or VERDO_DEFAULT_PORTAL_URL
+        )
+        contract = self._opt(CONF_VERDO_CONTRACT)
+        cid = self._opt(CONF_VERDO_CID)
+        return VerdoClient(
+            portal_url,
+            str(self._opt(CONF_VERDO_USERNAME, "") or ""),
+            str(self._opt(CONF_VERDO_PASSWORD, "") or ""),
+            contract=str(contract) if contract else None,
+            cid=str(cid) if cid else None,
+            session=session,
+            user_token=user_token,
+        )
+
+    async def _async_finish_verdo_fetch(
+        self,
+        state: dict[str, Any],
+        fetched: dict[str, Any],
+        today: dt_mod.date,
+        before: set[str],
+    ) -> None:
+        cmeta = fetched.get("contract_meta") if isinstance(fetched, Mapping) else None
+        if isinstance(cmeta, Mapping) and cmeta.get("cid") and cmeta.get("contract"):
+            cid_val = str(cmeta["cid"])
+            contract_val = str(cmeta["contract"])
+            if (
+                cid_val != self.entry.data.get(CONF_VERDO_CID)
+                or contract_val != self.entry.data.get(CONF_VERDO_CONTRACT)
+            ):
+                self.hass.config_entries.async_update_entry(
+                    self.entry,
+                    data={
+                        **self.entry.data,
+                        CONF_VERDO_CID: cid_val,
+                        CONF_VERDO_CONTRACT: contract_val,
+                    },
+                )
+        apply_verdo_data(
+            state,
+            fetched,
+            today,
+            cooling_low_limit=VERDO_COOLING_MIN_TARGET_C,
+        )
+        await self._async_finish_backend_sync(state, today)
+        self._schedule_reload_if_capabilities_grew(state, before)
+
+    async def async_sync_verdo(self) -> None:
+        """One Verdo email+password sync: FoxIDs login -> contracts -> charts -> stats."""
+        state = await self._async_load_cache()
+        before = set(self._entity_capabilities_for(state))
+        today = copenhagen_today()
+        first_sync = not (state.get("daily_kwh_history") or {})
+        cached_hourly_days = self._cached_verdo_hourly_days(state)
+        client = self._make_verdo_client()
+        try:
+            fetched = await self.hass.async_add_executor_job(
+                lambda: client.fetch(
+                    today,
+                    first_sync=first_sync,
+                    cached_hourly_days=cached_hourly_days,
+                )
+            )
+        except VerdoLoginError as err:
+            raise KMDLoginError(str(err)) from err
+        except VerdoError as err:
+            raise RuntimeError(str(err)[:160] or "Verdo-fejl") from err
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err)[:160] or "Verdo-fejl") from err
+        finally:
+            client.discard_credentials()
+        await self._async_finish_verdo_fetch(state, fetched, today, before)
+
+    async def async_sync_verdo_with_session(self, session: Any, user_token: str) -> None:
+        """One Verdo MitID sync using an already-authenticated session and token."""
+        state = await self._async_load_cache()
+        before = set(self._entity_capabilities_for(state))
+        today = copenhagen_today()
+        first_sync = not (state.get("daily_kwh_history") or {})
+        cached_hourly_days = self._cached_verdo_hourly_days(state)
+        client = self._make_verdo_client(session=session, user_token=user_token)
+        try:
+            fetched = await self.hass.async_add_executor_job(
+                lambda: client.fetch(
+                    today,
+                    first_sync=first_sync,
+                    cached_hourly_days=cached_hourly_days,
+                )
+            )
+        except VerdoLoginError as err:
+            raise KMDLoginError(str(err)) from err
+        except VerdoError as err:
+            raise RuntimeError(str(err)[:160] or "Verdo-fejl") from err
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err)[:160] or "Verdo-fejl") from err
+        finally:
+            client.discard_credentials()
+        await self._async_finish_verdo_fetch(state, fetched, today, before)
+
     async def _async_run_eforsyning_sync(self, automatic: bool = False) -> None:
         await self._async_run_backend_sync(automatic)
 
     async def _async_run_backend_sync(self, automatic: bool = False) -> None:
-        """Run one E|Forsyning / Watts On / Webtools sync and reflect it calmly on the card."""
+        """Run one E|Forsyning / Watts On / Webtools / Verdo password sync."""
         source = self.data_source
         try:
             self._push_sync_ui("fetching_data", f"Henter data fra {source}…")
@@ -3204,6 +3377,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.async_sync_wattson()
             elif self.is_webtools:
                 await self.async_sync_webtools()
+            elif self.is_verdo:
+                await self.async_sync_verdo()
             else:
                 await self.async_sync_eforsyning()
             self._push_sync_ui("idle", "")
@@ -3300,7 +3475,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif isinstance(state.get("backend_capabilities"), (list, tuple, set)):
             prev_caps = {str(c) for c in state["backend_capabilities"]}
         else:
-            prev_caps = set(entity_capabilities(self.backend))
+            prev_caps = set(self._entity_capabilities_for(state))
         state.update(self._base_meta())
         state["initial_setup_complete"] = complete
         self._enrich_derived(state)
@@ -3434,7 +3609,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_run_mitid_flow(self, username: str, notify_svc: str) -> None:
-        auth = await self.hass.async_add_executor_job(KMDMitIDAuthenticator)
+        auth: KMDMitIDAuthenticator | VerdoMitIDAuthenticator
+        if self.is_verdo:
+            auth = await self.hass.async_add_executor_job(
+                VerdoMitIDAuthenticator, self._portal_url
+            )
+        else:
+            auth = await self.hass.async_add_executor_job(KMDMitIDAuthenticator)
         util_name = str(self.entry.data.get(CONF_UTILITY) or self.entry.title or "KMD Easy Energy")
         try:
             self._push_sync_ui("starting", "Starter MitID-login (100% i Home Assistant)…")
@@ -3514,13 +3695,27 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             self._push_sync_ui("fetching_data", "Godkendt — henter fjernvarmedata siden sidste synkronisering…")
             await self._async_dismiss_mitid_notification()
-            access_token = await self.hass.async_add_executor_job(auth.finalize_and_exchange_token)
-            try:
-                await self.async_sync_with_token(access_token)
-            finally:
-                # Session-based: the token is used for this one sync only.
-                access_token = ""
-                auth = None
+            if self.is_verdo:
+                assert isinstance(auth, VerdoMitIDAuthenticator)
+                verdo_session, verdo_token = await self.hass.async_add_executor_job(
+                    auth.finalize_and_get_session
+                )
+                try:
+                    await self.async_sync_verdo_with_session(verdo_session, verdo_token)
+                finally:
+                    verdo_token = ""
+                    verdo_session = None
+                    auth = None
+            else:
+                access_token = await self.hass.async_add_executor_job(
+                    auth.finalize_and_exchange_token
+                )
+                try:
+                    await self.async_sync_with_token(access_token)
+                finally:
+                    # Session-based: the token is used for this one sync only.
+                    access_token = ""
+                    auth = None
             self._push_sync_ui("idle", "")
             await self._async_notify(notify_svc, f"✅ {util_name} opdateret", "Fjernvarmedata er hentet.")
         except Exception as err:  # noqa: BLE001

@@ -140,6 +140,8 @@
     { id: "aalborg-forsyning", name: "Aalborg Forsyning", city: "Aalborg", url: "https://aalborgforsyning.dk/services/forbrug/watts-on/", status: "confirmed", backend: "wattson" },
     { id: "fjernvarme-fyn", name: "Fjernvarme Fyn", city: "Odense / Fyn", url: "https://www.fjernvarmefyn.dk/spar-paa-energien/overblik/watts-on-app/", status: "confirmed", backend: "wattson" },
     { id: "hillerod-forsyning", name: "Hillerød Forsyning", city: "Hillerød", url: "https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme", status: "confirmed", backend: "wattson" },
+    { id: "verdo-randers", name: "Verdo Varme (Randers)", city: "Randers", url: "https://selvbetjening.verdo.dk/", status: "pending_test", backend: "verdo" },
+    { id: "verdo-herning", name: "Verdo Varme (Herning)", city: "Herning", url: "https://selvbetjening.verdo.dk/", status: "pending_test", backend: "verdo" },
   ];
 
   const I18N = {
@@ -889,13 +891,16 @@
       const capList = Array.isArray(a.capabilities) ? a.capabilities : null;
       const has = (c) => (capList ? capList.includes(c) : true);
       const backend = a.backend || "kmd";
+      const isKmdBackend = backend === "kmd";
       const hasMitid = capList ? capList.includes("mitid") : backend === "kmd";
-      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On", webtools: "KMD EnergyKey / Webtools" }[backend] || "KMD Easy Energy");
+      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On", webtools: "KMD EnergyKey / Webtools", verdo: "Verdo Selvbetjening" }[backend] || "KMD Easy Energy");
       const loginHow = backend === "wattson"
         ? "Login med din Watts On-konto (browser-login, din adgangskode gemmes ikke)"
         : (backend === "webtools"
           ? "Login med brugernavn og adgangskode fra Webtools (ingen MitID)"
-          : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode");
+          : (backend === "verdo"
+            ? "Login med e-mail og adgangskode fra Verdo Selvbetjening (ingen MitID)"
+            : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode"));
       const rawStateNum = st && st.state !== "unknown" && st.state !== "unavailable" && st.state !== "" && st.state !== null && st.state !== undefined
         ? Number(st.state)
         : NaN;
@@ -1488,22 +1493,22 @@
           <div class="onboard" id="onboardCard">
             <div class="ob-head">
               <div class="tb-left">
-                <span class="tb-title">🔥 ${isInitialSetup ? "Førstegangsopsætning — KMD Easy Energy Fjernvarme" : "Skift / test værk & indstillinger"}</span>
+                <span class="tb-title">🔥 ${isInitialSetup ? (isKmdBackend ? "Førstegangsopsætning — KMD Easy Energy Fjernvarme" : `Førstegangsopsætning — ${esc(activeUtil.name)}`) : "Skift / test værk & indstillinger"}</span>
                 <span class="badge ${activeUtil.status === "confirmed" ? "ok" : "warn"}">${activeUtil.status === "confirmed" ? esc(t.confirmed) : esc(t.pending)}</span>
               </div>
               <div class="bn-btns">
                 ${!isInitialSetup ? `<button class="btn" id="resetSetupBtn">↺ Nulstil til 1.-gangs opsætning</button><button class="btn" id="closeSetupBtn">✕ Luk</button>` : ""}
               </div>
             </div>
-            <div class="ob-step">1. Vælg dit forsyningsselskab &amp; MitID Bruger-ID</div>
+            <div class="ob-step">${isKmdBackend ? "1. Vælg dit forsyningsselskab &amp; MitID Bruger-ID" : "1. Indtast dit MitID Bruger-ID"}</div>
             <div class="ob-grid">
-              <label class="ob-field">Forsyningsselskab (KMD Easy Energy)
+              ${isKmdBackend ? `<label class="ob-field">Forsyningsselskab (KMD Easy Energy)
                 <select id="utilSel" aria-label="Select utility login">
                   <optgroup label="${esc(t.confirmed_grp)}">${confirmedOpts}</optgroup>
                   <optgroup label="${esc(t.pending_grp)}">${pendingOpts}</optgroup>
                 </select>
-              </label>
-              ${activeUtilId === "custom" ? `<label class="ob-field">Login-portal URL
+              </label>` : ""}
+              ${isKmdBackend && activeUtilId === "custom" ? `<label class="ob-field">Login-portal URL
                 <input id="portalUrlInput" value="${esc(wizPortalUrl)}" />
               </label>` : ""}
               <label class="ob-field">MitID Bruger-ID (gemmes kun lokalt i HA)
@@ -1514,27 +1519,27 @@
               </div>
             </div>
             <details class="ob-manual" ${!isInitialSetup ? "open" : ""}>
-              <summary>⚙️ Avanceret (valgfrit): Varmepris (kr./kWh), returkrav &amp; lokation</summary>
+              <summary>⚙️ Avanceret (valgfrit): Varmepris (kr./kWh)${isKmdBackend || has("temperatures") ? ", returkrav" : ""} &amp; lokation</summary>
               <div class="ob-grid" style="margin-top:8px">
-                ${activeUtilId !== "custom" ? `<label class="ob-field">Login-portal URL
+                ${isKmdBackend && activeUtilId !== "custom" ? `<label class="ob-field">Login-portal URL
                   <input id="portalUrlInput" value="${esc(wizPortalUrl)}" />
                 </label>` : ""}
                 <label class="ob-field">By / Lokation (Open-Meteo vejr)
                   <input id="locInput" value="${esc(wizLocation)}" />
                 </label>
-                <div class="ob-field"><span>Retur Bonus / Gebyr (°C)</span>
+                ${(isKmdBackend || has("temperatures")) ? `<div class="ob-field"><span>Retur Bonus / Gebyr (°C)</span>
                   <div class="ob-pair">
                     <input id="bonusInput" type="number" step="0.5" value="${esc(wizBonus)}" aria-label="Retur Bonus (°C)" />
                     <input id="penaltyInput" type="number" step="0.5" value="${esc(wizPenalty)}" aria-label="Retur Gebyr (°C)" />
                   </div>
-                </div>
+                </div>` : ""}
                 ${(hasDynamicCurve || fwdTemp !== null) ? `<label class="ob-field">Fremløbstemperatur (°C, 0 = auto)
                   <input id="forwardInput" type="number" step="0.5" value="${esc(wizForward)}" placeholder="${fwdTemp !== null && fwdSrc === "meter" ? `Auto (${fmtDec(fwdTemp)} °C fra måler)` : "f.eks. 60 (0 = auto)"}" />
                 </label>` : ""}
-                <div class="ob-field"><span>Varmepris (kr./kWh) &amp; Motivation (%/°C)</span>
+                <div class="ob-field"><span>Varmepris (kr./kWh)${isKmdBackend || has("temperatures") ? " &amp; Motivation (%/°C)" : ""}</span>
                   <div class="ob-pair">
                     <input id="priceInput" type="number" step="0.001" value="${esc(wizPrice)}" placeholder="kr./kWh" aria-label="Varmepris (kr./kWh)" />
-                    <input id="motivPctInput" type="number" step="0.1" value="${esc(wizMotivPct)}" placeholder="%/°C" aria-label="Motivation (%/°C)" />
+                    ${(isKmdBackend || has("temperatures")) ? `<input id="motivPctInput" type="number" step="0.1" value="${esc(wizMotivPct)}" placeholder="%/°C" aria-label="Motivation (%/°C)" />` : ""}
                   </div>
                 </div>
                 <div class="ob-field"><span>Abonnement (kr./m²/år) &amp; Boligareal (m²)</span>
@@ -1561,7 +1566,7 @@
                 <li><b>Åbn straks MitID-appen på din telefon og lås den op</b> <i>(vigtigt: MitID genererer først QR-koden / den 4-cifrede kode i det øjeblik, du åbner MitID-appen!)</i>.</li>
                 <li><b>Opsætter du på en tablet eller computer:</b> scan QR-koden her på kortet med MitID-appen på telefonen og godkend. <b>Opsætter du på samme telefon som MitID-appen:</b> indtast de <b>4 cifre</b> fra kortet (eller push-notifikationen) i MitID-appen og godkend — det kræver engangskoder slået til (se herunder).</li>
               </ol>
-              <div class="ob-note" style="margin-top:6px">ℹ️ Hver synkronisering er ét MitID-login: data siden sidste synkronisering hentes, og adgangen fra KMD (gyldig ca. 1 time) kasseres straks. Integrationen henter ikke data i baggrunden — tryk <b>🔄 Synkroniser</b>, når du vil have nye tal (f.eks. dagligt eller ugentligt).</div>
+              <div class="ob-note" style="margin-top:6px">ℹ️ Hver synkronisering er ét MitID-login: data siden sidste synkronisering hentes, og adgangen fra ${esc(dataSource)} kasseres straks. Integrationen henter ikke data i baggrunden — tryk <b>🔄 Synkroniser</b>, når du vil have nye tal (f.eks. dagligt eller ugentligt).</div>
             </div>
             ${this._mitidErr ? `<div class="ob-live red">⚠️ ${esc(this._mitidErr)}</div>` : ""}
             ${(hasSyncMsg || this._startingSync) ? `<div class="ob-live ${hasSyncMsg && syncMsg.startsWith("Fejl") ? "red" : (hasSyncMsg && syncMsg.includes("MitID") ? "blue" : "")}">📡 ${esc(hasSyncMsg ? syncMsg : "Starter MitID-login…")}</div>` : ""}
@@ -1579,7 +1584,7 @@
                 <i>Bemærk: MitID har af sikkerhedshensyn 24 timers ventetid ved første skift fra QR-kode til engangskode, hvorefter du bekræfter skiftet i appen.</i>
               </div>
             </details>
-            <details class="ob-manual">
+            ${isKmdBackend ? `<details class="ob-manual">
               <summary>🛠️ Manuelt login i browser / Første konto-aktivering hos værket</summary>
               <div class="ob-note" style="margin:8px 0">
                 Brug kun dette, hvis du <b>(a)</b> aldrig har aktiveret din konto hos værket før (kræver kundenr. + aktiveringskode fra regning 1. gang), eller <b>(b)</b> vil logge ind manuelt i browseren og indsætte et Bearer token herunder. Tokenet bruges til <b>én</b> synkronisering og gemmes ikke. Luk browser-fanen igen, før du bruger 1-klik MitID-sync.
@@ -1598,7 +1603,7 @@
               <div style="margin-top:8px">
                 <button class="btn primary" id="saveTokenBtn">▶️ Synkroniser én gang med token</button>
               </div>
-            </details>${feedbackFooter}
+            </details>` : ""}${feedbackFooter}
           </div>` : `
           <div class="banner">
             <div class="bn-main" id="syncTap" role="button" tabindex="0" title="Tryk for at synkronisere">
@@ -1983,13 +1988,16 @@
           ? notifySelEl.value.trim()
           : (this.shadowRoot.getElementById("notifyInput")?.value?.trim() ?? notifySvc);
         const p = {
-          utility_id: this._selectedUtilId || activeUtilId,
-          portal_url: this.shadowRoot.getElementById("portalUrlInput")?.value?.trim() || wizPortalUrl,
           location_name: this.shadowRoot.getElementById("locInput")?.value?.trim() ?? wizLocation,
           notify_service: notifyVal,
           start_sync: startSync,
           complete_setup: completeSetup,
         };
+        if (a.entry_id) p.entry_id = a.entry_id;
+        if (backend === "kmd") {
+          p.utility_id = this._selectedUtilId || activeUtilId;
+          p.portal_url = this.shadowRoot.getElementById("portalUrlInput")?.value?.trim() || wizPortalUrl;
+        }
         const bonusEl = this.shadowRoot.getElementById("bonusInput");
         if (this._wizBonus !== undefined || (bonusEl && String(bonusEl.value ?? "").trim() !== String(bonusT))) {
           const bVal = numOrNull("bonusInput");
@@ -2284,7 +2292,9 @@
             ? "E|Forsyning (Forbrugernummer / e-mail)"
             : backend === "webtools"
               ? "KMD EnergyKey / Webtools (Brugernavn + adgangskode)"
-              : "Pure-HA MitID (SRP + OIDC PKCE)";
+              : backend === "verdo"
+                ? (hasMitid ? "Verdo Selvbetjening (MitID)" : "Verdo Selvbetjening (E-mail + adgangskode)")
+                : "Pure-HA MitID (SRP + OIDC PKCE)";
         const integrationVer = a.integration_version ? String(a.integration_version) : "ukendt";
         const lines = [
           `### Utility Verification Report (${kind})`,

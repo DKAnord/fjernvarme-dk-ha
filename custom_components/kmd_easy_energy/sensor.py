@@ -161,6 +161,8 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "daily_cooling",
             "webtools",
             "webtools_hours",
+            "verdo",
+            "verdo_hours",
             "cost_estimate",
             "monthly_dkk",
         }

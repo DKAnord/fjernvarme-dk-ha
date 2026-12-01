@@ -3041,14 +3041,14 @@
       "name": "Skive Fjernvarme",
       "city": "Skive",
       "portal_url": "https://eforsyning.dk/skivefjernvarme/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "Forbrugernummer + webpinkode",
       "backend": "eforsyning",
       "eforsyning_supplier_id": "4FB83773-7F5D-41A3-B267-2963FC4A75FE",
       "latitude": 56.567,
       "longitude": 9.027,
-      "notes": "E|Forsyning (afventer 1. test). forsyningid og AppServerUri bekræftet live via GetVaerkSettings. Login med forbrugernummer + webpinkode.",
+      "notes": "E|Forsyning (bekræftet live via issue #105 af @jepperl — kWh, m³ og °C). forsyningid og AppServerUri bekræftet live via GetVaerkSettings. Login med forbrugernummer + webpinkode eller e-mail/adgangskode. Officielle 2026- og 2027-takster inkl. moms (785 → 840 kr./MWh pr. 2027-01-01, fast arealbidrag 27,50 kr./m²/år, abonnement 625,00 kr./år samt motivationstarif -2 %/°C bonus / +1 %/°C tillæg over +5 °C via Forv_Retur).",
       "tariffs": [
         {
           "year": 2026,
@@ -3058,8 +3058,23 @@
           "fixed_fee_dkk_per_m2_year": 27.5,
           "fixed_fee_dkk_per_year": 625.0,
           "motivation_pct_per_k": 2.0,
+          "motivation_bonus_pct_per_k": 2.0,
+          "motivation_penalty_pct_per_k": 1.0,
           "source": "https://skivefjernvarme.dk/p/Skive%20Fjernvarme/Filer/Beregning-varmepris-standardhus.pdf",
-          "source_note": "Tarif 2026 (Skive Fjernvarme, inkl. moms): Variabel forbrugsafgift 785,00 kr./MWh (0,785 kr./kWh). Fast arealbidrag: 27,50 kr./m²/år og abonnement: 625,00 kr./år inkl. moms. Motivationstarif: ±2,0 %/°C (bruger Forv_Retur)."
+          "source_note": "Tarif 2026 (Skive Fjernvarme, inkl. moms): Variabel forbrugsafgift 785,00 kr./MWh (0,785 kr./kWh). Fast arealbidrag: 27,50 kr./m²/år og abonnement: 625,00 kr./år inkl. moms. Motivationstarif: -2 %/°C bonus / +1 %/°C tillæg over +5 °C (bruger Forv_Retur)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.84,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 27.5,
+          "fixed_fee_dkk_per_year": 625.0,
+          "motivation_pct_per_k": 2.0,
+          "motivation_bonus_pct_per_k": 2.0,
+          "motivation_penalty_pct_per_k": 1.0,
+          "source": "https://skivefjernvarme.dk/nyhedsarkiv/skive-fjernvarme-justerer-varmeprisen",
+          "source_note": "Officiel prisregulering 2027 (Skive Fjernvarme, 30. nov. 2026, inkl. moms): Variabel varmepris stiger +55 kr./MWh til 840,00 kr./MWh (0,84 kr./kWh) pr. 2027-01-01; uændret fast arealbidrag 27,50 kr./m²/år og standard målerleje 625,00 kr./år (standardhus 125 m² / 13,4 MWh = 15.319 kr./år inkl. moms). Motivationstarif skærpes med 1 °C pr. 2027-01-01 (bruger Forv_Retur fra E|Forsyning; -2 %/°C fradrag under forventet retur, 0–5 °C gratis zone, +1 %/°C tillæg over +5 °C)."
         }
       ]
     },

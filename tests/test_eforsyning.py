@@ -795,6 +795,11 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert tlv["tier"] == "confirmed"
     assert tlv["eforsyning_supplier_id"] == "6D41BB37-CDD5-45ED-8E49-E81C97804BE0"
     assert tlv["portal_url"] == "https://eforsyning.dk/tlv-varme/"
+    skive = by_id["skive-fjernvarme"]
+    assert skive["status"] == "confirmed"
+    assert skive["tier"] == "confirmed"
+    assert skive["eforsyning_supplier_id"] == "4FB83773-7F5D-41A3-B267-2963FC4A75FE"
+    assert skive["portal_url"] == "https://eforsyning.dk/skivefjernvarme/"
     gladsaxe = by_id["gladsaxe-fjernvarme"]
     assert gladsaxe["status"] == "confirmed"
     assert gladsaxe["tier"] == "confirmed"

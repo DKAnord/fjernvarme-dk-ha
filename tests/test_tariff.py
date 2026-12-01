@@ -3051,3 +3051,28 @@ def test_bundled_verdo_randers_and_herning_tariffs() -> None:
     assert h_27.price_dkk_per_m3 == 3.125
     assert h_27.fixed_fee_dkk_per_m2_year == 15.375
     assert h_27.suggested_fixed_fee_dkk_per_year == 600.0
+
+
+def test_skive_fjernvarme_confirmed_2026_and_2027_tariffs() -> None:
+    from kmd_easy_energy.tariff import load_utilities
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    skive = by_id["skive-fjernvarme"]
+    assert skive["status"] == "confirmed"
+    assert skive["tier"] == "confirmed"
+    assert skive["portal_url"] == "https://eforsyning.dk/skivefjernvarme/"
+
+    s_26 = resolve_tariff(_entry(data={"utility_id": "skive-fjernvarme"}), today=date(2026, 12, 1), utilities=utilities)
+    assert s_26.price_dkk_per_kwh == 0.785
+    assert s_26.fixed_fee_dkk_per_m2_year == 27.5
+    assert s_26.suggested_fixed_fee_dkk_per_year == 625.0
+    assert s_26.motivation_bonus_pct_per_k == 2.0
+    assert s_26.motivation_penalty_pct_per_k == 1.0
+
+    s_27 = resolve_tariff(_entry(data={"utility_id": "skive-fjernvarme"}), today=date(2027, 1, 1), utilities=utilities)
+    assert s_27.price_dkk_per_kwh == 0.84
+    assert s_27.fixed_fee_dkk_per_m2_year == 27.5
+    assert s_27.suggested_fixed_fee_dkk_per_year == 625.0
+    assert s_27.motivation_bonus_pct_per_k == 2.0
+    assert s_27.motivation_penalty_pct_per_k == 1.0

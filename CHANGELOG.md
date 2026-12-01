@@ -2,7 +2,7 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.7.0] - 2026-12-01
 
 ### Tilføjet (Ny platform: Verdo Selvbetjening)
 - **Ny backend `verdo` for Verdo Varme Randers & Herning ([issue #67](https://github.com/DKAnord/fjernvarme-dk-ha/issues/67), tak til Anders Præst):**
@@ -10,6 +10,12 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
   - **Fleksibelt login (MitID Privat eller e-mail + adgangskode):** Understøtter både **100 % lokalt MitID** (`oidcid=1` via FoxIDs OIDC + Nets eID Broker direkte i Home Assistant) og **e-mail + adgangskode** (`oidcid=2` med automatisk daglig synkronisering og valg af varmekontrakt ved flere aftaler). Loginmetode kan skiftes under *Genkonfigurer*, og alle tokens/adgangsdata redigeres i *Diagnostics*.
   - **Time-, døgn-, måneds- & årsdata samt dedikeret afkøling (`ΔT`):** Henter direkte forbrug i `kWh`/`MWh` og `m³` samt 24-timers forbrugsprofil (med sikker `m³ × ΔT × 1,163`-afledning hvis energidata mangler og automatisk filtrering af foreløbige 0-dage), og eksponerer **`sensor.<værk>_cooling` (`Afkøling ΔT`, `°C`)** strengt adskilt fra returtemperatur.
   - **Officielle 2026/2027-takster:** Indbygget takstblad inkl. moms for **Verdo Varme (Randers)** (`0,5963 kr./kWh`, `10,00 kr./m²/år`, `500,00 kr./år` i 2026; `0,6875 kr./kWh`, `11,00 kr./m²/år`, `600,00 kr./år` fra `2027-02-01`, min. `25 °C` årsafkøling) og **Verdo Varme (Herning)** (`0,4200 kr./kWh`, `3,1250 kr./m³`, `15,375 kr./m²/år`, `937,50 kr./år` i 2026; `0,4612 kr./kWh`, `3,1250 kr./m³`, `15,375 kr./m²/år`, `600,00 kr./år` fra `2027-01-01`).
+
+### Bekræftet & Opdateret (E|Forsyning)
+- **Skive Fjernvarme bekræftet live + 2027-takst ([issue #105](https://github.com/DKAnord/fjernvarme-dk-ha/issues/105), tak til `@jepperl`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`skive-fjernvarme`, `https://eforsyning.dk/skivefjernvarme/`, verificeret live med `kWh`, `m³` og `°C` — nu **58** live-bekræftede værker) samt tilføjet officielle 2027-takster inkl. moms pr. `2027-01-01` (`0,84 kr./kWh` / `840,00 kr./MWh`, uændret arealbidrag `27,50 kr./m²/år`, abonnement `625,00 kr./år` og asymmetrisk motivationstarif `-2 %/°C` bonus / `+1 %/°C` tillæg over `+5 °C` via `Forv_Retur`).
+
+### Rettet & Vedligehold
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.0`.
 
 ## [1.6.0] - 2026-11-30
 

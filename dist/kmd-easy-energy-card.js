@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.6.0";
+  const VER = "1.7.0";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -136,6 +136,7 @@
     { id: "mosede-fjernvarmevaerk", name: "Mosede Fjernvarmeværk a.m.b.a.", city: "Greve", url: "https://eforsyning.dk/mosede/", status: "confirmed", backend: "eforsyning" },
     { id: "lokken-varmevaerk", name: "Løkken Varmeværk A.m.b.a.", city: "Løkken", url: "https://eforsyning.dk/lokken/", status: "confirmed", backend: "eforsyning" },
     { id: "trustrup-lyngby-varmevaerk", name: "Trustrup-Lyngby Varmeværk A.m.b.a.", city: "Trustrup", url: "https://eforsyning.dk/tlv-varme/", status: "confirmed", backend: "eforsyning" },
+    { id: "skive-fjernvarme", name: "Skive Fjernvarme", city: "Skive", url: "https://eforsyning.dk/skivefjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "hjorring-varmeforsyning", name: "Hjørring Varmeforsyning", city: "Hjørring", url: "https://eforsyning.dk/hjvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "aalborg-forsyning", name: "Aalborg Forsyning", city: "Aalborg", url: "https://aalborgforsyning.dk/services/forbrug/watts-on/", status: "confirmed", backend: "wattson" },
     { id: "fjernvarme-fyn", name: "Fjernvarme Fyn", city: "Odense / Fyn", url: "https://www.fjernvarmefyn.dk/spar-paa-energien/overblik/watts-on-app/", status: "confirmed", backend: "wattson" },

@@ -448,6 +448,9 @@ def test_mitid_flow_qr_only_tablet_path_completes_without_code(tmp_path: Path) -
     assert "<svg" not in bus_blob
     hass.services.async_call.assert_not_called()
     pn.async_dismiss.assert_called()
+    qr_notices = [str(c) for c in pn.async_create.call_args_list]
+    assert any("Dansk Fjernvarme: Dashboard" in msg for msg in qr_notices)
+    assert all("<svg" not in msg for msg in qr_notices)
 
 
 def test_mitid_flow_otp_path_pushes_code_once(tmp_path: Path) -> None:
@@ -477,6 +480,9 @@ def test_mitid_flow_error_clears_challenge(tmp_path: Path) -> None:
     assert pushed[-1]["qr_frames"] == []
     coord.async_sync_with_token.assert_not_awaited()
     pn.async_dismiss.assert_called()
+    qr_notices = [str(c) for c in pn.async_create.call_args_list]
+    assert any("Dansk Fjernvarme: Dashboard" in msg for msg in qr_notices)
+    assert all("<svg" not in msg for msg in qr_notices)
 
 
 def test_sanitize_matches_event_split() -> None:

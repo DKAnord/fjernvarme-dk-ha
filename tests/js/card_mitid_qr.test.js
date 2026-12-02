@@ -110,4 +110,47 @@ assert.ok(card.shadowRoot.innerHTML.includes("4 8 2 1"));
 
 card.disconnectedCallback();
 assert.strictEqual(timers.length, 0);
+
+// Re-attaching the card via connectedCallback() re-subscribes without a new hass setter call.
+let subCount = 0;
+const hass2 = {
+  states: {
+    "sensor.kredslob_overview": {
+      entity_id: "sensor.kredslob_overview", state: "1000",
+      attributes: {
+        utility_id: "kredslob", entry_id: "e1", portal_url: "https://minvarme.kredslob.dk/",
+        initial_setup_complete: true, annual: { "2026": 1000 },
+      },
+    },
+  },
+  services: { notify: {} },
+  language: "da",
+  connection: {
+    subscribeMessage: (cb, msg) => { subCount += 1; subCb = cb; subMsg = msg; return Promise.resolve(() => {}); },
+  },
+  callService: async () => {},
+};
+const card2 = new Card();
+card2.setConfig({ show_sync_bar: false });
+card2.hass = hass2;
+assert.strictEqual(subCount, 1, "initial MitID subscription");
+assert.ok(!card2.shadowRoot.innerHTML.includes('class="banner"'), "sync bar hidden when show_sync_bar=false");
+
+// Live MitID QR and OTP still render when show_sync_bar is false
+subCb({ entry_id: "e1", sync_state: "qr_ready", otp_code: null, qr_frames: [f1, f2] });
+assert.ok(card2.shadowRoot.innerHTML.includes('id="mitidQrImg"'), "QR img rendered even with show_sync_bar=false");
+assert.strictEqual(timers.length, 1, "QR animation timer active with show_sync_bar=false");
+timers[0].fn();
+assert.strictEqual(decodeURIComponent(card2.shadowRoot.getElementById("mitidQrImg").src.split("utf8,")[1]), f2, "frame 2 with show_sync_bar=false");
+
+subCb({ entry_id: "e1", sync_state: "otp_ready", otp_code: "7391", qr_frames: [] });
+assert.ok(card2.shadowRoot.innerHTML.includes("7 3 9 1"), "OTP rendered even with show_sync_bar=false");
+
+// Disconnecting and reconnecting re-subscribes automatically
+card2.disconnectedCallback();
+assert.strictEqual(timers.length, 0);
+card2.connectedCallback();
+assert.strictEqual(subCount, 2, "connectedCallback re-subscribes when already configured with hass");
+card2.disconnectedCallback();
+
 console.log("card_mitid_qr.test.js: OK");

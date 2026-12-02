@@ -3782,9 +3782,12 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                         if first_qr:
                             await self._async_mitid_notification(
-                                "Scan QR-koden på Fjernvarme-kortet med MitID-appen på din telefon. "
-                                "Opsætter du på samme telefon som MitID-appen, så slå engangskoder "
-                                "til i MitID-appen i stedet (se kortet)."
+                                "MitID venter på QR-scanning. QR-koden vises kun på dashboard-kortet "
+                                "\"Dansk Fjernvarme: Dashboard\" (ikke på enheds-/integrationssiden) — "
+                                "åbn kortet nu for at scanne den, eller tilføj det via Redigér dashboard → "
+                                "Tilføj kort → Dansk Fjernvarme: Dashboard. Opsætter du på samme telefon som "
+                                "MitID-appen (eller uden kortet åbent), kan du i stedet slå 4-cifrede "
+                                "engangskoder til i MitID-appen."
                             )
                 elif st == "verified":
                     # QR scanned / code entered: no code needed any more, just wait

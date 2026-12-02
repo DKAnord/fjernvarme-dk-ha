@@ -344,6 +344,8 @@
     }
 
     connectedCallback() {
+      if (this._hass) this._subscribeMitid(this._hass);
+      if ((this._mitidQrFrames || []).length >= 2) this._syncQrAnimation();
       const checkWidth = () => {
         const wide = this._isDesktopWide();
         if (this._lastDesktopWide !== undefined && wide !== this._lastDesktopWide) {
@@ -1636,7 +1638,7 @@
               <button class="btn" id="fbIssueBtn">🐞 Fejlmeld ↗</button>
               <button class="btn" id="fbCopyBtn">${this._fbCopied ? "✅ Kopieret!" : "📋 Kopiér rapport"}</button>
             </div>
-          </div>` : ""}`) : ""}
+          </div>` : ""}`) : mitidLiveBox}
 
           ${isInitialSetup ? "" : `
 

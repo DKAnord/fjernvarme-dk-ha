@@ -2,6 +2,12 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.7.1] - 2026-12-02
+
+### Rettet (Verdo Selvbetjening)
+- **Verdo-login følger `/login?doauthenticate=1`-viderestilling ([issue #108](https://github.com/DKAnord/fjernvarme-dk-ha/issues/108), tak til `@ThomasOlsson`):** Når OIDC-callback på `selvbetjening.verdo.dk` lander på `/default.aspx` med tom `<meta name="me">` og Tangora-JavaScript-viderestillingen `location.href='/login?doauthenticate=1'` (i stedet for en direkte meta-refresh), følger `_hydrate_session_and_token` nu `GET /login?doauthenticate=1` før `/api/usergroups` og `/mit-forbrug`, så portalsession og brugertoken etableres korrekt ved både e-mail + adgangskode og MitID.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.1`.
+
 ## [1.7.0] - 2026-12-01
 
 ### Tilføjet (Ny platform: Verdo Selvbetjening)

@@ -55,6 +55,10 @@ _META_REFRESH_RE = re.compile(
     r"""http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["']\d+\s*;\s*URL\s*=\s*['"]?([^'">\s]+)""",
     re.IGNORECASE,
 )
+_DOAUTHENTICATE_RE = re.compile(
+    r"""location\.href\s*=\s*['"]([^'"]*doauthenticate=1[^'"]*)['"]""",
+    re.IGNORECASE,
+)
 _ENERGY_FACTORS: dict[str, float] = {
     "kwh": 1.0,
     "mwh": 1000.0,
@@ -212,17 +216,50 @@ def _hydrate_session_and_token(
     """Confirm Verdo portal session and extract the authenticated user token GUID."""
     portal_host = (urlparse(portal_url).hostname or "").lower()
     cur = landing_resp
-    cur_host = (urlparse(getattr(cur, "url", "") or "").hostname or "").lower()
-    cur_path = urlparse(getattr(cur, "url", "") or "").path.lower()
+    cur_url = getattr(cur, "url", "") or ""
+    cur_html = getattr(cur, "text", "") or ""
+    cur_host = (urlparse(cur_url).hostname or "").lower()
+    cur_path = urlparse(cur_url).path.lower()
 
     if cur_host != portal_host or "/fejl" in cur_path:
         raise VerdoLoginError("Verdo-login blev ikke fuldført til selvbetjeningsportalen")
 
-    token = _extract_verdo_token(getattr(cur, "text", "") or "")
-    groups = _extract_verdo_groups(getattr(cur, "text", "") or "")
+    token = _extract_verdo_token(cur_html)
+    groups = _extract_verdo_groups(cur_html)
 
     if not token and "/login" in cur_path:
         raise VerdoLoginError("Verdo-login mislykkedes — sessionen blev sendt tilbage til login")
+
+    if not token and "doauthenticate=1" in cur_html.lower():
+        # Tangora finishes the OIDC login in JavaScript on /default.aspx:
+        # $ts.ready(function() { location.href='/login?doauthenticate=1'; })
+        m_auth = _DOAUTHENTICATE_RE.search(cur_html)
+        auth_url = f"{portal_url}login?doauthenticate=1"
+        if m_auth:
+            candidate = urljoin(portal_url, html_mod.unescape(m_auth.group(1)).strip())
+            if (urlparse(candidate).hostname or "").lower() == portal_host:
+                auth_url = candidate
+        r_auth = session.get(
+            auth_url,
+            headers={"Referer": cur_url or portal_url},
+            timeout=timeout,
+        )
+        r_auth.raise_for_status()
+        r_auth = _follow_redirects_and_forms(
+            session,
+            r_auth,
+            timeout=timeout,
+            stop_if=lambda r: bool(_extract_verdo_token(getattr(r, "text", "") or "")),
+        )
+        auth_host = (urlparse(getattr(r_auth, "url", "") or "").hostname or "").lower()
+        auth_path = urlparse(getattr(r_auth, "url", "") or "").path.lower()
+        if auth_host != portal_host or "/fejl" in auth_path:
+            raise VerdoLoginError("Verdo-login blev ikke fuldført til selvbetjeningsportalen")
+        auth_html = getattr(r_auth, "text", "") or ""
+        token = _extract_verdo_token(auth_html)
+        groups = _extract_verdo_groups(auth_html)
+        if not token and "/login" in auth_path:
+            raise VerdoLoginError("Verdo-login mislykkedes — sessionen blev sendt tilbage til login")
 
     if not groups:
         # Tangora Resource #63 polls /api/usergroups briefly right after OIDC callback.

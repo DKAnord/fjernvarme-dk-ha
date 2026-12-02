@@ -821,3 +821,178 @@ async def test_coordinator_verdo_password_and_mitid_sync(tmp_path: Path) -> None
     assert client_m.user_token == ""
     assert store_m.data["cooling"]["annual"]["2026"] == 33.5
     assert store_m.data["verdo"]["energy_source"] == "direct"
+
+
+# ------------------------------------------------------------------ Tangora /default.aspx doauthenticate=1 JS redirect (#108)
+
+
+def test_verdo_login_password_follows_doauthenticate_js_redirect() -> None:
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:
+        if method == "GET" and "oidcid=2" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/email",
+                '<form method="post" action="https://id.verdo.com/login/email">'
+                '<input type="email" name="Email" value="">'
+                "</form>",
+            )
+        if method == "POST" and "login/email" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/password",
+                '<form method="post" action="https://id.verdo.com/login/password">'
+                '<input type="password" name="Password" value="">'
+                "</form>",
+            )
+        if method == "POST" and "login/password" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/callback",
+                f'<form method="post" action="{PORTAL_URL}signin-oidc">'
+                '<input type="hidden" name="id_token" value="id-tok">'
+                "</form>",
+            )
+        if method == "POST" and "signin-oidc" in url:
+            return _FakeHttpResp(
+                f"{PORTAL_URL}default.aspx",
+                '<html><head><meta name="me" content=""><meta name="token" value="">'
+                '<meta name="groups" value=""><meta name="logon" content=""></head>'
+                "<body><script>$ts.ready(function() { location.href='/login?doauthenticate=1'; })</script></body></html>",
+            )
+        if method == "GET" and url == f"{PORTAL_URL}login?doauthenticate=1":
+            return _FakeHttpResp(
+                f"{PORTAL_URL}Forside",
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"><meta name="groups" value="kunder"></head></html>',
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, session=sess, retry_delay=0)
+    assert client.login_password() == DEMO_TOKEN
+    urls = [c["url"] for c in sess.calls]
+    assert f"{PORTAL_URL}login?doauthenticate=1" in urls
+    assert not any("api/usergroups" in u for u in urls)
+    assert not any("mit-forbrug" in u for u in urls)
+
+
+def test_verdo_login_password_doauthenticate_runs_before_usergroups_poll() -> None:
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if method == "GET" and "oidcid=2" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/email",
+                '<form method="post" action="https://id.verdo.com/login/email"><input type="email" name="Email"></form>',
+            )
+        if method == "POST" and "login/email" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/password",
+                '<form method="post" action="https://id.verdo.com/login/password"><input type="password" name="Password"></form>',
+            )
+        if method == "POST" and "login/password" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/callback",
+                f'<form method="post" action="{PORTAL_URL}signin-oidc"><input type="hidden" name="id_token" value="id-tok"></form>',
+            )
+        if method == "POST" and "signin-oidc" in url:
+            return _FakeHttpResp(
+                f"{PORTAL_URL}default.aspx",
+                '<html><head><meta name="me" content=""><meta name="groups" value=""></head>'
+                "<body><script>$ts.ready(function() { location.href='/login?doauthenticate=1'; })</script></body></html>",
+            )
+        if method == "GET" and url == f"{PORTAL_URL}login?doauthenticate=1":
+            return _FakeHttpResp(
+                f"{PORTAL_URL}Forside",
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"><meta name="groups" value=""></head></html>',
+            )
+        if method == "GET" and url == f"{PORTAL_URL}api/usergroups":
+            return _FakeHttpResp(url, {"groups": ["kunder"]})
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, session=sess, retry_delay=0)
+    assert client.login_password() == DEMO_TOKEN
+    urls = [c["url"] for c in sess.calls]
+    assert urls.index(f"{PORTAL_URL}login?doauthenticate=1") < urls.index(f"{PORTAL_URL}api/usergroups")
+
+
+def test_verdo_mitid_authenticator_follows_doauthenticate_js_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    aux_b64 = base64.b64encode(
+        json.dumps(
+            {
+                "coreClient": {"checksum": base64.b64encode(b"\x01\x02\x03").decode()},
+                "parameters": {"authenticationSessionId": "auth-sess-synthetic-2"},
+            }
+        ).encode()
+    ).decode()
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if method == "GET" and "oidcid=1" in url:
+            return _FakeHttpResp(
+                "https://netseidbroker.mitid.dk/login",
+                f'<input id="clientInfoAux" name="ClientInfo.Aux" value="{aux_b64}">'
+                '<form id="loginForm" method="post" action="https://netseidbroker.mitid.dk/signin">'
+                '<input type="hidden" name="AuthCode" value=""></form>',
+            )
+        if method == "POST" and "netseidbroker.mitid.dk/signin" in url:
+            return _FakeHttpResp(
+                "https://netseidbroker.dk/op/connect/authorize/callback",
+                '<form method="post" action="https://id.verdo.com/signin-oidc">'
+                '<input type="hidden" name="code" value="oidc-code-2"></form>',
+            )
+        if method == "POST" and "id.verdo.com/signin-oidc" in url:
+            return _FakeHttpResp(
+                f"{PORTAL_URL}default.aspx",
+                '<html><head><meta name="me" content=""><meta name="groups" value=""></head>'
+                "<body><script>$ts.ready(function() { location.href='/login?doauthenticate=1'; })</script></body></html>",
+            )
+        if method == "GET" and url == f"{PORTAL_URL}login?doauthenticate=1":
+            return _FakeHttpResp(
+                f"{PORTAL_URL}Forside",
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"><meta name="groups" value="kunder"></head></html>',
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    fake_bc = MagicMock()
+    fake_bc.identify_as_user_and_get_available_authenticators.return_value = ["APP"]
+    fake_bc.finalize_authentication_and_get_authorization_code.return_value = "mitid-auth-code-2"
+    monkeypatch.setattr("kmd_easy_energy.api.verdo_client.BrowserClient", MagicMock(return_value=fake_bc))
+
+    auth = VerdoMitIDAuthenticator(PORTAL_URL)
+    auth.session = FakeVerdoHttpSession(handler)
+    auth.start_session(PORTAL_URL, "synthetic-mitid-id")
+    sess, tok = auth.finalize_and_get_session()
+    assert sess is auth.session
+    assert tok == DEMO_TOKEN
+    assert any(c["url"] == f"{PORTAL_URL}login?doauthenticate=1" for c in auth.session.calls)
+
+
+def test_verdo_login_password_doauthenticate_redirect_to_login_raises() -> None:
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if method == "GET" and "oidcid=2" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/email",
+                '<form method="post" action="https://id.verdo.com/login/email"><input type="email" name="Email"></form>',
+            )
+        if method == "POST" and "login/email" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/login/password",
+                '<form method="post" action="https://id.verdo.com/login/password"><input type="password" name="Password"></form>',
+            )
+        if method == "POST" and "login/password" in url:
+            return _FakeHttpResp(
+                "https://id.verdo.com/callback",
+                f'<form method="post" action="{PORTAL_URL}signin-oidc"><input type="hidden" name="id_token" value="id-tok"></form>',
+            )
+        if method == "POST" and "signin-oidc" in url:
+            return _FakeHttpResp(
+                f"{PORTAL_URL}default.aspx",
+                '<html><head><meta name="me" content=""></head>'
+                "<body><script>$ts.ready(function() { location.href='/login?doauthenticate=1'; })</script></body></html>",
+            )
+        if method == "GET" and url == f"{PORTAL_URL}login?doauthenticate=1":
+            return _FakeHttpResp(f"{PORTAL_URL}login", "<html><body>Login</body></html>")
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, session=sess, retry_delay=0)
+    with pytest.raises(VerdoLoginError):
+        client.login_password()
+    urls = [c["url"] for c in sess.calls]
+    assert not any("api/usergroups" in u for u in urls)
+    assert not any("mit-forbrug" in u for u in urls)

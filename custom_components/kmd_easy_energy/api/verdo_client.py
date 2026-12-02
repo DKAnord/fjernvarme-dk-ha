@@ -461,6 +461,34 @@ def _nodata_code(messages: list[dict[str, Any]]) -> int | None:
     return None
 
 
+def _has_nodata_message(messages: list[dict[str, Any]]) -> bool:
+    return any(str(m.get("ident") or "").lower() == "nodata" for m in messages)
+
+
+def _is_unselected_zero_chart(
+    points: list[tuple[str, float]],
+    messages: list[dict[str, Any]],
+    *,
+    min_points: int = 2,
+) -> bool:
+    return (
+        len(points) >= min_points
+        and not _has_nodata_message(messages)
+        and all(abs(v) < 1e-9 for _, v in points)
+    )
+
+
+def _yearly_looks_unselected(
+    e_pts: list[tuple[str, float]],
+    e_msgs: list[dict[str, Any]],
+    v_pts: list[tuple[str, float]],
+    v_msgs: list[dict[str, Any]],
+) -> bool:
+    if any(v > 0 for _, v in e_pts) or any(v > 0 for _, v in v_pts):
+        return False
+    return _is_unselected_zero_chart(e_pts, e_msgs) or _is_unselected_zero_chart(v_pts, v_msgs)
+
+
 class VerdoMitIDAuthenticator:
     """Pure-Python MitID + Nets eID Broker + FoxIDs OIDC authenticator for Verdo."""
 
@@ -810,6 +838,45 @@ class VerdoClient:
         )
         return contracts
 
+    def _select_portal_contract(
+        self,
+        *,
+        cid: str,
+        contract: str,
+        active: bool = True,
+    ) -> None:
+        """Load ``/mit-forbrug`` with contract query params to bind it in the portal session."""
+        params = {
+            "cid": cid,
+            "category": "heat",
+            "measure": "energy",
+            "contract": contract,
+            "unit": "kWh",
+            "active": "1" if active else "0",
+        }
+        resp = self.session.get(
+            f"{self.portal_url}mit-forbrug",
+            params=params,
+            timeout=self.timeout,
+        )
+        self.requests += 1
+        if resp.status_code in (401, 403):
+            raise VerdoLoginError("Verdo-session afvist ved valg af varmekontrakt")
+        resp.raise_for_status()
+        resp = _follow_redirects_and_forms(
+            self.session,
+            resp,
+            timeout=self.timeout,
+            stop_if=lambda r: bool(_extract_verdo_token(getattr(r, "text", "") or "")),
+        )
+        page_path = urlparse(getattr(resp, "url", "") or "").path.lower()
+        page_html = getattr(resp, "text", "") or ""
+        refreshed_me = _extract_verdo_token(page_html)
+        if "/login" in page_path and not refreshed_me:
+            raise VerdoLoginError("Verdo-session udløbet ved valg af varmekontrakt")
+        if refreshed_me:
+            self.user_token = refreshed_me
+
     def _fetch_chart(
         self,
         *,
@@ -821,6 +888,7 @@ class VerdoClient:
         resolution: str,
         start_iso: str,
         end_iso: str,
+        active: str = "1",
     ) -> tuple[list[tuple[str, float]], str | None, list[dict[str, Any]]]:
         params = {
             "ownerid": owner_id,
@@ -830,7 +898,7 @@ class VerdoClient:
             "measure": measure,
             "contract": contract,
             "unit": unit,
-            "active": "1",
+            "active": active,
             "pagenumber": "1",
             "recordid": "0",
             "groupvalue": "",
@@ -883,12 +951,15 @@ class VerdoClient:
         chosen = self._select_contract(self.list_heat_contracts())
         cid = chosen["cid"]
         contract = chosen["contract"]
+        is_active = bool(chosen.get("active", True))
+        active_flag = "1" if is_active else "0"
+        self._select_portal_contract(cid=cid, contract=contract, active=is_active)
         today_s = today.isoformat()
 
         # 1. Yearly totals (for historical multi-year overview)
         yr_from = _cph_midnight_utc_iso(date(today.year - 2, 1, 1))
         yr_to = _cph_midnight_utc_iso(date(today.year + 1, 1, 1))
-        yr_e_pts, yr_e_unit, _ = self._fetch_chart(
+        yr_e_pts, yr_e_unit, yr_e_msgs = self._fetch_chart(
             owner_id=VERDO_CONSUMPTION_OWNER_ID,
             cid=cid,
             contract=contract,
@@ -897,8 +968,9 @@ class VerdoClient:
             resolution="year",
             start_iso=yr_from,
             end_iso=yr_to,
+            active=active_flag,
         )
-        yr_v_pts, _, _ = self._fetch_chart(
+        yr_v_pts, _, yr_v_msgs = self._fetch_chart(
             owner_id=VERDO_CONSUMPTION_OWNER_ID,
             cid=cid,
             contract=contract,
@@ -907,7 +979,42 @@ class VerdoClient:
             resolution="year",
             start_iso=yr_from,
             end_iso=yr_to,
+            active=active_flag,
         )
+        if _yearly_looks_unselected(yr_e_pts, yr_e_msgs, yr_v_pts, yr_v_msgs):
+            _LOGGER.debug(
+                "Verdo yearly energy/volume charts returned all zeros without nodata; "
+                "re-selecting portal contract and retrying"
+            )
+            self._select_portal_contract(cid=cid, contract=contract, active=is_active)
+            yr_e_pts, yr_e_unit, yr_e_msgs = self._fetch_chart(
+                owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="energy",
+                unit="kWh",
+                resolution="year",
+                start_iso=yr_from,
+                end_iso=yr_to,
+                active=active_flag,
+            )
+            yr_v_pts, _, yr_v_msgs = self._fetch_chart(
+                owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                cid=cid,
+                contract=contract,
+                measure="volume",
+                unit="m3",
+                resolution="year",
+                start_iso=yr_from,
+                end_iso=yr_to,
+                active=active_flag,
+            )
+            if _yearly_looks_unselected(yr_e_pts, yr_e_msgs, yr_v_pts, yr_v_msgs):
+                raise VerdoError(
+                    "Verdo returnerede kun 0-værdier for energi og volumen uden 'nodata' "
+                    "(varmekontrakten blev ikke valgt i portalsessionen)"
+                )
+
         yr_c_pts, yr_c_unit, _ = self._fetch_chart(
             owner_id=VERDO_COOLING_OWNER_ID,
             cid=cid,
@@ -917,6 +1024,7 @@ class VerdoClient:
             resolution="year",
             start_iso=yr_from,
             end_iso=yr_to,
+            active=active_flag,
         )
 
         # 2. Monthly totals for current year (+ previous year on first sync / Jan-Feb)
@@ -926,10 +1034,12 @@ class VerdoClient:
         mo_e_raw: list[tuple[str, float, str | None]] = []
         mo_v_raw: dict[tuple[int, int], float] = {}
         mo_c_raw: dict[tuple[int, int], float] = {}
+        mo_zero_e_pts = 0
+        mo_zero_v_pts = 0
         for yr in mo_years:
             m_from = _cph_midnight_utc_iso(date(yr, 1, 1))
             m_to = _cph_midnight_utc_iso(date(yr + 1, 1, 1))
-            pts_e, u_e, _ = self._fetch_chart(
+            pts_e, u_e, msg_e = self._fetch_chart(
                 owner_id=VERDO_CONSUMPTION_OWNER_ID,
                 cid=cid,
                 contract=contract,
@@ -938,10 +1048,13 @@ class VerdoClient:
                 resolution="month",
                 start_iso=m_from,
                 end_iso=m_to,
+                active=active_flag,
             )
+            if _is_unselected_zero_chart(pts_e, msg_e, min_points=1):
+                mo_zero_e_pts += len(pts_e)
             for ident, val in pts_e:
                 mo_e_raw.append((ident, val, u_e))
-            pts_v, _, _ = self._fetch_chart(
+            pts_v, _, msg_v = self._fetch_chart(
                 owner_id=VERDO_CONSUMPTION_OWNER_ID,
                 cid=cid,
                 contract=contract,
@@ -950,7 +1063,10 @@ class VerdoClient:
                 resolution="month",
                 start_iso=m_from,
                 end_iso=m_to,
+                active=active_flag,
             )
+            if _is_unselected_zero_chart(pts_v, msg_v, min_points=1):
+                mo_zero_v_pts += len(pts_v)
             for ident, val in pts_v:
                 dt = _ident_to_cph_datetime(ident)
                 if dt and val > 0:
@@ -964,6 +1080,7 @@ class VerdoClient:
                 resolution="month",
                 start_iso=m_from,
                 end_iso=m_to,
+                active=active_flag,
             )
             yr_c_unit = yr_c_unit or c_u
             for ident, val in pts_c:
@@ -976,6 +1093,8 @@ class VerdoClient:
         daily_e_raw: dict[str, tuple[float, str | None]] = {}
         daily_m3: dict[str, float] = {}
         daily_cooling: dict[str, float] = {}
+        daily_zero_e_pts = 0
+        daily_zero_v_pts = 0
         detected_energy_unit: str | None = yr_e_unit if (yr_e_pts and _energy_unit_factor(yr_e_unit)) else None
 
         for offset in range(max_months):
@@ -993,7 +1112,10 @@ class VerdoClient:
                 resolution="week",
                 start_iso=s_from,
                 end_iso=s_to,
+                active=active_flag,
             )
+            if _is_unselected_zero_chart(pts_de, msg_de, min_points=1):
+                daily_zero_e_pts += len(pts_de)
             if pts_de and _energy_unit_factor(u_de):
                 detected_energy_unit = u_de
             for ident, val in pts_de:
@@ -1010,7 +1132,10 @@ class VerdoClient:
                 resolution="week",
                 start_iso=s_from,
                 end_iso=s_to,
+                active=active_flag,
             )
+            if _is_unselected_zero_chart(pts_dv, msg_dv, min_points=1):
+                daily_zero_v_pts += len(pts_dv)
             for ident, val in pts_dv:
                 dt = _ident_to_cph_datetime(ident)
                 if dt and dt.date().isoformat() < today_s:
@@ -1025,6 +1150,7 @@ class VerdoClient:
                 resolution="week",
                 start_iso=s_from,
                 end_iso=s_to,
+                active=active_flag,
             )
             yr_c_unit = yr_c_unit or c_u
             for ident, val in pts_dc:
@@ -1044,6 +1170,18 @@ class VerdoClient:
         has_direct_monthly_energy = any(
             v > 0 and _energy_unit_factor(u) is not None for _, v, u in mo_e_raw
         )
+
+        if (
+            not has_direct_daily_energy
+            and not has_direct_monthly_energy
+            and not any(v > 0 for v in daily_m3.values())
+            and not mo_v_raw
+            and (max(mo_zero_e_pts, mo_zero_v_pts) >= 6 or max(daily_zero_e_pts, daily_zero_v_pts) >= 14)
+        ):
+            raise VerdoError(
+                "Verdo returnerede kun 0-værdier for energi og volumen uden 'nodata' "
+                "(varmekontrakten blev ikke valgt i portalsessionen)"
+            )
 
         daily_kwh: dict[str, float] = {}
         monthly_energy: dict[int, dict[int, float]] = {}
@@ -1144,6 +1282,7 @@ class VerdoClient:
                     resolution="hour",
                     start_iso=h_from,
                     end_iso=h_to,
+                    active=active_flag,
                 )
                 h_fac = _energy_unit_factor(u_h) or energy_factor
                 for ident, val in pts_h:
@@ -1165,6 +1304,7 @@ class VerdoClient:
                     resolution="hour",
                     start_iso=h_from,
                     end_iso=h_to,
+                    active=active_flag,
                 )
                 for ident, m3_val in pts_h:
                     dt = _ident_to_cph_datetime(ident)

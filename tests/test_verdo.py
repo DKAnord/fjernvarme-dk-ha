@@ -268,6 +268,11 @@ def test_verdo_client_fetch_direct_mwh_trims_lag_and_skips_cached_hours() -> Non
                     }
                 },
             )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(
+                url,
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>',
+            )
         p = call["params"]
         res = p["resolution"]
         measure = p["measure"]
@@ -316,6 +321,19 @@ def test_verdo_client_fetch_direct_mwh_trims_lag_and_skips_cached_hours() -> Non
     assert fetched["energy_unit"] == "MWh"
     assert fetched["cooling_unit"] == "°C"
     assert fetched["contract_meta"] == {"cid": DEMO_CID, "contract": DEMO_CONTRACT}
+    urls = [c["url"] for c in sess.calls]
+    contract_idx = next(i for i, u in enumerate(urls) if "dr-usercontracts" in u)
+    select_idx = next(i for i, u in enumerate(urls) if u == f"{PORTAL_URL}mit-forbrug")
+    first_chart_idx = next(i for i, u in enumerate(urls) if "listchartdata.ashx" in u)
+    assert contract_idx < select_idx < first_chart_idx
+    assert sess.calls[select_idx]["params"] == {
+        "cid": DEMO_CID,
+        "category": "heat",
+        "measure": "energy",
+        "contract": DEMO_CONTRACT,
+        "unit": "kWh",
+        "active": "1",
+    }
     # Trailing zero unsettled days (Nov 28, Nov 29) trimmed off
     assert [r["date"] for r in fetched["daily_rows"]] == ["2026-11-26", "2026-11-27"]
     assert fetched["daily_rows"][0]["kwh"] == 40.0
@@ -333,6 +351,11 @@ def test_verdo_client_fetch_derives_energy_when_direct_energy_absent() -> None:
             return _FakeHttpResp(
                 url,
                 {"result": {"count": 1, "data": [{"id": 900002, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(
+                url,
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>',
             )
         p = call["params"]
         res = p["resolution"]
@@ -730,6 +753,11 @@ async def test_coordinator_verdo_password_and_mitid_sync(tmp_path: Path) -> None
             return _FakeHttpResp(
                 url,
                 {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Vand, Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(
+                url,
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>',
             )
         p = call["params"]
         res, measure, owner = p["resolution"], p["measure"], p["ownerid"]
@@ -1184,3 +1212,205 @@ def test_verdo_list_heat_contracts_raises_login_error_on_login_redirect() -> Non
     client2 = VerdoClient(PORTAL_URL, session=FakeVerdoHttpSession(handler_mit_forbrug_login), user_token=DEMO_TOKEN, retry_delay=0)
     with pytest.raises(VerdoLoginError):
         client2.list_heat_contracts()
+
+
+# ------------------------------------------------------------------ Portal contract selection & zero-chart guard (#108)
+
+
+def test_verdo_fetch_selects_portal_contract_before_charts_and_after_relogin() -> None:
+    session_state = {"bound": False}
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:
+        assert method == "GET"
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {
+                    "result": {
+                        "count": 1,
+                        "data": [
+                            {
+                                "id": 900001,
+                                "contractnumber": DEMO_CONTRACT,
+                                "types": "Vand, Varme",
+                                "active": "1",
+                            }
+                        ],
+                    }
+                },
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            p = call["params"]
+            if p.get("cid") == DEMO_CID and p.get("contract") == DEMO_CONTRACT and p.get("active") == "1":
+                session_state["bound"] = True
+            return _FakeHttpResp(
+                url,
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>',
+            )
+        p = call["params"]
+        res, measure, owner = p["resolution"], p["measure"], p["ownerid"]
+        if owner == "568":
+            if res == "year":
+                return _FakeHttpResp(url, _chart_payload([("2024-01-01T00:00:00", 31.0), ("2025-01-01T00:00:00", 32.0), ("2026-01-01T00:00:00", 33.5)], unit="°C"))
+            if res == "month":
+                return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 33.5)], unit="°C"))
+            if res == "week":
+                if p["inclusivefrom"].startswith("2026-10-31") or p["inclusivefrom"].startswith("2026-11-01"):
+                    return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 29)), 33.5)], unit="°C"))
+                return _FakeHttpResp(url, _chart_payload([], unit="°C", nodata_code=2))
+        if not session_state["bound"]:
+            # Unselected session returns all zeros without nodata
+            if res == "year":
+                return _FakeHttpResp(url, _chart_payload([("2024-01-01T00:00:00", 0.0), ("2025-01-01T00:00:00", 0.0), ("2026-01-01T00:00:00", 0.0)], unit="kWh" if measure == "energy" else "m3"))
+            return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 0.0)], unit="kWh" if measure == "energy" else "m3"))
+        if res == "year":
+            val = 4200.0 if measure == "energy" else 110.0
+            return _FakeHttpResp(url, _chart_payload([("2024-01-01T00:00:00", val), ("2025-01-01T00:00:00", val), ("2026-01-01T00:00:00", val)], unit="kWh" if measure == "energy" else "m3"))
+        if res == "month":
+            val = 900.0 if measure == "energy" else 25.0
+            return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", val)], unit="kWh" if measure == "energy" else "m3"))
+        if res == "week":
+            if p["inclusivefrom"].startswith("2026-10-31") or p["inclusivefrom"].startswith("2026-11-01"):
+                val = 45.0 if measure == "energy" else 1.2
+                return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 29)), val)], unit="kWh" if measure == "energy" else "m3"))
+            return _FakeHttpResp(url, _chart_payload([], unit="kWh" if measure == "energy" else "m3", nodata_code=2))
+        if res == "hour":
+            return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 29), h), 1.8) for h in range(24)], unit="kWh"))
+        raise AssertionError(f"Unexpected call: {url} {p}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, contract=DEMO_CONTRACT, cid=DEMO_CID, retry_delay=0)
+    fetched1 = client.fetch(TODAY, first_sync=False)
+    assert fetched1["annual_energy"]["2026"] == 4200
+    assert fetched1["daily_rows"] == [{"date": "2026-11-29", "kwh": 45.0, "m3": 1.2}]
+
+    # Simulate re-login creating a fresh unbound server-side session
+    session_state["bound"] = False
+    sess.calls.clear()
+    fetched2 = client.fetch(TODAY, first_sync=False)
+    assert fetched2["annual_energy"]["2026"] == 4200
+    assert any(c["url"] == f"{PORTAL_URL}mit-forbrug" and c["params"].get("cid") == DEMO_CID for c in sess.calls)
+
+
+def test_verdo_fetch_retries_portal_contract_on_all_zero_yearly_without_nodata() -> None:
+    select_calls = 0
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:
+        nonlocal select_calls
+        assert method == "GET"
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            select_calls += 1
+            return _FakeHttpResp(url, f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>')
+        p = call["params"]
+        res, measure, owner = p["resolution"], p["measure"], p["ownerid"]
+        if owner == "568":
+            return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 33.5)] if res == "year" else [], unit="°C"))
+        if select_calls == 1 and res == "year":
+            return _FakeHttpResp(
+                url,
+                _chart_payload([("2024-01-01T00:00:00", 0.0), ("2025-01-01T00:00:00", 0.0), ("2026-01-01T00:00:00", 0.0)], unit="kWh" if measure == "energy" else "m3"),
+            )
+        if res == "year":
+            val = 3000.0 if measure == "energy" else 80.0
+            return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", val)], unit="kWh" if measure == "energy" else "m3"))
+        if res == "month":
+            val = 500.0 if measure == "energy" else 15.0
+            return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", val)], unit="kWh" if measure == "energy" else "m3"))
+        if res == "week":
+            if p["inclusivefrom"].startswith("2026-10-31") or p["inclusivefrom"].startswith("2026-11-01"):
+                val = 20.0 if measure == "energy" else 0.8
+                return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 29)), val)], unit="kWh" if measure == "energy" else "m3"))
+            return _FakeHttpResp(url, _chart_payload([], unit="kWh" if measure == "energy" else "m3", nodata_code=2))
+        if res == "hour":
+            return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 29), h), 1.0) for h in range(24)], unit="kWh"))
+        raise AssertionError(f"Unexpected call: {url} {p}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, retry_delay=0)
+    fetched = client.fetch(TODAY, first_sync=False)
+    assert select_calls == 2
+    assert fetched["annual_energy"]["2026"] == 3000
+
+
+def test_verdo_fetch_raises_on_persistent_all_zero_without_nodata() -> None:
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(url, f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>')
+        p = call["params"]
+        if p["ownerid"] == "568":
+            return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 33.5)], unit="°C"))
+        assert p["resolution"] == "year"
+        return _FakeHttpResp(
+            url,
+            _chart_payload([("2024-01-01T00:00:00", 0.0), ("2025-01-01T00:00:00", 0.0), ("2026-01-01T00:00:00", 0.0)], unit="kWh" if p["measure"] == "energy" else "m3"),
+        )
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, retry_delay=0)
+    with pytest.raises(VerdoError, match="varmekontrakten blev ikke valgt"):
+        client.fetch(TODAY, first_sync=False)
+    assert not any(c["params"].get("resolution") in ("month", "week", "hour") for c in sess.calls if "listchartdata.ashx" in c["url"])
+
+
+def test_verdo_fetch_raises_login_error_when_select_portal_contract_redirects_to_login() -> None:
+    def handler_login_redirect(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(f"{PORTAL_URL}login", "<html><body>Login</body></html>")
+        raise AssertionError(f"Unexpected call: {url}")
+
+    client1 = VerdoClient(PORTAL_URL, session=FakeVerdoHttpSession(handler_login_redirect), user_token=DEMO_TOKEN, retry_delay=0)
+    with pytest.raises(VerdoLoginError):
+        client1.fetch(TODAY, first_sync=False)
+
+    def handler_401(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(url, "", status_code=401)
+        raise AssertionError(f"Unexpected call: {url}")
+
+    client2 = VerdoClient(PORTAL_URL, session=FakeVerdoHttpSession(handler_401), user_token=DEMO_TOKEN, retry_delay=0)
+    with pytest.raises(VerdoLoginError):
+        client2.fetch(TODAY, first_sync=False)
+
+
+def test_verdo_fetch_allows_nodata_without_false_positive() -> None:
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:
+        assert method == "GET"
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(url, f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>')
+        p = call["params"]
+        unit = "°C" if p["ownerid"] == "568" else ("kWh" if p["measure"] == "energy" else "m3")
+        return _FakeHttpResp(
+            url,
+            _chart_payload([("2024-01-01T00:00:00", 0.0), ("2025-01-01T00:00:00", 0.0), ("2026-01-01T00:00:00", 0.0)], unit=unit, nodata_code=2),
+        )
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, retry_delay=0)
+    fetched = client.fetch(TODAY, first_sync=False)
+    assert fetched["daily_rows"] == []
+    assert fetched["annual_energy"] == {}

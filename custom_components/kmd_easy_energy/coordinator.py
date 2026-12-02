@@ -988,6 +988,22 @@ def _populate_return_temp_from_hourly(state: dict[str, Any], yr: int) -> None:
 
 
 
+def _safe_kmd_error_path(err: aiohttp.ClientResponseError) -> str:
+    """Return a PII-free KMD API path (e.g. /api/profile/get) or empty string."""
+    req_info = getattr(err, "request_info", None)
+    url = getattr(req_info, "url", None) if req_info is not None else None
+    path = getattr(url, "path", None) if url is not None else None
+    if not isinstance(path, str) or not path.startswith("/api/"):
+        return ""
+    parts = [p for p in path.split("/") if p]
+    if len(parts) < 2:
+        return ""
+    safe_parts = parts[:3]
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]+", p) for p in safe_parts):
+        return ""
+    return "/" + "/".join(safe_parts)
+
+
 class KMDLoginError(RuntimeError):
     """KMD rejected the freshly issued MitID token (a real login failure)."""
 
@@ -2650,6 +2666,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # 1. Monthly (ZoomLevel=1) for previous year + current year
                 monthly_map = state.setdefault("monthly", {})
                 annual_map = state.setdefault("annual", {})
+                monthly_fetched_ok = False
                 for target_yr in (yr - 1, yr):
                     yr_s = str(target_yr)
                     try:
@@ -2661,6 +2678,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             datetime(target_yr, 1, 1),
                             datetime(target_yr, 12, 31),
                         )
+                        monthly_fetched_ok = True
                         s_list = m_raw.get("Series") or []
                         m_data = (s_list[0] or {}).get("Data") or [] if s_list else []
                         if m_data:
@@ -2703,14 +2721,31 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     first_sync = True
 
                 # 2. Daily (ZoomLevel=2) for current month
-                d_raw = await self.client.get_consumption_timeseries(
-                    mp["InstallationId"],
-                    mp["MeasurementPointId"],
-                    kwh_unit,
-                    2,
-                    datetime(yr, mo, 1),
-                    datetime(yr, mo, last_dom),
-                )
+                d_raw: dict[str, Any] = {}
+                try:
+                    d_raw = await self.client.get_consumption_timeseries(
+                        mp["InstallationId"],
+                        mp["MeasurementPointId"],
+                        kwh_unit,
+                        2,
+                        datetime(yr, mo, 1),
+                        datetime(yr, mo, last_dom),
+                    )
+                except aiohttp.ClientResponseError as err:
+                    if err.status in (401, 403) or not monthly_fetched_ok:
+                        raise
+                    _LOGGER.warning(
+                        "Optional KMD daily fetch (%s-%02d) failed (HTTP %s); keeping monthly data",
+                        yr,
+                        mo,
+                        err.status,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    if not monthly_fetched_ok:
+                        raise
+                    _LOGGER.warning(
+                        "Optional KMD daily fetch (%s-%02d) failed: %s", yr, mo, err
+                    )
                 d_s_list = d_raw.get("Series") or []
                 d_data = (d_s_list[0] or {}).get("Data") or [] if d_s_list else []
                 days: dict[str, int | float] = {}
@@ -2763,13 +2798,24 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
                 # 3. Hourly (ZoomLevel=3) across complete MTD days
                 if complete_day_dts:
-                    h_series = await self.client.get_hourly_with_fallback(
-                        mp["InstallationId"],
-                        mp["MeasurementPointId"],
-                        kwh_unit,
-                        complete_day_dts[0],
-                        complete_day_dts[-1] + timedelta(days=1),
-                    )
+                    h_series: list[dict[str, Any]] = []
+                    try:
+                        h_series = await self.client.get_hourly_with_fallback(
+                            mp["InstallationId"],
+                            mp["MeasurementPointId"],
+                            kwh_unit,
+                            complete_day_dts[0],
+                            complete_day_dts[-1] + timedelta(days=1),
+                        )
+                    except aiohttp.ClientResponseError as err:
+                        if err.status in (401, 403):
+                            raise
+                        _LOGGER.warning(
+                            "Optional KMD hourly MTD fetch failed (HTTP %s); keeping daily/monthly data",
+                            err.status,
+                        )
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.warning("Optional KMD hourly MTD fetch failed: %s", err)
                     state["hourly_kwh_points"] = len(h_series)
                     state["hourly_kwh"] = merge_hourly_points(
                         state.get("hourly_kwh") or [],
@@ -2839,18 +2885,32 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             if m3_unit:
                 start_mo = datetime(yr, mo, 1)
-                m3_series = await self.client.get_hourly_with_fallback(
-                    mp["InstallationId"], mp["MeasurementPointId"], m3_unit, start_mo, datetime(yr, mo, last_dom) + timedelta(days=1)
-                )
-                state["hourly_m3"] = merge_hourly_points(
-                    state.get("hourly_m3") or [],
-                    [p for x in m3_series if (p := compact_hourly_point(x))],
-                )
+                try:
+                    m3_series = await self.client.get_hourly_with_fallback(
+                        mp["InstallationId"], mp["MeasurementPointId"], m3_unit, start_mo, datetime(yr, mo, last_dom) + timedelta(days=1)
+                    )
+                    state["hourly_m3"] = merge_hourly_points(
+                        state.get("hourly_m3") or [],
+                        [p for x in m3_series if (p := compact_hourly_point(x))],
+                    )
+                except aiohttp.ClientResponseError as err:
+                    if err.status in (401, 403):
+                        raise
+                    _LOGGER.warning("Optional KMD hourly (m3) fetch failed (HTTP %s)", err.status)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Optional KMD hourly (m3) fetch failed: %s", err)
             if temp_unit:
                 start_mo = datetime(yr, mo, 1)
-                state["hourly_temp"] = await self.client.get_hourly_with_fallback(
-                    mp["InstallationId"], mp["MeasurementPointId"], temp_unit, start_mo, datetime(yr, mo, last_dom) + timedelta(days=1)
-                )
+                try:
+                    state["hourly_temp"] = await self.client.get_hourly_with_fallback(
+                        mp["InstallationId"], mp["MeasurementPointId"], temp_unit, start_mo, datetime(yr, mo, last_dom) + timedelta(days=1)
+                    )
+                except aiohttp.ClientResponseError as err:
+                    if err.status in (401, 403):
+                        raise
+                    _LOGGER.warning("Optional KMD hourly (temp) fetch failed (HTTP %s)", err.status)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Optional KMD hourly (temp) fetch failed: %s", err)
 
             # 3b. Optional cooling endpoint (return/supply temps + m³ flow when meter omits units)
             get_cooling_fn = getattr(self.client, "get_cooling_info", None)
@@ -2962,11 +3022,20 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             return state
         except aiohttp.ClientResponseError as err:
+            ep = _safe_kmd_error_path(err)
             if err.status in (401, 403):
+                _LOGGER.warning(
+                    "KMD auth error HTTP %s%s", err.status, f" on {ep}" if ep else ""
+                )
                 raise KMDLoginError(
                     f"KMD afviste login (HTTP {err.status}) — prøv at synkronisere igen"
                 ) from err
-            raise RuntimeError(f"KMD API-fejl (HTTP {err.status})") from err
+            _LOGGER.warning(
+                "KMD API error HTTP %s%s", err.status, f" on {ep}" if ep else ""
+            )
+            raise RuntimeError(
+                f"KMD API-fejl (HTTP {err.status}{f' på {ep}' if ep else ''})"
+            ) from err
 
     async def async_sync_with_token(
         self,

@@ -274,11 +274,26 @@ class KMDClient:
             timezone.utc
         )
 
-        raw = await self.get_consumption_timeseries(
-            installation_id, measurement_point_id, unit, 3, range_start_utc, range_end_utc
-        )
-        series_list = raw.get("Series") or []
-        series = (series_list[0] or {}).get("Data") or [] if series_list else []
+        multi_day_error: int | None = None
+        try:
+            raw = await self.get_consumption_timeseries(
+                installation_id, measurement_point_id, unit, 3, range_start_utc, range_end_utc
+            )
+            series_list = raw.get("Series") or []
+            series = (series_list[0] or {}).get("Data") or [] if series_list else []
+        except aiohttp.ClientResponseError as err:
+            if err.status in (401, 403):
+                raise
+            multi_day_error = err.status
+            _LOGGER.warning(
+                "KMD multi-day hourly fetch (%s, %s..%s) failed (HTTP %s); trying per-day fallback",
+                unit.get("Name") or "unit",
+                start_d.isoformat(),
+                end_d.isoformat(),
+                err.status,
+            )
+            series = []
+
         expected_min = 24 * n_req_days
         nonzero_pts = sum(1 for pt in series if (pt.get("Value") or 0) > 0)
 
@@ -297,7 +312,12 @@ class KMDClient:
             if med_nonzero >= n_req_days * 0.4 and any(c == 0 for c in hr_nonzero):
                 hour_nonzero_ok = False
 
-        if len(series) >= expected_min * 0.8 and nonzero_pts >= expected_min * 0.5 and hour_nonzero_ok:
+        if (
+            multi_day_error is None
+            and len(series) >= expected_min * 0.8
+            and nonzero_pts >= expected_min * 0.5
+            and hour_nonzero_ok
+        ):
             return series
 
         # Truncated, zero-filled, or missing-hour multi-day response – fetch day by day in local TZ
@@ -306,6 +326,9 @@ class KMDClient:
         while cur < end_d:
             days.append(cur)
             cur += timedelta(days=1)
+
+        if not days:
+            return []
 
         sem = asyncio.Semaphore(max_concurrent)
 
@@ -320,11 +343,44 @@ class KMDClient:
                     )
                     s_list = r.get("Series") or []
                     return d_date.isoformat(), (s_list[0] or {}).get("Data") or [] if s_list else []
+                except aiohttp.ClientResponseError as err:
+                    if err.status in (401, 403):
+                        raise
+                    _LOGGER.warning("Day fetch failed for %s (HTTP %s)", d_date, err.status)
+                    return d_date.isoformat(), []
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.warning("Day fetch failed for %s: %s", d_date, err)
                     return d_date.isoformat(), []
 
-        batches = await asyncio.gather(*[fetch_day(d) for d in days])
+        batches: list[tuple[str, list[dict[str, Any]]]] = []
+        remaining_days = days
+        if multi_day_error is not None:
+            probe_day = days[0]
+            d_start_utc, d_end_utc = _local_day_utc_bounds(
+                datetime(probe_day.year, probe_day.month, probe_day.day)
+            )
+            try:
+                r = await self.get_consumption_timeseries(
+                    installation_id, measurement_point_id, unit, 3, d_start_utc, d_end_utc
+                )
+                s_list = r.get("Series") or []
+                batches.append(
+                    (probe_day.isoformat(), (s_list[0] or {}).get("Data") or [] if s_list else [])
+                )
+            except aiohttp.ClientResponseError as err:
+                if err.status in (401, 403):
+                    raise
+                _LOGGER.warning(
+                    "KMD per-day hourly probe (%s, %s) failed (HTTP %s); skipping hourly fetch",
+                    unit.get("Name") or "unit",
+                    probe_day.isoformat(),
+                    err.status,
+                )
+                return []
+            remaining_days = days[1:]
+
+        if remaining_days:
+            batches.extend(await asyncio.gather(*[fetch_day(d) for d in remaining_days]))
         merged: dict[str, tuple[tuple[int, int, int, float], dict[str, Any]]] = {}
         extra: list[dict[str, Any]] = []
         for target_day_iso, batch in batches:

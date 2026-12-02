@@ -2,6 +2,15 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.7.4] - 2026-12-02
+
+### Rettet (KMD Easy Energy / Min Forsyning 2)
+- **KMD HTTP 500-robusthed & anonymiseret endepunkts-diagnostik ([issue #111](https://github.com/DKAnord/fjernvarme-dk-ha/issues/111), tak til `@graenge`):**
+  - `KMDClient.get_hourly_with_fallback()` fanger nu HTTP 5xx/4xx-fejl (undtagen `401`/`403`) på det samlede fler-dages `ZoomLevel=3`-kald og falder tilbage til dag-for-dag-hentning med en indledende 1-dags-probe (så en måler uden timeopløsning stopper efter ét kald i stedet for op til 31 kald).
+  - `KMDEasyEnergyCoordinator._async_fetch_from_kmd()` beskytter nu delvise/sekundære opslag (`Daily ZoomLevel=2` når månedlige tal lykkedes, `Hourly ZoomLevel=3`, samt `m³`/`°C`-timeopslag) mod at vælte hele synkroniseringen og kassere opdagede måleenheder (`available_units`) ved KMD HTTP 500, mens `401`/`403` fortsat bobler op som `KMDLoginError`.
+  - KMD API-fejl (`KMD API-fejl (HTTP <kode> på /api/...)`) og Home Assistant-loggen viser nu den nøjagtige, persondatafri KMD API-sti, hvis et påkrævet kald fejler.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.4`.
+
 ## [1.7.3] - 2026-12-02
 
 ### Rettet (E|Forsyning & automatisk synkronisering)

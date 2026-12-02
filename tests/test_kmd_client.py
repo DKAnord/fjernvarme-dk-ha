@@ -330,3 +330,75 @@ async def test_get_cooling_info_payload_shape() -> None:
     payload_no_mt = session.calls[1][2]["json"]
     assert "MetertypeId" not in payload_no_mt
     assert payload_no_mt["ZoomLevel"] == 3
+
+
+@pytest.mark.asyncio
+async def test_get_hourly_with_fallback_recovers_on_multiday_500() -> None:
+    session = FakeSession()
+    calls: list[str] = []
+
+    def handler(_method: str, _url: str, **kwargs):
+        payload = kwargs["json"]
+        calls.append(f"{payload['DateFrom']}->{payload['DateTo']}")
+        if len(calls) == 1:
+            return FakeResp(500, {"error": "server error"})
+        return FakeResp(
+            200,
+            {
+                "Series": [
+                    {
+                        "Data": [
+                            {
+                                "DateFrom": payload["DateFrom"],
+                                "Value": 2.5,
+                                "IsComplete": True,
+                            }
+                        ]
+                    }
+                ]
+            },
+        )
+
+    session.set("POST", "/api/consumption/consumptionTimeSeries", handler)
+    client = KMDClient(session, "tok", customer_id="c", customer_number="n")
+    unit = {"Id": 1, "Name": "kWh", "Decimals": 0}
+    res = await client.get_hourly_with_fallback(
+        "inst", "mp", unit, datetime(2026, 11, 1), datetime(2026, 11, 3)
+    )
+    assert len(calls) == 3  # 1 multi-day + 1 probe day + 1 remaining day
+    assert len(res) == 2
+    assert all(pt["Value"] == 2.5 for pt in res)
+
+
+@pytest.mark.asyncio
+async def test_get_hourly_with_fallback_aborts_early_when_probe_day_also_500() -> None:
+    session = FakeSession()
+    session.set(
+        "POST",
+        "/api/consumption/consumptionTimeSeries",
+        FakeResp(500, {"error": "server error"}),
+    )
+    client = KMDClient(session, "tok", customer_id="c", customer_number="n")
+    unit = {"Id": 1, "Name": "kWh", "Decimals": 0}
+    res = await client.get_hourly_with_fallback(
+        "inst", "mp", unit, datetime(2026, 11, 1), datetime(2026, 11, 20)
+    )
+    assert res == []
+    assert len(session.calls) == 2  # multi-day + 1st day probe only, not 20 calls
+
+
+@pytest.mark.asyncio
+async def test_get_hourly_with_fallback_reraises_401() -> None:
+    session = FakeSession()
+    session.set(
+        "POST",
+        "/api/consumption/consumptionTimeSeries",
+        FakeResp(401, {"error": "unauthorized"}),
+    )
+    client = KMDClient(session, "tok", customer_id="c", customer_number="n")
+    unit = {"Id": 1, "Name": "kWh", "Decimals": 0}
+    with pytest.raises(ClientResponseError) as err:
+        await client.get_hourly_with_fallback(
+            "inst", "mp", unit, datetime(2026, 11, 1), datetime(2026, 11, 3)
+        )
+    assert err.value.status == 401

@@ -488,7 +488,7 @@ def test_verdo_client_login_password_success_and_wrong_password() -> None:
         if method == "POST" and "signin-oidc" in url:
             return _FakeHttpResp(
                 f"{PORTAL_URL}mit-forbrug",
-                f'<html><head><meta name="token" value="{DEMO_TOKEN}"><meta name="groups" value="1"></head></html>',
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"><meta name="groups" value="1"></head></html>',
             )
         raise AssertionError(f"Unexpected call: {method} {url}")
 
@@ -996,3 +996,191 @@ def test_verdo_login_password_doauthenticate_redirect_to_login_raises() -> None:
     urls = [c["url"] for c in sess.calls]
     assert not any("api/usergroups" in u for u in urls)
     assert not any("mit-forbrug" in u for u in urls)
+
+
+# ------------------------------------------------------------------ Delayed dr-usercontracts & <meta name="me"> (#108)
+
+
+def test_verdo_hydrate_ignores_session_token_meta_and_reads_me_from_mit_forbrug() -> None:
+    from kmd_easy_energy.api.verdo_client import _hydrate_session_and_token
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if method == "GET" and url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(
+                f"{PORTAL_URL}mit-forbrug",
+                f'<html><head><meta name="token" content="session-keepalive-token">'
+                f'<meta name="me" content="{DEMO_TOKEN}"><meta name="groups" value="kunder"></head></html>',
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess = FakeVerdoHttpSession(handler)
+    landing = _FakeHttpResp(
+        f"{PORTAL_URL}Forside",
+        '<html><head><meta name="me" content=""><meta name="token" content="session-keepalive-token">'
+        '<meta name="groups" value="kunder"></head></html>',
+    )
+    tok = _hydrate_session_and_token(sess, PORTAL_URL, landing, retry_delay=0)
+    assert tok == DEMO_TOKEN
+    assert [c["url"] for c in sess.calls] == [f"{PORTAL_URL}mit-forbrug"]
+
+
+def test_verdo_list_heat_contracts_polls_on_empty_count_and_warms_mit_forbrug(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("kmd_easy_energy.api.verdo_client.time.sleep", sleeps.append)
+
+    contract_calls = 0
+    mit_forbrug_calls = 0
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        nonlocal contract_calls, mit_forbrug_calls
+        assert method == "GET"
+        if url == f"{PORTAL_URL}mit-forbrug":
+            mit_forbrug_calls += 1
+            return _FakeHttpResp(
+                url,
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>',
+            )
+        if "dr-usercontracts" in url:
+            contract_calls += 1
+            if contract_calls == 1:
+                assert "$and:active$eq:1" not in url
+            else:
+                assert "$and:active$eq:1" in url
+            if contract_calls < 4:
+                return _FakeHttpResp(url, {"result": {"count": 0, "data": []}})
+            return _FakeHttpResp(
+                url,
+                {
+                    "result": {
+                        "count": 1,
+                        "data": [
+                            {
+                                "id": 900001,
+                                "contractnumber": DEMO_CONTRACT,
+                                "types": "Varme",
+                                "active": "1",
+                            }
+                        ],
+                    }
+                },
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, contract_poll_interval=5.0)
+    with caplog.at_level("DEBUG", logger="kmd_easy_energy.api.verdo_client"):
+        contracts = client.list_heat_contracts()
+
+    assert len(contracts) == 1
+    assert contracts[0]["contract"] == DEMO_CONTRACT
+    assert mit_forbrug_calls == 1
+    assert sleeps == [2.0, 3.0, 5.0]
+    assert any("4 attempt(s)" in rec.message for rec in caplog.records)
+    combined_logs = "\n".join(rec.message for rec in caplog.records)
+    assert DEMO_TOKEN not in combined_logs
+    assert DEMO_CONTRACT not in combined_logs
+
+
+def test_verdo_list_heat_contracts_stops_immediately_on_non_heat_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("kmd_easy_energy.api.verdo_client.time.sleep", sleeps.append)
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {
+                    "result": {
+                        "count": 1,
+                        "data": [{"id": 900010, "contractnumber": "12345678", "types": "El", "active": "1"}],
+                    }
+                },
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, contract_poll_interval=5.0)
+    assert client.list_heat_contracts() == []
+    assert len(sess.calls) == 1
+    assert sleeps == []
+
+
+def test_verdo_list_heat_contracts_inactive_fallback_after_polling_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("kmd_easy_energy.api.verdo_client.time.sleep", sleeps.append)
+
+    def handler_inactive(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(url, f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>')
+        if "dr-usercontracts" in url:
+            if "$and:active$eq:1" in url or len([c for c in sess.calls if "dr-usercontracts" in c["url"]]) == 1:
+                return _FakeHttpResp(url, {"result": {"count": 0, "data": []}})
+            return _FakeHttpResp(
+                url,
+                {
+                    "result": {
+                        "count": 1,
+                        "data": [{"id": 900005, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "0"}],
+                    }
+                },
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess = FakeVerdoHttpSession(handler_inactive)
+    client = VerdoClient(
+        PORTAL_URL,
+        session=sess,
+        user_token=DEMO_TOKEN,
+        contract_poll_interval=5.0,
+        contract_poll_max_attempts=3,
+    )
+    contracts = client.list_heat_contracts()
+    assert len(contracts) == 1
+    assert contracts[0]["cid"] == "900005"
+    assert contracts[0]["active"] is False
+    assert sleeps == [2.0, 3.0]
+
+    # Permanent count: 0 returns [] bounded by contract_poll_max_attempts + final unfiltered check
+    def handler_empty(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(url, f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>')
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(url, {"result": {"count": 0, "data": []}})
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    sess2 = FakeVerdoHttpSession(handler_empty)
+    client2 = VerdoClient(
+        PORTAL_URL,
+        session=sess2,
+        user_token=DEMO_TOKEN,
+        contract_poll_interval=5.0,
+        contract_poll_max_attempts=3,
+    )
+    assert client2.list_heat_contracts() == []
+    assert len([c for c in sess2.calls if "dr-usercontracts" in c["url"]]) == 4
+
+
+def test_verdo_list_heat_contracts_raises_login_error_on_login_redirect() -> None:
+    def handler_login_html(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        return _FakeHttpResp(f"{PORTAL_URL}login", "<html><body>Login</body></html>")
+
+    client1 = VerdoClient(PORTAL_URL, session=FakeVerdoHttpSession(handler_login_html), user_token=DEMO_TOKEN, retry_delay=0)
+    with pytest.raises(VerdoLoginError):
+        client1.list_heat_contracts()
+
+    def handler_mit_forbrug_login(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(url, {"result": {"count": 0, "data": []}})
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(f"{PORTAL_URL}login", "<html><body>Login</body></html>")
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    client2 = VerdoClient(PORTAL_URL, session=FakeVerdoHttpSession(handler_mit_forbrug_login), user_token=DEMO_TOKEN, retry_delay=0)
+    with pytest.raises(VerdoLoginError):
+        client2.list_heat_contracts()

@@ -46,6 +46,9 @@ VERDO_HOURLY_FIRST_SYNC_DAYS = 14
 VERDO_HOURLY_INCREMENTAL_DAYS = 7
 VERDO_HOURLY_RETENTION_DAYS = 90
 VERDO_DAILY_RETENTION_MONTHS = 12
+VERDO_CONTRACT_POLL_INTERVAL = 5.0
+VERDO_CONTRACT_POLL_TIMEOUT = 75.0
+VERDO_CONTRACT_POLL_MAX_ATTEMPTS = 16
 
 # Specific heat capacity of water (~4.186 kJ/(kg·K) / 3600 ≈ 0.001163 kWh/(kg·K) -> 1.163 kWh/(m³·K)).
 WATER_HEAT_CAPACITY_KWH_PER_M3_K = 1.163
@@ -181,18 +184,14 @@ def _follow_redirects_and_forms(
 
 
 def _extract_verdo_token(html_text: str) -> str:
-    """Extract the Verdo user GUID token from Tangora <meta name='me'|'token'>."""
+    """Extract the Verdo user GUID token from Tangora ``<meta name='me'>``."""
     if not html_text:
         return ""
     soup = BeautifulSoup(html_text, "html.parser")
-    for meta_name in ("me", "token"):
-        tag = soup.find("meta", attrs={"name": re.compile(f"^{meta_name}$", re.I)})
-        if not tag:
-            continue
-        val = str(tag.get("content") or tag.get("value") or "").strip()
-        if val:
-            return val
-    return ""
+    tag = soup.find("meta", attrs={"name": re.compile("^me$", re.I)})
+    if not tag:
+        return ""
+    return str(tag.get("content") or tag.get("value") or "").strip()
 
 
 def _extract_verdo_groups(html_text: str) -> str:
@@ -596,6 +595,9 @@ class VerdoClient:
         user_token: str | None = None,
         timeout: int = 25,
         retry_delay: float = 0.35,
+        contract_poll_interval: float | None = None,
+        contract_poll_timeout: float = VERDO_CONTRACT_POLL_TIMEOUT,
+        contract_poll_max_attempts: int = VERDO_CONTRACT_POLL_MAX_ATTEMPTS,
     ) -> None:
         self.portal_url = normalize_verdo_url(portal_url)
         self.username = username.strip()
@@ -606,6 +608,12 @@ class VerdoClient:
         self.user_token: str = str(user_token or "").strip()
         self.timeout = timeout
         self.retry_delay = retry_delay
+        if contract_poll_interval is None:
+            self.contract_poll_interval = 0.0 if retry_delay <= 0 else VERDO_CONTRACT_POLL_INTERVAL
+        else:
+            self.contract_poll_interval = max(0.0, float(contract_poll_interval))
+        self.contract_poll_timeout = max(0.0, float(contract_poll_timeout))
+        self.contract_poll_max_attempts = max(1, int(contract_poll_max_attempts))
         self.requests = 0
 
     def discard_credentials(self) -> None:
@@ -693,34 +701,114 @@ class VerdoClient:
         )
         return self.user_token
 
+    def _contracts_url(self, *, active_only: bool = False) -> str:
+        """Build the Tangora ``dr-usercontracts`` query URL with literal ``$eq:``."""
+        quoted = urllib.parse.quote(self.user_token, safe="-_")
+        flt = f"token$eq:{quoted}"
+        if active_only:
+            flt = f"{flt}$and:active$eq:1"
+        return f"{self.portal_url}services/api/rest/v1/dr-usercontracts?pagesize=200&filter={flt}"
+
+    def _warm_mit_forbrug_if_needed(self) -> None:
+        """Load ``/mit-forbrug`` once when contracts are empty to ensure session/token hydration."""
+        try:
+            r_page = self.session.get(f"{self.portal_url}mit-forbrug", timeout=self.timeout)
+            self.requests += 1
+            r_page.raise_for_status()
+            r_page = _follow_redirects_and_forms(session=self.session, resp=r_page, timeout=self.timeout)
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError, RuntimeError):
+            return
+        page_path = urlparse(getattr(r_page, "url", "") or "").path.lower()
+        page_html = getattr(r_page, "text", "") or ""
+        refreshed_me = _extract_verdo_token(page_html)
+        if "/login" in page_path and not refreshed_me:
+            raise VerdoLoginError("Verdo-session udløbet ved opslag af kontrakter")
+        if refreshed_me:
+            self.user_token = refreshed_me
+
+    def _fetch_contracts_payload(self, *, active_only: bool = False) -> Any:
+        """Fetch one ``dr-usercontracts`` JSON payload."""
+        url = self._contracts_url(active_only=active_only)
+        resp = self.session.get(url, timeout=self.timeout)
+        self.requests += 1
+        if resp.status_code in (401, 403):
+            raise VerdoLoginError("Verdo-session afvist ved opslag af kontrakter")
+        resp.raise_for_status()
+        try:
+            return resp.json()
+        except ValueError as err:
+            if "/login" in (getattr(resp, "url", "") or "").lower():
+                raise VerdoLoginError("Verdo-session udløbet ved opslag af kontrakter") from err
+            raise
+
     def list_heat_contracts(self) -> list[dict[str, Any]]:
-        """List active district-heating contracts for the authenticated session."""
+        """List district-heating contracts, polling when Tangora populates rows asynchronously."""
         if not self.user_token:
             raise VerdoLoginError("Verdo-brugertoken mangler")
-        # Tangora's REST filter parser expects literal `$eq:` (not percent-encoded).
-        url = (
-            f"{self.portal_url}services/api/rest/v1/dr-usercontracts"
-            f"?pagesize=200&filter=token$eq:{urllib.parse.quote(self.user_token, safe='-_')}"
-        )
+
+        started = time.monotonic()
+        attempts = 0
         last_payload: Any = None
-        for attempt in range(4):
-            resp = self.session.get(url, timeout=self.timeout)
-            self.requests += 1
-            if resp.status_code in (401, 403):
-                raise VerdoLoginError("Verdo-session afvist ved opslag af kontrakter")
-            resp.raise_for_status()
-            payload = resp.json()
+        last_count: Any = None
+        last_was_active_only = False
+
+        for attempt in range(self.contract_poll_max_attempts):
+            active_only = attempt > 0
+            payload = self._fetch_contracts_payload(active_only=active_only)
+            attempts += 1
             last_payload = payload
+            last_was_active_only = active_only
             contracts = parse_heat_contracts(payload)
             if contracts:
+                if attempt > 0:
+                    _LOGGER.debug(
+                        "Verdo dr-usercontracts returned %d heat contract(s) after %d attempt(s) in %.1fs",
+                        len(contracts),
+                        attempts,
+                        time.monotonic() - started,
+                    )
                 return contracts
-            count = (payload.get("result") or {}).get("count") if isinstance(payload, dict) else None
-            if count == 0 and attempt < 3:
-                if self.retry_delay > 0:
-                    time.sleep(self.retry_delay)
-                continue
-            break
-        return parse_heat_contracts(last_payload)
+
+            last_count = (payload.get("result") or {}).get("count") if isinstance(payload, dict) else None
+            if last_count != 0:
+                break
+
+            if attempt == 0:
+                self._warm_mit_forbrug_if_needed()
+
+            elapsed = time.monotonic() - started
+            if attempt + 1 >= self.contract_poll_max_attempts or (
+                self.contract_poll_timeout > 0 and elapsed >= self.contract_poll_timeout
+            ):
+                break
+
+            if self.contract_poll_interval > 0:
+                if attempt == 0:
+                    step_delay = min(2.0, self.contract_poll_interval)
+                elif attempt == 1:
+                    step_delay = min(3.0, self.contract_poll_interval)
+                else:
+                    step_delay = self.contract_poll_interval
+                if self.contract_poll_timeout > 0:
+                    step_delay = min(step_delay, max(0.0, self.contract_poll_timeout - elapsed))
+                if step_delay > 0:
+                    time.sleep(step_delay)
+
+        if last_was_active_only and last_count == 0:
+            payload = self._fetch_contracts_payload(active_only=False)
+            attempts += 1
+            last_payload = payload
+            last_count = (payload.get("result") or {}).get("count") if isinstance(payload, dict) else None
+
+        contracts = parse_heat_contracts(last_payload)
+        _LOGGER.debug(
+            "Verdo dr-usercontracts returned %d heat contract(s) after %d attempt(s) in %.1fs (last_count=%s)",
+            len(contracts),
+            attempts,
+            time.monotonic() - started,
+            last_count,
+        )
+        return contracts
 
     def _fetch_chart(
         self,

@@ -2,6 +2,14 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.7.2] - 2026-12-02
+
+### Rettet (Verdo Selvbetjening)
+- **Verdo kontrakt-polling efter login & `<meta name="me">` ([issue #108](https://github.com/DKAnord/fjernvarme-dk-ha/issues/108), tak til `@ThomasOlsson`):**
+  - `VerdoClient.list_heat_contracts()` poller nu `dr-usercontracts?filter=token$eq:<me>$and:active$eq:1` (2 s → 3 s → 5 s, op til 75 s / 16 forsøg, inkl. en enkelt `/mit-forbrug`-opvarmning og et afsluttende ufiltreret opslag), når Tangora returnerer `count: 0` lige efter login — f.eks. på delegerede brugerkonti — i stedet for at give op efter ~1 sekund. Hvis ikke-varme-kontrakter allerede er indlæst, stoppes der straks, og antal forsøg/forløbet tid logges anonymiseret på debug-niveau.
+  - `_extract_verdo_token()` læser nu udelukkende `<meta name="me">` (bruger-GUID til `dr-usercontracts`) og falder ikke længere tilbage til `<meta name="token">` (session keep-alive-token), men henter i stedet `/mit-forbrug` ved behov.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.2`.
+
 ## [1.7.1] - 2026-12-02
 
 ### Rettet (Verdo Selvbetjening)

@@ -1860,3 +1860,111 @@ def test_benchmark_sensor_supports_m3_unit(tmp_path: Path) -> None:
         "area_m2": 148.0,
         "insufficient_data": False,
     }
+
+
+@pytest.mark.asyncio
+async def test_timeout_wrapped_as_eforsyning_error_and_optional_calls_fail_soft() -> None:
+    from kmd_easy_energy.api import eforsyning_client as ec
+
+    assert ec._TIMEOUT.total == 45
+
+    def _raise_timeout(*_args, **_kwargs):
+        raise TimeoutError()
+
+    with pytest.raises(EforsyningError, match="TimeoutError"):
+        await _client(fx.FakeSession({"GetVaerkSettings": _raise_timeout})).async_login()
+
+    fake_session = MagicMock()
+    fake_session.get = MagicMock(side_effect=TimeoutError())
+    with pytest.raises(EforsyningError, match="TimeoutError"):
+        await ec.async_lookup_vaerk_settings(fake_session, fx.SUPPLIER_ID)
+
+    # Optional calls (afMaanedsvis, getberegnregnskab) timing out must fail-soft when daily succeeds.
+    def _daily_ok_monthly_timeout(_method, _url, kwargs):
+        flt = json.loads(kwargs["data"])["Aflaesningsfilter"]
+        if flt == "afMaanedsvis":
+            raise TimeoutError()
+        return fx.daily_response()
+
+    soft_session = fx.FakeSession(
+        {"getforbrug": _daily_ok_monthly_timeout, "getberegnregnskab": _raise_timeout}
+    )
+    out = await _client(soft_session).async_fetch(date(2026, 11, 5), years_back=0)
+    assert out["years"] == [2026]
+    assert len(out["readings"]) == 3
+
+    # When all attempted daily years fail with TimeoutError, async_fetch must raise EforsyningError.
+    with pytest.raises(EforsyningError, match="getforbrug: TimeoutError"):
+        await _client(fx.FakeSession({"getforbrug": _raise_timeout})).async_fetch(
+            date(2026, 11, 5), years_back=0
+        )
+
+
+@pytest.mark.asyncio
+async def test_eforsyning_empty_exception_includes_type_name(tmp_path: Path) -> None:
+    coord, _, _, _ = _ef_coord(tmp_path, FakeStore({}))
+    with patch(
+        "kmd_easy_energy.coordinator.EforsyningClient.async_fetch",
+        AsyncMock(side_effect=TimeoutError()),
+    ), patch("kmd_easy_energy.coordinator.async_get_clientsession"):
+        with pytest.raises(RuntimeError, match=r"E\|Forsyning-fejl \(TimeoutError\)"):
+            await coord.async_sync_eforsyning()
+
+
+@pytest.mark.asyncio
+async def test_auto_sync_transient_error_schedules_single_retry_and_skips_login_error(
+    tmp_path: Path,
+) -> None:
+    from kmd_easy_energy.coordinator import KMDLoginError
+
+    coord, hass, _, _ = _ef_coord(tmp_path)
+    coord._push_sync_ui = MagicMock()
+
+    # 1. Transient error on automatic=True schedules one 15-minute retry
+    coord.async_sync_eforsyning = AsyncMock(
+        side_effect=RuntimeError("E|Forsyning getforbrug: TimeoutError")
+    )
+    retry_cancel = MagicMock()
+    with patch(
+        "kmd_easy_energy.coordinator.async_call_later", return_value=retry_cancel
+    ) as later:
+        await coord._async_run_backend_sync(automatic=True)
+    later.assert_called_once()
+    assert later.call_args.args[1] == 900
+    assert coord._push_sync_ui.call_args_list[-1].args[0] == "error"
+    assert "prøver igen om 15 min." in coord._push_sync_ui.call_args_list[-1].args[1]
+
+    # 2. Failure on the retry itself does NOT schedule another retry
+    with patch("kmd_easy_energy.coordinator.async_call_later") as later:
+        await coord._async_run_backend_sync(automatic=True, retry=True)
+    later.assert_not_called()
+    retry_cancel.assert_called_once()
+    assert coord._push_sync_ui.call_args_list[-1].args == (
+        "error",
+        "Fejl: E|Forsyning getforbrug: TimeoutError",
+    )
+
+    # 3. KMDLoginError does NOT schedule a retry
+    coord.async_sync_eforsyning = AsyncMock(side_effect=KMDLoginError("afvist"))
+    with patch("kmd_easy_energy.coordinator.async_call_later") as later:
+        await coord._async_run_backend_sync(automatic=True)
+    later.assert_not_called()
+
+    # 4. Manual sync cancels any pending retry timer
+    pending_cancel = MagicMock()
+    coord._auto_retry_unsub = pending_cancel
+    hass.async_create_task = MagicMock(side_effect=lambda coro: coro.close())
+    await coord.async_start_sync(automatic=False)
+    pending_cancel.assert_called_once()
+    assert coord._auto_retry_unsub is None
+
+    # 5. Unsubscribing auto-sync timer cancels any pending retry timer
+    unload_cancel = MagicMock()
+    coord._auto_retry_unsub = unload_cancel
+    with patch("kmd_easy_energy.coordinator.async_track_time_change", return_value=MagicMock()), patch(
+        "kmd_easy_energy.coordinator.async_call_later", return_value=MagicMock()
+    ):
+        unsub = coord.async_start_auto_sync()
+    unsub()
+    unload_cancel.assert_called_once()
+    assert coord._auto_retry_unsub is None

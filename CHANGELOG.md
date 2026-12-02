@@ -2,6 +2,14 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.7.3] - 2026-12-02
+
+### Rettet (E|Forsyning & automatisk synkronisering)
+- **E|Forsyning timeout-håndtering & automatisk genforsøg ([issue #109](https://github.com/DKAnord/fjernvarme-dk-ha/issues/109), tak til `@riisgaard`):**
+  - `EforsyningClient` bruger nu `45 s` HTTP-timeout (samme som Watts On og Webtools) i stedet for `20 s` og fanger nu også `TimeoutError` i alle API-kald, så langsomme morgensvar på valgfri kald (`afMaanedsvis`, `getberegnregnskab`) fejler blødt uden at vælte hele synkroniseringen, mens fejl på daglige aflæsninger bobler op med konkret endepunkt/fejltype i stedet for en tom `"Fejl: E|Forsyning-fejl"`.
+  - `KMDEasyEnergyCoordinator` viser nu fejltypen ved tomme undtagelser (`E|Forsyning-fejl (<Type>)`) og planlægger **ét automatisk genforsøg efter 15 minutter** ved forbigående fejl under automatisk synkronisering (springes over ved egentlige login-fejl og ryddes op ved manuel synkronisering eller genindlæsning).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.3`.
+
 ## [1.7.2] - 2026-12-02
 
 ### Rettet (Verdo Selvbetjening)

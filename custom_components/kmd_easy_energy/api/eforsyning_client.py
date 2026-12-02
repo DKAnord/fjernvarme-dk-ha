@@ -63,7 +63,7 @@ _LOGGER = logging.getLogger(__name__)
 
 EFORSYNING_BASE_URL = "https://eforsyning.dk/"
 _SETTINGS_PATH = "umbraco/dff/dffapi/GetVaerkSettings?forsyningid="
-_TIMEOUT = aiohttp.ClientTimeout(total=20)
+_TIMEOUT = aiohttp.ClientTimeout(total=45)
 _ID_CHARS = string.digits + string.ascii_uppercase
 # Values above this are treated as a missing decimal comma (seen in the wild).
 _TEMP_SANITY_MAX = 150.0
@@ -280,7 +280,7 @@ async def async_lookup_vaerk_settings(
                 data = await resp.json(content_type=None)
             except (ValueError, aiohttp.ContentTypeError) as err:
                 raise EforsyningError("E|Forsyning GetVaerkSettings: ugyldigt svar") from err
-    except aiohttp.ClientError as err:
+    except (aiohttp.ClientError, TimeoutError) as err:
         raise EforsyningError(f"E|Forsyning GetVaerkSettings: {type(err).__name__}") from err
 
     app_uri = str((data or {}).get("AppServerUri") or "").strip()
@@ -318,7 +318,7 @@ async def async_resolve_supplier_input(
                 raise EforsyningError(f"E|Forsyning portalopslag: HTTP {resp.status}")
             page_html = await resp.text()
             final_url = str(getattr(resp, "url", "") or url)
-    except aiohttp.ClientError as err:
+    except (aiohttp.ClientError, TimeoutError) as err:
         raise EforsyningError(f"E|Forsyning portalopslag: {type(err).__name__}") from err
 
     candidates = parse_umbraco_suppliers(page_html, page_url=final_url)
@@ -351,7 +351,7 @@ async def async_fetch_eforsyning_directory(
             if resp.status >= 400:
                 raise EforsyningError(f"E|Forsyning værksliste: HTTP {resp.status}")
             page_html = await resp.text()
-    except aiohttp.ClientError as err:
+    except (aiohttp.ClientError, TimeoutError) as err:
         raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from err
 
     directory = parse_eforsyning_directory(page_html)
@@ -1002,7 +1002,7 @@ class EforsyningClient:
                     return await resp.json(content_type=None)
                 except (ValueError, aiohttp.ContentTypeError) as err:
                     raise EforsyningError(f"E|Forsyning {what or 'API'}: ugyldigt svar") from err
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             raise EforsyningError(f"E|Forsyning {what or 'API'}: {type(err).__name__}") from err
 
     def _api_url(self, path: str) -> str:
@@ -1227,6 +1227,7 @@ class EforsyningClient:
         readings: list[dict[str, Any]] = []
         fetched: list[int] = []
         monthly_temps: dict[str, dict[str, Any]] = {"monthly": {}, "annual": {}}
+        last_daily_err: EforsyningError | None = None
         for year in years:
             try:
                 raw = await self.async_get_daily(year)
@@ -1234,6 +1235,7 @@ class EforsyningClient:
                 raise
             except EforsyningError as err:
                 _LOGGER.debug("E|Forsyning year %s not available: %s", year, err)
+                last_daily_err = err
                 continue
             if not response_has_lines(raw):
                 continue
@@ -1254,6 +1256,8 @@ class EforsyningClient:
                         dst_yr.setdefault(kind, {}).update(m_map)
                 for yr_s, a_map in (mt.get("annual") or {}).items():
                     monthly_temps["annual"].setdefault(yr_s, {}).update(a_map)
+        if not fetched and last_daily_err is not None:
+            raise last_daily_err
         billing_summary: dict[str, Any] = {}
         try:
             raw_billing = await self.async_get_billing_summary()

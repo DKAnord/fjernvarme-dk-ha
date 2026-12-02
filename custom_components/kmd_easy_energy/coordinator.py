@@ -1005,6 +1005,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     backend: str = BACKEND_KMD
     started_auto_sync_signature: tuple[bool, int] | None = None
     _integration_version: str | None = None
+    _AUTO_SYNC_RETRY_DELAY: int = 900  # 15 minutes
+    _auto_retry_unsub: Callable[[], None] | None = None
 
     def __init__(
         self,
@@ -1043,6 +1045,14 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.backend: str = backend if backend in BACKENDS else BACKEND_KMD
         self.started_auto_sync_signature: tuple[bool, int] | None = None
         self.registered_entity_capabilities: frozenset[str] | None = None
+        self._auto_retry_unsub: Callable[[], None] | None = None
+
+    @callback
+    def _cancel_auto_retry(self) -> None:
+        unsub = self._auto_retry_unsub
+        self._auto_retry_unsub = None
+        if unsub is not None:
+            unsub()
 
     def _make_client(
         self,
@@ -3033,7 +3043,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except EforsyningLoginError as err:
             raise KMDLoginError(str(err)) from err
         except Exception as err:  # noqa: BLE001
-            raise RuntimeError(str(err)[:160] or "E|Forsyning-fejl") from err
+            raise RuntimeError(
+                str(err)[:160] or f"E|Forsyning-fejl ({type(err).__name__})"
+            ) from err
         finally:
             client.discard_credentials()
         apply_eforsyning_data(state, fetched, today)
@@ -3368,8 +3380,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_run_eforsyning_sync(self, automatic: bool = False) -> None:
         await self._async_run_backend_sync(automatic)
 
-    async def _async_run_backend_sync(self, automatic: bool = False) -> None:
+    async def _async_run_backend_sync(
+        self, automatic: bool = False, *, retry: bool = False
+    ) -> None:
         """Run one E|Forsyning / Watts On / Webtools / Verdo password sync."""
+        self._cancel_auto_retry()
         source = self.data_source
         try:
             self._push_sync_ui("fetching_data", f"Henter data fra {source}…")
@@ -3383,21 +3398,47 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.async_sync_eforsyning()
             self._push_sync_ui("idle", "")
         except Exception as err:  # noqa: BLE001
+            detail = str(err)[:220] or type(err).__name__
             _LOGGER.warning(
-                "%s %s sync failed: %s", source, "automatic" if automatic else "manual", err
+                "%s %s sync failed: %s", source, "automatic" if automatic else "manual", detail
             )
-            self._push_sync_ui("error", f"Fejl: {str(err)[:220]}")
+            if (
+                automatic
+                and not retry
+                and not isinstance(err, KMDLoginError)
+                and self.auto_sync_enabled
+            ):
+                @callback
+                def _retry(_now: datetime) -> None:
+                    self._auto_retry_unsub = None
+                    self.hass.async_create_task(
+                        self.async_start_sync(automatic=True, retry=True)
+                    )
 
-    async def async_start_sync(self, automatic: bool = False) -> None:
+                self._auto_retry_unsub = async_call_later(
+                    self.hass, self._AUTO_SYNC_RETRY_DELAY, _retry
+                )
+                self._push_sync_ui(
+                    "error",
+                    f"Fejl: {detail[:185]} — prøver igen om 15 min.",
+                )
+            else:
+                self._push_sync_ui("error", f"Fejl: {detail}")
+
+    async def async_start_sync(
+        self, automatic: bool = False, *, retry: bool = False
+    ) -> None:
         """Backend-independent "Synkroniser" (card, button, ``sync`` service)."""
         if self.uses_mitid:
             await self.async_start_mitid_sync()
             return
+        if not automatic:
+            self._cancel_auto_retry()
         if self._sync_task and not self._sync_task.done():
             _LOGGER.info("Sync already running")
             return
         self._sync_task = self.hass.async_create_task(
-            self._async_run_backend_sync(automatic)
+            self._async_run_backend_sync(automatic, retry=retry)
         )
 
     def needs_eforsyning_billing_backfill(self) -> bool:
@@ -3444,6 +3485,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             unsub_daily()
             if unsub_start:
                 unsub_start()
+            self._cancel_auto_retry()
 
         return _unsub
 

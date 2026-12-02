@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet (KMD Easy Energy / Min Forsyning 2)
+- **Begræns `m³`/`°C`-timeopslag til dags dato frem for månedens slutning ([issue #114](https://github.com/DKAnord/fjernvarme-dk-ha/issues/114), tak til `@Klokke3300`):** `KMDEasyEnergyCoordinator._async_fetch_from_kmd()` begrænser nu `ZoomLevel=3`-timehentning for `m³` og `°C` til dags dato (+1 dag ekskl.) i stedet for månedens sidste dag + 1 (f.eks. `2027-01-01` i december), så synkronisering i starten af måneden ikke forespørger fremtidige dage eller udløser unødige dag-for-dag-fallbackkald.
+
 ## [1.7.5] - 2026-12-02
 
 ### Bekræftet

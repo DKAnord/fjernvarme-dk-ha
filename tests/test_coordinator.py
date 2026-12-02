@@ -1857,3 +1857,63 @@ async def test_kmd_daily_500_still_fails_when_monthly_also_failed(tmp_path: Path
         with pytest.raises(RuntimeError) as exc:
             await coord._async_fetch_from_kmd({})
     assert "HTTP 500 på /api/consumption/consumptionTimeSeries" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_kmd_m3_and_temp_hourly_fetch_caps_end_date_at_today(tmp_path: Path) -> None:
+    coord, *_ = make_coordinator(
+        tmp_path,
+        utility="Halsnæs Forsyning",
+        utility_id="halsnaes-forsyning",
+        portal_url="https://hnf.dk/selvbetjening/",
+    )
+    kwh_unit = {"Id": "u-kwh", "Name": "kWH", "Description": "kWh", "Decimals": 0, "Order": 1}
+    m3_unit = {"Id": "u-m3", "Name": "M3", "Description": "m3", "Decimals": 2, "Order": 2}
+    temp_unit = {"Id": "u-temp", "Name": "°C", "Description": "°C", "Decimals": 1, "Order": 3}
+
+    fake_client = MagicMock()
+    fake_client.discover_accounts = AsyncMock(
+        return_value=[
+            {
+                "customer": {"CustomerId": "c1", "CustomerNumber": "cn1"},
+                "customer_index": 1,
+                "customer_id": "c1",
+                "customer_number": "cn1",
+                "meters": [
+                    {
+                        "InstallationId": "inst1",
+                        "MeasurementPointId": "mp1",
+                        "ConsumptionType": 5,
+                        "Units": [kwh_unit, m3_unit, temp_unit],
+                    }
+                ],
+            }
+        ]
+    )
+    fake_client.set_customer = MagicMock()
+    fake_client.get_consumption_timeseries = AsyncMock(return_value={"Series": []})
+
+    hourly_calls: list[tuple[str, object, object]] = []
+
+    async def fake_hourly(inst, mp, unit, d_from, d_to):
+        hourly_calls.append((unit["Name"], d_from, d_to))
+        return []
+
+    fake_client.get_hourly_with_fallback = AsyncMock(side_effect=fake_hourly)
+    fake_client.get_current_settlement_period = AsyncMock(return_value={})
+    fake_client.get_balance = AsyncMock(return_value={})
+    fake_client.get_balance_statement = AsyncMock(return_value=[])
+
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    coord.client = fake_client
+    coord._async_update_weather = AsyncMock()
+    fixed_now = dt.datetime(2026, 12, 2, 12, 0, tzinfo=ZoneInfo("Europe/Copenhagen"))
+    with patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now):
+        await coord._async_fetch_from_kmd({})
+
+    assert ("M3", dt.datetime(2026, 12, 1), dt.datetime(2026, 12, 3)) in hourly_calls
+    assert ("°C", dt.datetime(2026, 12, 1), dt.datetime(2026, 12, 3)) in hourly_calls
+    assert ("M3", dt.datetime(2026, 12, 1), dt.datetime(2027, 1, 1)) not in hourly_calls
+    assert ("°C", dt.datetime(2026, 12, 1), dt.datetime(2027, 1, 1)) not in hourly_calls

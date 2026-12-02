@@ -2883,11 +2883,23 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     else:
                         state.pop("hourly", None)
 
+            cph_today = copenhagen_today(now_local)
+            start_mo = datetime(yr, mo, 1)
+            month_hourly_end = max(
+                start_mo + timedelta(days=1),
+                min(
+                    datetime(yr, mo, last_dom) + timedelta(days=1),
+                    datetime(cph_today.year, cph_today.month, cph_today.day) + timedelta(days=1),
+                ),
+            )
             if m3_unit:
-                start_mo = datetime(yr, mo, 1)
                 try:
                     m3_series = await self.client.get_hourly_with_fallback(
-                        mp["InstallationId"], mp["MeasurementPointId"], m3_unit, start_mo, datetime(yr, mo, last_dom) + timedelta(days=1)
+                        mp["InstallationId"],
+                        mp["MeasurementPointId"],
+                        m3_unit,
+                        start_mo,
+                        month_hourly_end,
                     )
                     state["hourly_m3"] = merge_hourly_points(
                         state.get("hourly_m3") or [],
@@ -2900,10 +2912,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.warning("Optional KMD hourly (m3) fetch failed: %s", err)
             if temp_unit:
-                start_mo = datetime(yr, mo, 1)
                 try:
                     state["hourly_temp"] = await self.client.get_hourly_with_fallback(
-                        mp["InstallationId"], mp["MeasurementPointId"], temp_unit, start_mo, datetime(yr, mo, last_dom) + timedelta(days=1)
+                        mp["InstallationId"],
+                        mp["MeasurementPointId"],
+                        temp_unit,
+                        start_mo,
+                        month_hourly_end,
                     )
                 except aiohttp.ClientResponseError as err:
                     if err.status in (401, 403):

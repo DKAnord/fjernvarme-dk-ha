@@ -2,12 +2,17 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.7.5] - 2026-12-02
+
+### Bekræftet
+- **Kjellerup Fjernvarme bekræftet live ([issue #107](https://github.com/DKAnord/fjernvarme-dk-ha/issues/107), tak til `@tbundgaaard`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`kjellerup-fjernvarme`, `https://eforsyning.dk/kjellerupfjernvarme-varme/`, verificeret live med `kWh`, `m³` og `°C` samt officielle 2026/2027-takster).
+- **Lolland Forsyning bekræftet live ([issue #112](https://github.com/DKAnord/fjernvarme-dk-ha/issues/112), tak til `@graenge`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** KMD Min Forsyning 2-værk (`lolland-forsyning`, `https://lollandforsyning.dk/kunde/varme/`, verificeret live med lokalt MitID og `kWh`/`m³`-måling samt officielle 2026-takster — nu **60** live-bekræftede værker).
 
 ### Rettet (MitID QR & dashboard-kort)
 - **MitID QR-/engangskode-visning på dashboard-kort & tydeligere HA-notifikation ([issue #113](https://github.com/DKAnord/fjernvarme-dk-ha/issues/113), tak til `@helgedk`):**
   - `custom:kmd-easy-energy-card` viser nu altid den levende MitID QR-/engangskode-boks, også når synkroniseringsbjælken er skjult (`show_sync_bar: false`) og synkronisering startes via knappen **Synkroniser MitID** (`button.<værk>_sync`), og genopretter MitID WebSocket-abonnementet automatisk i `connectedCallback()` efter DOM-genmontering.
   - Home Assistant-notifikationen ved `qr_ready` oplyser nu eksplicit, at QR-koden vises på dashboard-kortet **Dansk Fjernvarme: Dashboard** (ikke på enheds-/integrationssiden).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.5`.
 
 ## [1.7.4] - 2026-12-02
 

@@ -800,6 +800,11 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert skive["tier"] == "confirmed"
     assert skive["eforsyning_supplier_id"] == "4FB83773-7F5D-41A3-B267-2963FC4A75FE"
     assert skive["portal_url"] == "https://eforsyning.dk/skivefjernvarme/"
+    kjellerup = by_id["kjellerup-fjernvarme"]
+    assert kjellerup["status"] == "confirmed"
+    assert kjellerup["tier"] == "confirmed"
+    assert kjellerup["eforsyning_supplier_id"] == "07026EBC-5635-4A70-B381-34BB896ACEDD"
+    assert kjellerup["portal_url"] == "https://eforsyning.dk/kjellerupfjernvarme-varme/"
     gladsaxe = by_id["gladsaxe-fjernvarme"]
     assert gladsaxe["status"] == "confirmed"
     assert gladsaxe["tier"] == "confirmed"
@@ -838,6 +843,10 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert galten["backend"] == "kmd"
     assert galten["status"] == "confirmed"
     assert galten["tier"] == "confirmed"
+    lolland = by_id["lolland-forsyning"]
+    assert lolland["backend"] == "kmd"
+    assert lolland["status"] == "confirmed"
+    assert lolland["tier"] == "confirmed"
     for uid in eforsyning:
         u = by_id[uid]
         assert is_uuid(u["eforsyning_supplier_id"]), uid

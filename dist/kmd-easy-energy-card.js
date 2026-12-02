@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.7.4";
+  const VER = "1.7.5";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -89,7 +89,7 @@
     { id: "frederiksberg-forsyning", name: "Frederiksberg Forsyning", city: "Frederiksberg", url: "https://webtools.frb-forsyning.dk/", status: "pending_test", backend: "webtools" },
     { id: "silkeborg-forsyning", name: "Silkeborg Forsyning", city: "Silkeborg", url: "https://www.silkeborgforsyning.dk/selvbetjening/", status: "confirmed" },
     { id: "bronderslev-forsyning", name: "Brønderslev Forsyning", city: "Brønderslev", url: "https://www.bronderslevforsyning.dk/", status: "confirmed" },
-    { id: "lolland-forsyning", name: "Lolland Forsyning", city: "Nakskov / Lolland", url: "https://lollandforsyning.dk/kunde/varme/", status: "pending_test" },
+    { id: "lolland-forsyning", name: "Lolland Forsyning", city: "Nakskov / Lolland", url: "https://lollandforsyning.dk/kunde/varme/", status: "confirmed" },
     { id: "halsnaes-forsyning", name: "Halsnæs Forsyning", city: "Frederiksværk / Halsnæs", url: "https://hnf.dk/selvbetjening/", status: "confirmed" },
     { id: "kerteminde-forsyning", name: "Kerteminde Forsyning", city: "Kerteminde", url: "https://www.kertemindeforsyning.dk/minforsyning-forbrugsapp", status: "pending_test" },
     { id: "nyborg-forsyning", name: "Nyborg Forsyning & Service", city: "Nyborg", url: "https://minforsyning-2.kmd.dk/?plant=120&utility=0&plus=True", status: "confirmed" },
@@ -137,6 +137,7 @@
     { id: "lokken-varmevaerk", name: "Løkken Varmeværk A.m.b.a.", city: "Løkken", url: "https://eforsyning.dk/lokken/", status: "confirmed", backend: "eforsyning" },
     { id: "trustrup-lyngby-varmevaerk", name: "Trustrup-Lyngby Varmeværk A.m.b.a.", city: "Trustrup", url: "https://eforsyning.dk/tlv-varme/", status: "confirmed", backend: "eforsyning" },
     { id: "skive-fjernvarme", name: "Skive Fjernvarme", city: "Skive", url: "https://eforsyning.dk/skivefjernvarme/", status: "confirmed", backend: "eforsyning" },
+    { id: "kjellerup-fjernvarme", name: "Kjellerup Fjernvarme", city: "Kjellerup", url: "https://eforsyning.dk/kjellerupfjernvarme-varme/", status: "confirmed", backend: "eforsyning" },
     { id: "hjorring-varmeforsyning", name: "Hjørring Varmeforsyning", city: "Hjørring", url: "https://eforsyning.dk/hjvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "aalborg-forsyning", name: "Aalborg Forsyning", city: "Aalborg", url: "https://aalborgforsyning.dk/services/forbrug/watts-on/", status: "confirmed", backend: "wattson" },
     { id: "fjernvarme-fyn", name: "Fjernvarme Fyn", city: "Odense / Fyn", url: "https://www.fjernvarmefyn.dk/spar-paa-energien/overblik/watts-on-app/", status: "confirmed", backend: "wattson" },

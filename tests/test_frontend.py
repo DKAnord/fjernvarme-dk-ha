@@ -23,7 +23,7 @@ def test_card_uses_event_and_service() -> None:
     assert "start_mitid_sync" not in js
     assert "mitid_otp_code" not in js
     assert "mitid_qr_svg" not in js
-    assert 'VER = "1.7.4"' in js
+    assert 'VER = "1.7.5"' in js
     assert "data-kmd-card-version" in js
     # Must not guess button.<utility_id>_sync as the only path
     assert "button.${activeUtilId" not in js
@@ -109,6 +109,7 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "fors-roskilde", name: "Fors A/S (Roskilde)", city: "Roskilde / Holbæk", url: "https://www.fors.dk/login/", status: "confirmed"' in js
     assert 'id: "halsnaes-forsyning", name: "Halsnæs Forsyning", city: "Frederiksværk / Halsnæs", url: "https://hnf.dk/selvbetjening/", status: "confirmed"' in js
     assert 'id: "envafors", name: "Envafors / SK Forsyning", city: "Slagelse / Korsør", url: "https://www.envafors.dk/slagelse/selvbetjening/min-side", status: "confirmed"' in js
+    assert 'id: "lolland-forsyning", name: "Lolland Forsyning", city: "Nakskov / Lolland", url: "https://lollandforsyning.dk/kunde/varme/", status: "confirmed"' in js
     assert 'id: "vestforbraending"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "spjald-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "odder-forsyning"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
@@ -141,6 +142,7 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "lokken-varmevaerk"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "trustrup-lyngby-varmevaerk"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "skive-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
+    assert 'id: "kjellerup-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "verdo-randers"' in js and 'backend: "verdo"' in js
     assert 'id: "verdo-herning"' in js and 'backend: "verdo"' in js
     assert 'id: "fjernvarme-fyn"' in js

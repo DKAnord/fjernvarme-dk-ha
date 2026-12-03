@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 88
+    assert len(utilities) == 89
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 88
-    assert len({u["id"] for u in utilities}) == 88
+    assert len(with_tariffs) == len(utilities) == 89
+    assert len({u["id"] for u in utilities}) == 89
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 17, "eforsyning": 64, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {"kmd": 17, "eforsyning": 65, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3076,3 +3076,67 @@ def test_skive_fjernvarme_confirmed_2026_and_2027_tariffs() -> None:
     assert s_27.suggested_fixed_fee_dkk_per_year == 625.0
     assert s_27.motivation_bonus_pct_per_k == 2.0
     assert s_27.motivation_penalty_pct_per_k == 1.0
+
+
+def test_svogerslev_fjernvarme_confirmed_2026_2027_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    svogerslev = by_id["svogerslev-fjernvarme"]
+    assert svogerslev["status"] == "confirmed"
+    assert svogerslev["tier"] == "confirmed"
+    assert svogerslev["eforsyning_supplier_id"] == "AF8EC598-4CCC-426D-BC1E-6471908DCDB2"
+    assert svogerslev["portal_url"] == "https://eforsyning.dk/svogerslevfjernvarme/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "af8ec598-4ccc-426d-bc1e-6471908dcdb2",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "svogerslev-fjernvarme"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/svogerslevfjernvarme",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "svogerslev-fjernvarme"
+
+    by_alias = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://www.svogerslevfjernvarme.dk/eforsyning/",
+        },
+        utilities,
+    )
+    assert by_alias is not None and by_alias["id"] == "svogerslev-fjernvarme"
+
+    r_26 = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://www.svogerslevfjernvarme.dk/eforsyning/",
+            },
+        ),
+        today=date(2026, 12, 3),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "svogerslev-fjernvarme"
+    assert r_26.price_dkk_per_kwh == 0.75
+    assert r_26.fixed_fee_dkk_per_m2_year is None
+    assert r_26.suggested_fixed_fee_dkk_per_year == 4812.5
+
+    r_27 = resolve_tariff(
+        _entry(data={"utility_id": "svogerslev-fjernvarme"}),
+        today=date(2027, 2, 1),
+        utilities=utilities,
+    )
+    assert r_27.price_dkk_per_kwh == 0.78125
+    assert r_27.fixed_fee_dkk_per_m2_year is None
+    assert r_27.suggested_fixed_fee_dkk_per_year == 5125.0

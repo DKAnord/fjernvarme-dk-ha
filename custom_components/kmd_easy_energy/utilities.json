@@ -2165,6 +2165,46 @@
       ]
     },
     {
+      "id": "svogerslev-fjernvarme",
+      "name": "Svogerslev Fjernvarme A.m.b.a",
+      "city": "Svogerslev / Roskilde",
+      "portal_url": "https://eforsyning.dk/svogerslevfjernvarme/",
+      "portal_aliases": [
+        "https://www.svogerslevfjernvarme.dk/eforsyning/",
+        "https://svogerslevfjernvarme.dk/eforsyning/"
+      ],
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "AF8EC598-4CCC-426D-BC1E-6471908DCDB2",
+      "latitude": 55.635,
+      "longitude": 12.015,
+      "notes": "E|Forsyning (bekræftet live via issue #115 af @dyrlund — kWh og m³, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/svogerslev2/) bekræftet live via eforsyning.dk/svogerslevfjernvarme/; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblade 2026 & 2027 (inkl. moms): forbrugspris 0,750 kr./kWh (750,00 kr./MWh) i 2026 og 0,78125 kr./kWh (781,25 kr./MWh) pr. 01.01.2027; andelshaverbidrag (Takst 4, standard) 4.812,50 kr./år (2026) / 5.125,00 kr./år (2027) (ekstra måler: Takst 6 1.218,75 / 1.243,75 kr./år). Ikke-andelshavere (forbrugere) betaler i stedet effektbidrag 28,25 kr./m²/år (2026) / 30,63 kr./m²/år (2027) + abonnementsbidrag 1.218,75 / 1.243,75 kr./år (kan angives i ⚙️). Incitamentsbidrag på årsafkøling (ΔT): 40 − årsafkøling i % af kWh-prisen (±1 %/°C omkring 40 °C ΔT).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.75,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": null,
+          "fixed_fee_dkk_per_year": 4812.5,
+          "source": "https://www.svogerslevfjernvarme.dk/p/Svogerslev%20Fjernvarme/Filer/Priser/Priser-2026.pdf",
+          "source_note": "Priser 2026 (Svogerslev Fjernvarme A.m.b.a., uændret fra 01-01-2025, inkl. moms): Forbrug 600,00 kr./MWh ekskl. / 750,00 kr./MWh inkl. moms (0,750 kr./kWh). Andelshaverbidrag (Takst 4, standard): 3.850,00 ekskl. / 4.812,50 kr./år inkl. moms (+ Takst 6 1.218,75 kr./år pr. ekstra måler). Ikke-andelshavere (forbrugere) betaler Takst 5 effektbidrag 22,60 ekskl. / 28,25 kr./m²/år inkl. moms + Takst 6 abonnementsbidrag 975,00 ekskl. / 1.218,75 kr./år inkl. moms. Incitamentsbidrag for afkøling (ΔT): tillæg/fradrag i % = 40 − årsafkøling (eks. 45 °C → -5 % rabat, 35 °C → +5 % tillæg)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.78125,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": null,
+          "fixed_fee_dkk_per_year": 5125.0,
+          "source": "https://www.svogerslevfjernvarme.dk/p/Svogerslev%20Fjernvarme/Filer/Priser/Priser-2027.pdf",
+          "source_note": "Priser 2027 (Svogerslev Fjernvarme A.m.b.a., gældende pr. 01-01-2027, inkl. moms): Forbrug 625,00 kr./MWh ekskl. / 781,25 kr./MWh inkl. moms (0,78125 kr./kWh). Andelshaverbidrag (Takst 4, standard): 4.100,00 ekskl. / 5.125,00 kr./år inkl. moms (+ Takst 6 1.243,75 kr./år pr. ekstra måler). Ikke-andelshavere (forbrugere) betaler Takst 5 effektbidrag 24,50 ekskl. / 30,63 kr./m²/år inkl. moms + Takst 6 abonnementsbidrag 995,00 ekskl. / 1.243,75 kr./år inkl. moms. Incitamentsbidrag for afkøling (ΔT): tillæg/fradrag i % = 40 − årsafkøling."
+        }
+      ]
+    },
+    {
       "id": "aalestrup-norager-energi",
       "name": "Aalestrup-Nørager Energi a.m.b.a.",
       "city": "Aalestrup / Nørager",
@@ -3678,5 +3718,5 @@
       ]
     }
   ],
-  "last_updated": "2026-12-02"
+  "last_updated": "2026-12-03"
 }

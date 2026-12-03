@@ -2,7 +2,10 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.7.6] - 2026-12-03
+
+### Tilføjet & Bekræftet (E|Forsyning)
+- **Svogerslev Fjernvarme A.m.b.a tilføjet og bekræftet live + 2026/2027-takster ([issue #115](https://github.com/DKAnord/fjernvarme-dk-ha/issues/115), tak til `@dyrlund`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`svogerslev-fjernvarme`, `forsyningId: AF8EC598-4CCC-426D-BC1E-6471908DCDB2`, `https://eforsyning.dk/svogerslevfjernvarme/`, automatisk opgradering fra `eforsyning-custom` inkl. portal-alias `svogerslevfjernvarme.dk/eforsyning/` — nu **61** live-bekræftede værker og **89/89** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026/2027-takster inkl. moms (`0,750 kr./kWh` / `750,00 kr./MWh` og andelshaverbidrag `4.812,50 kr./år` i 2026; `0,78125 kr./kWh` / `781,25 kr./MWh` og `5.125,00 kr./år` fra `2027-01-01`; ikke-andelshavere kan angive effektbidrag + abonnementsbidrag i ⚙️).
 
 ### Rettet (Verdo Selvbetjening)
 - **Verdo kontraktvalg i portalsession før grafopslag & nul-værdi-sikring ([issue #108](https://github.com/DKAnord/fjernvarme-dk-ha/issues/108), tak til `@ThomasOlsson`):**
@@ -12,6 +15,7 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 
 ### Rettet (KMD Easy Energy / Min Forsyning 2)
 - **Begræns `m³`/`°C`-timeopslag til dags dato frem for månedens slutning ([issue #114](https://github.com/DKAnord/fjernvarme-dk-ha/issues/114), tak til `@Klokke3300`):** `KMDEasyEnergyCoordinator._async_fetch_from_kmd()` begrænser nu `ZoomLevel=3`-timehentning for `m³` og `°C` til dags dato (+1 dag ekskl.) i stedet for månedens sidste dag + 1 (f.eks. `2027-01-01` i december), så synkronisering i starten af måneden ikke forespørger fremtidige dage eller udløser unødige dag-for-dag-fallbackkald.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.6`.
 
 ## [1.7.5] - 2026-12-02
 

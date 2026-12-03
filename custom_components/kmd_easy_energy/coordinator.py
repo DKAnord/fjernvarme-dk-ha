@@ -3416,23 +3416,26 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today = copenhagen_today()
         first_sync = not (state.get("daily_kwh_history") or {})
         cached_hourly_days = self._cached_verdo_hourly_days(state)
-        client = self._make_verdo_client()
-        try:
-            fetched = await self.hass.async_add_executor_job(
-                lambda: client.fetch(
+
+        def _run() -> dict[str, Any]:
+            client = self._make_verdo_client()
+            try:
+                return client.fetch(
                     today,
                     first_sync=first_sync,
                     cached_hourly_days=cached_hourly_days,
                 )
-            )
+            finally:
+                client.discard_credentials()
+
+        try:
+            fetched = await self.hass.async_add_executor_job(_run)
         except VerdoLoginError as err:
             raise KMDLoginError(str(err)) from err
         except VerdoError as err:
             raise RuntimeError(str(err)[:160] or "Verdo-fejl") from err
         except Exception as err:  # noqa: BLE001
             raise RuntimeError(str(err)[:160] or "Verdo-fejl") from err
-        finally:
-            client.discard_credentials()
         await self._async_finish_verdo_fetch(state, fetched, today, before)
 
     async def async_sync_verdo_with_session(self, session: Any, user_token: str) -> None:

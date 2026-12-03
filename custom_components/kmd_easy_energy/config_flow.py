@@ -289,9 +289,9 @@ async def async_validate_verdo_password(
     hass: Any, portal_url: str, username: str, password: str
 ) -> list[dict[str, Any]]:
     """Log in once to Verdo Selvbetjening with email+password and return heat contracts."""
-    client = VerdoClient(portal_url, username, password)
 
     def _run() -> list[dict[str, Any]]:
+        client = VerdoClient(portal_url, username, password)
         try:
             client.login_password()
             return client.list_heat_contracts()

@@ -424,21 +424,43 @@ class _Resp:
 class UrllibSession:
     """Standard-library HTTP session compatible with BrowserClient."""
 
-    def __init__(self) -> None:
+    _DEFAULT_HEADERS: list[tuple[str, str]] = [
+        (
+            "User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        ),
+        ("Accept-Language", "da,en-US;q=0.9,en;q=0.8"),
+    ]
+
+    def __init__(
+        self,
+        *,
+        redirect_handler: urllib.request.HTTPRedirectHandler | None = None,
+    ) -> None:
         self.cj = http.cookiejar.CookieJar()
-        self.redirect_handler = _CaptureCodeRedirectHandler()
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(self.cj),
-            self.redirect_handler,
+        self.redirect_handler = (
+            redirect_handler
+            if redirect_handler is not None
+            else _CaptureCodeRedirectHandler()
         )
-        self.opener.addheaders = [
-            (
-                "User-Agent",
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            ),
-            ("Accept-Language", "da,en-US;q=0.9,en;q=0.8"),
-        ]
+        self._opener: urllib.request.OpenerDirector | None = None
+
+    @property
+    def opener(self) -> urllib.request.OpenerDirector:
+        """Lazily construct the urllib opener (avoids blocking SSL cert loading on event loop)."""
+        if self._opener is None:
+            op = urllib.request.build_opener(
+                urllib.request.HTTPCookieProcessor(self.cj),
+                self.redirect_handler,
+            )
+            op.addheaders = list(self._DEFAULT_HEADERS)
+            self._opener = op
+        return self._opener
+
+    @opener.setter
+    def opener(self, value: urllib.request.OpenerDirector | None) -> None:
+        self._opener = value
 
     def get_cookie(self, name: str, default: str = "") -> str:
         for c in self.cj:

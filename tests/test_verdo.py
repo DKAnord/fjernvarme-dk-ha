@@ -1414,3 +1414,124 @@ def test_verdo_fetch_allows_nodata_without_false_positive() -> None:
     fetched = client.fetch(TODAY, first_sync=False)
     assert fetched["daily_rows"] == []
     assert fetched["annual_energy"] == {}
+
+
+# ------------------------------------------------------------------ Lazy urllib/SSL opener & executor instantiation (#108)
+
+
+def test_urllib_and_verdo_session_build_opener_lazily() -> None:
+    import urllib.request
+
+    from kmd_easy_energy.api.kmd_mitid_auth import UrllibSession
+    from kmd_easy_energy.api.verdo_client import VerdoSession, _VerdoRedirectHandler
+
+    fake_opener = MagicMock()
+    with patch("urllib.request.build_opener", return_value=fake_opener) as build_mock:
+        u_sess = UrllibSession()
+        v_sess = VerdoSession()
+        VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS)
+        assert build_mock.call_count == 0
+        assert u_sess._opener is None
+        assert v_sess._opener is None
+
+        opener_first = v_sess.opener
+        opener_second = v_sess.opener
+        assert opener_first is fake_opener
+        assert opener_second is fake_opener
+        assert build_mock.call_count == 1
+        handlers = build_mock.call_args.args
+        assert any(isinstance(h, _VerdoRedirectHandler) for h in handlers)
+        header_names = {k for k, _ in fake_opener.addheaders}
+        assert {"User-Agent", "Accept-Language"} <= header_names
+
+
+@pytest.mark.asyncio
+async def test_async_validate_verdo_password_instantiates_client_in_executor() -> None:
+    from kmd_easy_energy.config_flow import async_validate_verdo_password
+
+    in_executor = False
+    instantiated_in_executor: list[bool] = []
+    fake_client = MagicMock()
+    fake_client.list_heat_contracts.return_value = [{"cid": DEMO_CID, "contract": DEMO_CONTRACT}]
+
+    class _FakeHass:
+        async def async_add_executor_job(self, func, *args):
+            nonlocal in_executor
+            in_executor = True
+            try:
+                return func(*args)
+            finally:
+                in_executor = False
+
+    def _make_client(*args, **kwargs):  # noqa: ARG001
+        instantiated_in_executor.append(in_executor)
+        return fake_client
+
+    with patch("kmd_easy_energy.config_flow.VerdoClient", side_effect=_make_client):
+        contracts = await async_validate_verdo_password(_FakeHass(), PORTAL_URL, DEMO_EMAIL, DEMO_PASS)
+
+    assert instantiated_in_executor == [True]
+    assert contracts == [{"cid": DEMO_CID, "contract": DEMO_CONTRACT}]
+    fake_client.login_password.assert_called_once()
+    fake_client.list_heat_contracts.assert_called_once()
+    fake_client.discard_credentials.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_async_sync_verdo_instantiates_client_in_executor(tmp_path: Path) -> None:
+    from kmd_easy_energy.coordinator import KMDEasyEnergyCoordinator
+    from test_coordinator import FakeStore, make_coordinator
+
+    store = FakeStore({})
+    _, hass, entry, _ = make_coordinator(tmp_path, store=store)
+    entry.data = {
+        **entry.data,
+        CONF_BACKEND: BACKEND_VERDO,
+        CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+        CONF_UTILITY: "Verdo Varme (Herning)",
+        CONF_UTILITY_ID: "verdo-herning",
+        CONF_PORTAL_URL: PORTAL_URL,
+        CONF_VERDO_USERNAME: DEMO_EMAIL,
+        CONF_VERDO_PASSWORD: DEMO_PASS,
+    }
+    with patch("kmd_easy_energy.coordinator.store_for", return_value=store):
+        coord = KMDEasyEnergyCoordinator(hass, entry, PORTAL_URL)
+
+    in_executor = False
+    instantiated_in_executor: list[bool] = []
+
+    async def _fake_executor(func, *args):
+        nonlocal in_executor
+        in_executor = True
+        try:
+            return func(*args)
+        finally:
+            in_executor = False
+
+    hass.async_add_executor_job = _fake_executor
+
+    fake_client = MagicMock()
+    fake_client.fetch.return_value = {
+        "contract_meta": {"cid": DEMO_CID, "contract": DEMO_CONTRACT},
+        "annual_energy": {},
+        "monthly_energy": {},
+        "daily_rows": [],
+        "hourly_rows": [],
+        "annual_cooling": {},
+        "monthly_cooling": {},
+        "daily_cooling": {},
+    }
+
+    def _make_verdo_client(*args, **kwargs):  # noqa: ARG001
+        instantiated_in_executor.append(in_executor)
+        return fake_client
+
+    with (
+        patch.object(coord, "_make_verdo_client", side_effect=_make_verdo_client),
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY),
+    ):
+        await coord.async_sync_verdo()
+
+    assert instantiated_in_executor == [True]
+    fake_client.fetch.assert_called_once()
+    fake_client.discard_credentials.assert_called_once()

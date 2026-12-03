@@ -94,14 +94,7 @@ class VerdoSession(UrllibSession):
     """UrllibSession configured for Verdo + FoxIDs + Nets eID Broker redirects."""
 
     def __init__(self) -> None:
-        super().__init__()
-        self.redirect_handler = _VerdoRedirectHandler()
-        headers = list(self.opener.addheaders)
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(self.cj),
-            self.redirect_handler,
-        )
-        self.opener.addheaders = headers
+        super().__init__(redirect_handler=_VerdoRedirectHandler())
 
 
 def normalize_verdo_url(raw: str | None) -> str:

@@ -811,6 +811,11 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert svogerslev["tier"] == "confirmed"
     assert svogerslev["eforsyning_supplier_id"] == "AF8EC598-4CCC-426D-BC1E-6471908DCDB2"
     assert svogerslev["portal_url"] == "https://eforsyning.dk/svogerslevfjernvarme/"
+    vejle = by_id["vejle-fjernvarme"]
+    assert vejle["status"] == "confirmed"
+    assert vejle["tier"] == "confirmed"
+    assert vejle["eforsyning_supplier_id"] == "FDB50FD7-7260-4F99-B1FE-BC67AA85197E"
+    assert vejle["portal_url"] == "https://www.vejlefjernvarme.dk/eforsyning/"
     gladsaxe = by_id["gladsaxe-fjernvarme"]
     assert gladsaxe["status"] == "confirmed"
     assert gladsaxe["tier"] == "confirmed"

@@ -6,7 +6,7 @@
 Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Plug-and-Play dashboard-kort** (`custom:kmd-easy-energy-card`) til danske fjernvarmeværker på **KMD Easy Energy / Min Forsyning**, **E|Forsyning**, **Verdo Selvbetjening**, **KMD EnergyKey / Webtools 3** og **Watts On** — direkte på Raspberry Pi, Home Assistant OS og Docker uden Chromium eller ekstern server.
 
 > [!NOTE]
-> Officielt tilgængelig i **HACS / Home Assistant Marketplace** (`v1.7.6` — se [`CHANGELOG.md`](CHANGELOG.md) for versionshistorik). **61 værker er bekræftet live**, **alle 89** forudfyldte værker har officielle 2026/2027-takster indbygget, og over **300+ E|Forsyning-værker** kan vælges direkte fra opsætningsguiden.
+> Officielt tilgængelig i **HACS / Home Assistant Marketplace** (`v1.7.6` — se [`CHANGELOG.md`](CHANGELOG.md) for versionshistorik). **62 værker er bekræftet live**, **alle 89** forudfyldte værker har officielle 2026/2027-takster indbygget, og over **300+ E|Forsyning-værker** kan vælges direkte fra opsætningsguiden.
 
 ---
 
@@ -58,7 +58,7 @@ Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Pl
 
 ## 🏭 Understøttede varmeværker
 
-### ✅ Bekræftet live (61 værker)
+### ✅ Bekræftet live (62 værker)
 
 | Værk | By | Platform | Portal |
 |---|---|---|---|
@@ -123,16 +123,17 @@ Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Pl
 | **Skive Fjernvarme** | Skive | E\|Forsyning | https://eforsyning.dk/skivefjernvarme/ |
 | **Kjellerup Fjernvarme** | Kjellerup | E\|Forsyning | https://eforsyning.dk/kjellerupfjernvarme-varme/ |
 | **Svogerslev Fjernvarme A.m.b.a** | Svogerslev / Roskilde | E\|Forsyning | https://eforsyning.dk/svogerslevfjernvarme/ |
+| **Vejle Fjernvarme** | Vejle | E\|Forsyning | https://www.vejlefjernvarme.dk/eforsyning/ |
 
 <details>
-<summary>Øvrige 28 forudfyldte værker (🧪 afventer 1. live-test) + 300+ E|Forsyning-værker</summary>
+<summary>Øvrige 27 forudfyldte værker (🧪 afventer 1. live-test) + 300+ E|Forsyning-værker</summary>
 
 Alle tilbagemeldinger på værker uden live-bekræftelse er meget velkomne — brug feedback-knappen på kortet eller opret et [GitHub-issue](https://github.com/DKAnord/fjernvarme-dk-ha/issues) (uden persondata):
 
 * **KMD Easy Energy / Min Forsyning (2):** Struer Energi, Kerteminde Forsyning *(samt Brugerdefineret URL)*.
 * **Verdo Selvbetjening (2):** Verdo Varme (Randers), Verdo Varme (Herning) *(MitID eller e-mail/adgangskode)*.
 * **KMD EnergyKey / Webtools 3 (1):** Frederiksberg Forsyning *(samt Brugerdefineret URL — `webtools-custom`)*
-* **E\|Forsyning (22 forudfyldte + 300+ i søgeoversigt):** Hjørring Varmeforsyning, Egedal Fjernvarme A/S, Fredericia Fjernvarme, Vejle Fjernvarme, Køge Fjernvarme, Avedøre Fjernvarme, Solrød Fjernvarme, Assens Fjernvarme, Ringkøbing Fjernvarme, Hvide Sande Fjernvarme, Kibæk Varmeværk, Ansager Varmeværk, Dianalund Fjernvarme, Nykøbing Sjælland Varmeværk, Næstved Fjernvarme, Svendborg Fjernvarme, Gentofte Fjernvarme, Rødovre Fjernvarme, Brøndby Fjernvarme, Tårnby Forsyning, Vordingborg Fjernvarme og Hobro Varmeværk. Derudover kan alle 300+ værker på `eforsyning.dk` vælges direkte via den indbyggede søgning eller portal-URL/slug.
+* **E\|Forsyning (21 forudfyldte + 300+ i søgeoversigt):** Hjørring Varmeforsyning, Egedal Fjernvarme A/S, Fredericia Fjernvarme, Køge Fjernvarme, Avedøre Fjernvarme, Solrød Fjernvarme, Assens Fjernvarme, Ringkøbing Fjernvarme, Hvide Sande Fjernvarme, Kibæk Varmeværk, Ansager Varmeværk, Dianalund Fjernvarme, Nykøbing Sjælland Varmeværk, Næstved Fjernvarme, Svendborg Fjernvarme, Gentofte Fjernvarme, Rødovre Fjernvarme, Brøndby Fjernvarme, Tårnby Forsyning, Vordingborg Fjernvarme og Hobro Varmeværk. Derudover kan alle 300+ værker på `eforsyning.dk` vælges direkte via den indbyggede søgning eller portal-URL/slug.
 * **Watts On (1):** Forsyning Helsingør *(Novafos er kun vand, og Hornbæk Fjernvarme er undtaget på Forsyning Helsingørs Watts On-løsning)*.
 
 </details>

@@ -139,6 +139,7 @@
     { id: "skive-fjernvarme", name: "Skive Fjernvarme", city: "Skive", url: "https://eforsyning.dk/skivefjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "kjellerup-fjernvarme", name: "Kjellerup Fjernvarme", city: "Kjellerup", url: "https://eforsyning.dk/kjellerupfjernvarme-varme/", status: "confirmed", backend: "eforsyning" },
     { id: "svogerslev-fjernvarme", name: "Svogerslev Fjernvarme A.m.b.a", city: "Svogerslev / Roskilde", url: "https://eforsyning.dk/svogerslevfjernvarme/", status: "confirmed", backend: "eforsyning" },
+    { id: "vejle-fjernvarme", name: "Vejle Fjernvarme", city: "Vejle", url: "https://www.vejlefjernvarme.dk/eforsyning/", status: "confirmed", backend: "eforsyning" },
     { id: "hjorring-varmeforsyning", name: "Hjørring Varmeforsyning", city: "Hjørring", url: "https://eforsyning.dk/hjvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "aalborg-forsyning", name: "Aalborg Forsyning", city: "Aalborg", url: "https://aalborgforsyning.dk/services/forbrug/watts-on/", status: "confirmed", backend: "wattson" },
     { id: "fjernvarme-fyn", name: "Fjernvarme Fyn", city: "Odense / Fyn", url: "https://www.fjernvarmefyn.dk/spar-paa-energien/overblik/watts-on-app/", status: "confirmed", backend: "wattson" },

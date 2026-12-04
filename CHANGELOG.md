@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Bekræftet
+- **Vejle Fjernvarme bekræftet live ([issue #109](https://github.com/DKAnord/fjernvarme-dk-ha/issues/109), tak til `@riisgaard`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`vejle-fjernvarme`, `https://www.vejlefjernvarme.dk/eforsyning/`, verificeret live med `kWh`, `m³` og `°C` samt automatisk synkronisering og officielle 2026-takster — nu **62** live-bekræftede værker).
+
 ## [1.7.6] - 2026-12-03
 
 ### Tilføjet & Bekræftet (E|Forsyning)

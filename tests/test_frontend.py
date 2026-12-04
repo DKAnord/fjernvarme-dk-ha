@@ -144,6 +144,7 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "skive-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "kjellerup-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "svogerslev-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
+    assert 'id: "vejle-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "verdo-randers"' in js and 'backend: "verdo"' in js
     assert 'id: "verdo-herning"' in js and 'backend: "verdo"' in js
     assert 'id: "fjernvarme-fyn"' in js

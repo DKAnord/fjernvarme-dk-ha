@@ -573,13 +573,13 @@
       "name": "Kerteminde Forsyning",
       "city": "Kerteminde",
       "portal_url": "https://www.kertemindeforsyning.dk/minforsyning-forbrugsapp",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "MitID",
       "backend": "kmd",
       "latitude": 55.45,
       "longitude": 10.659,
-      "notes": "KMD Min Forsyning 2 (OIDC discovery bekræftet live mod mf 0178000). Afventer 1. brugertest med MitID.",
+      "notes": "KMD Min Forsyning 2 (bekræftet live via issue #116 af @helgedk — MWh og m³, ingen direkte temperaturmåler; Pure-HA MitID med SRP + OIDC PKCE). OIDC discovery bekræftet live mod mf 0178000.",
       "tariffs": [
         {
           "year": 2026,
@@ -2201,6 +2201,71 @@
           "fixed_fee_dkk_per_year": 5125.0,
           "source": "https://www.svogerslevfjernvarme.dk/p/Svogerslev%20Fjernvarme/Filer/Priser/Priser-2027.pdf",
           "source_note": "Priser 2027 (Svogerslev Fjernvarme A.m.b.a., gældende pr. 01-01-2027, inkl. moms): Forbrug 625,00 kr./MWh ekskl. / 781,25 kr./MWh inkl. moms (0,78125 kr./kWh). Andelshaverbidrag (Takst 4, standard): 4.100,00 ekskl. / 5.125,00 kr./år inkl. moms (+ Takst 6 1.243,75 kr./år pr. ekstra måler). Ikke-andelshavere (forbrugere) betaler Takst 5 effektbidrag 24,50 ekskl. / 30,63 kr./m²/år inkl. moms + Takst 6 abonnementsbidrag 995,00 ekskl. / 1.243,75 kr./år inkl. moms. Incitamentsbidrag for afkøling (ΔT): tillæg/fradrag i % = 40 − årsafkøling."
+        }
+      ]
+    },
+    {
+      "id": "hinnerup-fjernvarme",
+      "name": "Hinnerup Fjernvarme",
+      "city": "Hinnerup",
+      "portal_url": "https://eforsyning.dk/hinnerupfjernvarme/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "10340F7C-C2B6-4009-BFFD-135C92EDC28A",
+      "latitude": 56.265,
+      "longitude": 10.064,
+      "notes": "E|Forsyning (bekræftet live via issue #117 af @ExcaliburDk — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/hinnerup/) bekræftet live via eforsyning.dk/hinnerupfjernvarme/; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Tarifblad 2026 (inkl. moms): forbrugspris 0,52875 kr./kWh (528,75 kr./MWh), BBR-boligareal 26,25 kr./m²/år (erhverv 23,75 kr./m²/år), målerleje 343,75 kr./år for standard 1,5 m³-måler (718,75 kr./år for 2,5–5,0 m³; 1.218,75 kr./år for 6–10 m³; 1.906,25 kr./år for ≥15 m³ — kan justeres i ⚙️). Motivationstarif: ±2 %/°C udenfor neutralområdet 30–37 °C ved fremløb ≥ 65 °C (+0,5 °C på begge grænser pr. 1 °C under 65 °C fremløb).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.52875,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 26.25,
+          "fixed_fee_dkk_per_year": 343.75,
+          "bonus_temp": 30.0,
+          "penalty_temp": 37.0,
+          "motivation_pct_per_k": 2.0,
+          "source": "https://www.hinnerupfjernvarme.dk/p/Hinnerup%20Fjernvarme/HFV-Tarifblad-2026(1).pdf",
+          "source_note": "Tarifblad 2026 (Hinnerup Fjernvarme A.m.b.a., gældende 01-01-2026 til 31-12-2026, inkl. 25 % moms): Variabelt bidrag 423,00 ekskl. / 528,75 kr./MWh inkl. moms (0,52875 kr./kWh). Fast bidrag BBR-boligareal: 21,00 ekskl. / 26,25 kr./m²/år inkl. moms (erhverv 23,75 kr./m²/år). Målerleje pr. år: 1,5 m³-måler (standard bolig) 275,00 ekskl. / 343,75 kr./år inkl. moms; 2,5–5,0 m³-måler 575,00 ekskl. / 718,75 kr./år; 6–10 m³ 1.218,75 kr./år; ≥15 m³ 1.906,25 kr./år. Motivationstarif: ved fremløb ≥ 65 °C gives -2 %/°C under 30 °C retur og +2 %/°C over 37 °C retur (ved fremløb < 65 °C hæves begge grænser med 0,5 °C pr. °C lavere fremløb)."
+        }
+      ]
+    },
+    {
+      "id": "logten-skodstrup-fjernvarmevaerk",
+      "name": "Løgten-Skødstrup Fjernvarmeværk A.m.b.a",
+      "city": "Løgten / Skødstrup",
+      "portal_url": "https://eforsyning.dk/loegtenvarme/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "159C8291-DC56-4400-B1C5-55E766DB05D6",
+      "latitude": 56.265,
+      "longitude": 10.312,
+      "notes": "E|Forsyning (bekræftet live via issue #120 af @chpetersen — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/loegtenskoedstrup/) bekræftet live via eforsyning.dk/loegtenvarme/; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblade 2026 & 2027 (inkl. moms): forbrugsbidrag 0,7875 kr./kWh (787,50 kr./MWh) i 2026 og 0,815 kr./kWh (815,00 kr./MWh) pr. 01.01.2027; effektbidrag BBR 15,00 kr./m²/år (2026) / 21,25 kr./m²/år (2027); årligt målerabonnement (1½–3 m³ standard) 893,75 kr./år (2026) / 937,50 kr./år (2027) (større målere kan angives i ⚙️). Afkølingstillæg (kun straf): +1 % af den totale kWh-pris pr. °C under 30 °C årlig gennemsnitlig afkøling (ΔT).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.7875,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 15.0,
+          "fixed_fee_dkk_per_year": 893.75,
+          "source": "https://ls-forsyning.dk/p/L%C3%B8gten-Sk%C3%B8dstrup%20Forsyning/Varme/Priser/Takstblad-2026.pdf",
+          "source_note": "Takstblad 2026 (Løgten-Skødstrup Fjernvarmeværk A.m.b.a., gældende fra 01-01-2026, inkl. 25 % moms): Forbrugsbidrag 630,00 ekskl. / 787,50 kr./MWh inkl. moms (0,7875 kr./kWh). Effektbidrag efter BBR-areal: 12,00 ekskl. / 15,00 kr./m²/år inkl. moms. Årligt abonnement pr. måler (1½–3 m³, standard): 715,00 ekskl. / 893,75 kr./år inkl. moms (3½–6 m³: 2.200 kr.; 6½–20 m³: 2.750 kr.; 20½–60 m³: 3.437,50 kr.). Manglende afkøling: +1 % af den totale kWh-pris pr. manglende grad ved årlig gennemsnitlig afkøling (ΔT) under 30 °C (kun tillæg, ingen bonus)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.815,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 21.25,
+          "fixed_fee_dkk_per_year": 937.5,
+          "source": "https://ls-forsyning.dk/p/L%C3%B8gten-Sk%C3%B8dstrup%20Forsyning/Varme/Priser/Takstblad-L%C3%B8gten-Sk%C3%B8dstrup-Fjernvarmev%C3%A6rk-01.01.2027.pdf",
+          "source_note": "Takstblad 2027 (Løgten-Skødstrup Fjernvarme A.m.b.a., gældende fra 01-01-2027, inkl. 25 % moms): Forbrugsbidrag 652,00 ekskl. / 815,00 kr./MWh inkl. moms (0,815 kr./kWh). Effektbidrag efter BBR-areal: 17,00 ekskl. / 21,25 kr./m²/år inkl. moms. Årligt abonnement pr. måler (1½–3 m³, standard): 750,00 ekskl. / 937,50 kr./år inkl. moms (3½–6 m³: 2.500 kr.; 6½–20 m³: 3.750 kr.; 20½–60 m³: 5.000 kr.). Manglende afkøling: +1 % af den totale kWh-pris pr. manglende grad ved årlig gennemsnitlig afkøling (ΔT) under 30 °C (kun tillæg, ingen bonus)."
         }
       ]
     },

@@ -23,7 +23,7 @@ def test_card_uses_event_and_service() -> None:
     assert "start_mitid_sync" not in js
     assert "mitid_otp_code" not in js
     assert "mitid_qr_svg" not in js
-    assert 'VER = "1.7.6"' in js
+    assert 'VER = "1.7.7"' in js
     assert "data-kmd-card-version" in js
     # Must not guess button.<utility_id>_sync as the only path
     assert "button.${activeUtilId" not in js
@@ -144,7 +144,10 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "skive-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "kjellerup-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "svogerslev-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
+    assert 'id: "kerteminde-forsyning"' in js and 'url: "https://www.kertemindeforsyning.dk/minforsyning-forbrugsapp", status: "confirmed"' in js
     assert 'id: "vejle-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
+    assert 'id: "hinnerup-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
+    assert 'id: "logten-skodstrup-fjernvarmevaerk"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "verdo-randers"' in js and 'backend: "verdo"' in js
     assert 'id: "verdo-herning"' in js and 'backend: "verdo"' in js
     assert 'id: "fjernvarme-fyn"' in js

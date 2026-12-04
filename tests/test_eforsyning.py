@@ -566,7 +566,7 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert fh["tier"] == "confirmed"
 
     eforsyning = {u["id"] for u in data["utilities"] if u.get("backend") == "eforsyning"}
-    assert len(eforsyning) == 65
+    assert len(eforsyning) == 67
     assert "hoje-taastrup-fjernvarme" not in by_id
     assert eforsyning >= {
         "soroe-fjernvarme",
@@ -599,6 +599,8 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
         "lokken-varmevaerk",
         "trustrup-lyngby-varmevaerk",
         "svogerslev-fjernvarme",
+        "hinnerup-fjernvarme",
+        "logten-skodstrup-fjernvarmevaerk",
         "gladsaxe-fjernvarme",
         "aalestrup-norager-energi",
         "greve-fjernvarme",
@@ -816,6 +818,16 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert vejle["tier"] == "confirmed"
     assert vejle["eforsyning_supplier_id"] == "FDB50FD7-7260-4F99-B1FE-BC67AA85197E"
     assert vejle["portal_url"] == "https://www.vejlefjernvarme.dk/eforsyning/"
+    hinnerup = by_id["hinnerup-fjernvarme"]
+    assert hinnerup["status"] == "confirmed"
+    assert hinnerup["tier"] == "confirmed"
+    assert hinnerup["eforsyning_supplier_id"] == "10340F7C-C2B6-4009-BFFD-135C92EDC28A"
+    assert hinnerup["portal_url"] == "https://eforsyning.dk/hinnerupfjernvarme/"
+    logten = by_id["logten-skodstrup-fjernvarmevaerk"]
+    assert logten["status"] == "confirmed"
+    assert logten["tier"] == "confirmed"
+    assert logten["eforsyning_supplier_id"] == "159C8291-DC56-4400-B1C5-55E766DB05D6"
+    assert logten["portal_url"] == "https://eforsyning.dk/loegtenvarme/"
     gladsaxe = by_id["gladsaxe-fjernvarme"]
     assert gladsaxe["status"] == "confirmed"
     assert gladsaxe["tier"] == "confirmed"
@@ -858,6 +870,10 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert lolland["backend"] == "kmd"
     assert lolland["status"] == "confirmed"
     assert lolland["tier"] == "confirmed"
+    kerteminde = by_id["kerteminde-forsyning"]
+    assert kerteminde["backend"] == "kmd"
+    assert kerteminde["status"] == "confirmed"
+    assert kerteminde["tier"] == "confirmed"
     for uid in eforsyning:
         u = by_id[uid]
         assert is_uuid(u["eforsyning_supplier_id"]), uid

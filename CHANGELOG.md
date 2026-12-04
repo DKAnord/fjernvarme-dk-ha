@@ -2,16 +2,20 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.7.7] - 2026-12-04
+
+### Tilføjet & Bekræftet
+- **Kerteminde Forsyning bekræftet live ([issue #116](https://github.com/DKAnord/fjernvarme-dk-ha/issues/116), tak til `@helgedk`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** KMD Min Forsyning 2-værk (`kerteminde-forsyning`, `https://www.kertemindeforsyning.dk/minforsyning-forbrugsapp`, verificeret live med lokalt MitID og `MWh`/`m³`-måling samt officielle 2026-takster).
+- **Hinnerup Fjernvarme tilføjet og bekræftet live + 2026-takster ([issue #117](https://github.com/DKAnord/fjernvarme-dk-ha/issues/117), tak til `@ExcaliburDk`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`hinnerup-fjernvarme`, `forsyningId: 10340F7C-C2B6-4009-BFFD-135C92EDC28A`, `https://eforsyning.dk/hinnerupfjernvarme/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026-takster inkl. moms (`0,52875 kr./kWh` / `528,75 kr./MWh`, BBR-boligareal `26,25 kr./m²/år`, standard 1,5 m³-målerleje `343,75 kr./år` og motivationstarif `±2 %/°C` uden for `30–37 °C` ved fremløb `≥ 65 °C`).
+- **Løgten-Skødstrup Fjernvarmeværk A.m.b.a tilføjet og bekræftet live + 2026/2027-takster ([issue #120](https://github.com/DKAnord/fjernvarme-dk-ha/issues/120), tak til `@chpetersen`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`logten-skodstrup-fjernvarmevaerk`, `forsyningId: 159C8291-DC56-4400-B1C5-55E766DB05D6`, `https://eforsyning.dk/loegtenvarme/`, automatisk opgradering fra `eforsyning-custom` — nu **65** live-bekræftede værker og **91/91** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026/2027-takster inkl. moms (`0,7875 kr./kWh` / `15,00 kr./m²/år` / `893,75 kr./år` i 2026; `0,815 kr./kWh` / `21,25 kr./m²/år` / `937,50 kr./år` fra `2027-01-01`; afkølingstillæg `+1 %/°C` ved årsafkøling `ΔT < 30 °C`).
+- **Vejle Fjernvarme bekræftet live ([issue #109](https://github.com/DKAnord/fjernvarme-dk-ha/issues/109), tak til `@riisgaard`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`vejle-fjernvarme`, `https://www.vejlefjernvarme.dk/eforsyning/`, verificeret live med `kWh`, `m³` og `°C` samt automatisk synkronisering og officielle 2026-takster).
 
 ### Rettet (Verdo Selvbetjening & MitID)
 - **Verdo & MitID read-timeout-robusthed ([issue #118](https://github.com/DKAnord/fjernvarme-dk-ha/issues/118), tak til `@kim-nielsen`):**
   - `VerdoSession`, `VerdoMitIDAuthenticator` og `VerdoClient` bruger nu `45 s` HTTP-timeout som standard (inkl. `UrllibSession.default_timeout`), så langsomme svar fra `selvbetjening.verdo.dk` / FoxIDs / Nets eID Broker ikke afbrydes for tidligt.
   - `VerdoMitIDAuthenticator.poll_once()` og `KMDMitIDAuthenticator.poll_once()` fanger nu `TimeoutError` / `URLError` / SSL read-timeouts på MitID's long-poll og fortsætter polling-løkken (`status: "waiting"`) i stedet for at afbryde flowet.
   - Idempotente GET-kald i `VerdoClient` og `_hydrate_session_and_token` (`/login`, `/login?doauthenticate=1`, `/mit-forbrug`, `dr-usercontracts` og `listchartdata.ashx`) prøver automatisk én gang igen ved read-timeout og melder konkret, anonymiseret trin-/endepunktsfejl (`VerdoError`) ved vedvarende timeout, mens timeopslag afbrydes blødt og bevarer allerede hentede års-, måneds- og døgndata.
-
-### Bekræftet
-- **Vejle Fjernvarme bekræftet live ([issue #109](https://github.com/DKAnord/fjernvarme-dk-ha/issues/109), tak til `@riisgaard`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`vejle-fjernvarme`, `https://www.vejlefjernvarme.dk/eforsyning/`, verificeret live med `kWh`, `m³` og `°C` samt automatisk synkronisering og officielle 2026-takster — nu **62** live-bekræftede værker).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.7`.
 
 ## [1.7.6] - 2026-12-03
 

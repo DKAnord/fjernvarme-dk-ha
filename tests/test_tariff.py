@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 89
+    assert len(utilities) == 91
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 89
-    assert len({u["id"] for u in utilities}) == 89
+    assert len(with_tariffs) == len(utilities) == 91
+    assert len({u["id"] for u in utilities}) == 91
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 17, "eforsyning": 65, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {"kmd": 17, "eforsyning": 67, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3140,3 +3140,107 @@ def test_svogerslev_fjernvarme_confirmed_2026_2027_and_custom_matching() -> None
     assert r_27.price_dkk_per_kwh == 0.78125
     assert r_27.fixed_fee_dkk_per_m2_year is None
     assert r_27.suggested_fixed_fee_dkk_per_year == 5125.0
+
+
+def test_hinnerup_fjernvarme_confirmed_2026_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    hinnerup = by_id["hinnerup-fjernvarme"]
+    assert hinnerup["status"] == "confirmed"
+    assert hinnerup["tier"] == "confirmed"
+    assert hinnerup["eforsyning_supplier_id"] == "10340F7C-C2B6-4009-BFFD-135C92EDC28A"
+    assert hinnerup["portal_url"] == "https://eforsyning.dk/hinnerupfjernvarme/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "10340f7c-c2b6-4009-bffd-135c92edc28a",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "hinnerup-fjernvarme"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/hinnerupfjernvarme",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "hinnerup-fjernvarme"
+
+    r_26 = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/hinnerupfjernvarme/",
+            },
+        ),
+        today=date(2026, 12, 4),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "hinnerup-fjernvarme"
+    assert r_26.price_dkk_per_kwh == 0.52875
+    assert r_26.fixed_fee_dkk_per_m2_year == 26.25
+    assert r_26.suggested_fixed_fee_dkk_per_year == 343.75
+    assert r_26.bonus_temp == 30.0
+    assert r_26.penalty_temp == 37.0
+    assert r_26.motivation_pct_per_k == 2.0
+
+
+def test_logten_skodstrup_fjernvarmevaerk_confirmed_2026_2027_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    logten = by_id["logten-skodstrup-fjernvarmevaerk"]
+    assert logten["status"] == "confirmed"
+    assert logten["tier"] == "confirmed"
+    assert logten["eforsyning_supplier_id"] == "159C8291-DC56-4400-B1C5-55E766DB05D6"
+    assert logten["portal_url"] == "https://eforsyning.dk/loegtenvarme/"
+
+    by_supplier = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "eforsyning_supplier_id": "159c8291-dc56-4400-b1c5-55e766db05d6",
+            "portal_url": "https://eforsyning.dk/",
+        },
+        utilities,
+    )
+    assert by_supplier is not None and by_supplier["id"] == "logten-skodstrup-fjernvarmevaerk"
+
+    by_portal = match_utility_for_entry(
+        {
+            "utility_id": "eforsyning-custom",
+            "portal_url": "https://eforsyning.dk/loegtenvarme",
+        },
+        utilities,
+    )
+    assert by_portal is not None and by_portal["id"] == "logten-skodstrup-fjernvarmevaerk"
+
+    r_26 = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "eforsyning-custom",
+                "portal_url": "https://eforsyning.dk/loegtenvarme/",
+            },
+        ),
+        today=date(2026, 12, 4),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "logten-skodstrup-fjernvarmevaerk"
+    assert r_26.price_dkk_per_kwh == 0.7875
+    assert r_26.fixed_fee_dkk_per_m2_year == 15.0
+    assert r_26.suggested_fixed_fee_dkk_per_year == 893.75
+
+    r_27 = resolve_tariff(
+        _entry(data={"utility_id": "logten-skodstrup-fjernvarmevaerk"}),
+        today=date(2027, 2, 1),
+        utilities=utilities,
+    )
+    assert r_27.price_dkk_per_kwh == 0.815
+    assert r_27.fixed_fee_dkk_per_m2_year == 21.25
+    assert r_27.suggested_fixed_fee_dkk_per_year == 937.5

@@ -421,6 +421,19 @@ class _Resp:
             raise RuntimeError(f"HTTP {self.status_code} for {self.url[:120]}")
 
 
+def _is_timeout_error(err: BaseException) -> bool:
+    """Return True when ``err`` represents a socket/SSL/urllib read or connect timeout."""
+    if isinstance(err, TimeoutError):
+        return True
+    if isinstance(err, urllib.error.URLError):
+        reason = err.reason
+        if isinstance(reason, BaseException) and _is_timeout_error(reason):
+            return True
+        if "timed out" in str(reason).lower():
+            return True
+    return isinstance(err, OSError) and "timed out" in str(err).lower()
+
+
 class UrllibSession:
     """Standard-library HTTP session compatible with BrowserClient."""
 
@@ -437,6 +450,7 @@ class UrllibSession:
         self,
         *,
         redirect_handler: urllib.request.HTTPRedirectHandler | None = None,
+        default_timeout: int = 25,
     ) -> None:
         self.cj = http.cookiejar.CookieJar()
         self.redirect_handler = (
@@ -444,6 +458,7 @@ class UrllibSession:
             if redirect_handler is not None
             else _CaptureCodeRedirectHandler()
         )
+        self.default_timeout = default_timeout
         self._opener: urllib.request.OpenerDirector | None = None
 
     @property
@@ -512,7 +527,7 @@ class UrllibSession:
             url,
             params=kw.get("params"),
             headers=kw.get("headers"),
-            timeout=kw.get("timeout", 25),
+            timeout=kw.get("timeout", self.default_timeout),
         )
 
     def post(self, url: str, **kw: Any) -> _Resp:
@@ -523,7 +538,7 @@ class UrllibSession:
             data=kw.get("data"),
             json_body=kw.get("json"),
             headers=kw.get("headers"),
-            timeout=kw.get("timeout", 25),
+            timeout=kw.get("timeout", self.default_timeout),
         )
 
     def put(self, url: str, **kw: Any) -> _Resp:
@@ -534,7 +549,7 @@ class UrllibSession:
             data=kw.get("data"),
             json_body=kw.get("json"),
             headers=kw.get("headers"),
-            timeout=kw.get("timeout", 25),
+            timeout=kw.get("timeout", self.default_timeout),
         )
 
 
@@ -765,7 +780,13 @@ class KMDMitIDAuthenticator:
         """Poll MitID APP status once (blocking, run in executor)."""
         if not self.mitid_client:
             raise RuntimeError("MitID session not started")
-        res = self.mitid_client.poll_app_authentication_status()
+        try:
+            res = self.mitid_client.poll_app_authentication_status()
+        except Exception as err:
+            if _is_timeout_error(err):
+                _LOGGER.debug("MitID long-poll read timeout; continuing poll loop")
+                return {"status": "waiting", "message": "Waiting for response..."}
+            raise
         if res.get("status") == "qr_ready":
             qrs = self.mitid_client.get_current_qr_codes()
             if qrs and all(qrs):

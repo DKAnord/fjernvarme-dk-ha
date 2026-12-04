@@ -4,6 +4,12 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 
 ## [Unreleased]
 
+### Rettet (Verdo Selvbetjening & MitID)
+- **Verdo & MitID read-timeout-robusthed ([issue #118](https://github.com/DKAnord/fjernvarme-dk-ha/issues/118), tak til `@kim-nielsen`):**
+  - `VerdoSession`, `VerdoMitIDAuthenticator` og `VerdoClient` bruger nu `45 s` HTTP-timeout som standard (inkl. `UrllibSession.default_timeout`), så langsomme svar fra `selvbetjening.verdo.dk` / FoxIDs / Nets eID Broker ikke afbrydes for tidligt.
+  - `VerdoMitIDAuthenticator.poll_once()` og `KMDMitIDAuthenticator.poll_once()` fanger nu `TimeoutError` / `URLError` / SSL read-timeouts på MitID's long-poll og fortsætter polling-løkken (`status: "waiting"`) i stedet for at afbryde flowet.
+  - Idempotente GET-kald i `VerdoClient` og `_hydrate_session_and_token` (`/login`, `/login?doauthenticate=1`, `/mit-forbrug`, `dr-usercontracts` og `listchartdata.ashx`) prøver automatisk én gang igen ved read-timeout og melder konkret, anonymiseret trin-/endepunktsfejl (`VerdoError`) ved vedvarende timeout, mens timeopslag afbrydes blødt og bevarer allerede hentede års-, måneds- og døgndata.
+
 ### Bekræftet
 - **Vejle Fjernvarme bekræftet live ([issue #109](https://github.com/DKAnord/fjernvarme-dk-ha/issues/109), tak til `@riisgaard`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`vejle-fjernvarme`, `https://www.vejlefjernvarme.dk/eforsyning/`, verificeret live med `kWh`, `m³` og `°C` samt automatisk synkronisering og officielle 2026-takster — nu **62** live-bekræftede værker).
 

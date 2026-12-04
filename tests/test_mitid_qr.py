@@ -131,3 +131,13 @@ def test_ws_command_is_not_admin_only() -> None:
     schema_types = getattr(ws_subscribe_mitid_challenge, "_ws_command", None)
     assert schema_types == WS_TYPE_MITID_SUBSCRIBE
     assert not getattr(ws_subscribe_mitid_challenge, "_ws_require_admin", False)
+
+
+def test_kmd_poll_once_treats_read_timeout_as_waiting() -> None:
+    auth = KMDMitIDAuthenticator.__new__(KMDMitIDAuthenticator)
+    auth.mitid_client = MagicMock()
+    auth.mitid_client.poll_app_authentication_status.side_effect = TimeoutError(
+        "The read operation timed out"
+    )
+    res = auth.poll_once()
+    assert res["status"] == "waiting"

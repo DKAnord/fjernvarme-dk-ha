@@ -1535,3 +1535,262 @@ async def test_async_sync_verdo_instantiates_client_in_executor(tmp_path: Path) 
     assert instantiated_in_executor == [True]
     fake_client.fetch.assert_called_once()
     fake_client.discard_credentials.assert_called_once()
+
+
+# ------------------------------------------------------------------ Timeout hardening (#118)
+
+
+def test_verdo_default_timeouts_are_45s() -> None:
+    from kmd_easy_energy.api.kmd_mitid_auth import UrllibSession
+    from kmd_easy_energy.api.verdo_client import DEFAULT_VERDO_TIMEOUT, VerdoSession
+
+    assert DEFAULT_VERDO_TIMEOUT == 45
+    assert VerdoSession().default_timeout == 45
+    assert VerdoClient(PORTAL_URL).timeout == 45
+    assert VerdoMitIDAuthenticator(PORTAL_URL).timeout == 45
+
+    seen_timeouts: list[int] = []
+    sess = UrllibSession(default_timeout=45)
+    with patch.object(
+        sess,
+        "_req",
+        side_effect=lambda *args, **kwargs: seen_timeouts.append(kwargs["timeout"]),
+    ):
+        sess.get("https://example.invalid/")
+        sess.post("https://example.invalid/")
+        sess.put("https://example.invalid/")
+    assert seen_timeouts == [45, 45, 45]
+
+
+def test_verdo_mitid_poll_once_treats_read_timeout_as_waiting() -> None:
+    import urllib.error
+
+    auth = VerdoMitIDAuthenticator(PORTAL_URL)
+    auth.mitid_client = MagicMock()
+    auth.mitid_client.poll_app_authentication_status.side_effect = [
+        TimeoutError("The read operation timed out"),
+        urllib.error.URLError(TimeoutError("The read operation timed out")),
+        RuntimeError("MitID network failure"),
+    ]
+
+    assert auth.poll_once()["status"] == "waiting"
+    assert auth.poll_once()["status"] == "waiting"
+    with pytest.raises(RuntimeError, match="MitID network failure"):
+        auth.poll_once()
+
+
+def test_verdo_mitid_finalize_timeouts_raise_verdo_error_without_retrying_post() -> None:
+    auth = VerdoMitIDAuthenticator(PORTAL_URL)
+    auth.mitid_client = MagicMock()
+    auth.mitid_client.complete_app_authentication.side_effect = TimeoutError(
+        "The read operation timed out"
+    )
+
+    with pytest.raises(VerdoError) as err1:
+        auth.finalize_and_get_session()
+    assert not isinstance(err1.value, VerdoLoginError)
+    assert "MitID-godkendelse" in str(err1.value)
+
+    # Now let complete_app_authentication succeed, and time out on POST /signin
+    auth.mitid_client.complete_app_authentication.side_effect = None
+    auth.mitid_client.finalize_authentication_and_get_authorization_code.return_value = "secret-code"
+    auth._signin_url = "https://netseidbroker.mitid.dk/signin?secret=123"
+    auth._signin_referer = "https://netseidbroker.mitid.dk/login"
+    auth._signin_payload = {"ReturnUrl": "/cb"}
+
+    post_calls = {"count": 0}
+
+    def _timeout_post(*args, **kwargs):  # noqa: ARG001
+        post_calls["count"] += 1
+        raise TimeoutError("The read operation timed out")
+
+    auth.session = SimpleNamespace(post=_timeout_post)  # type: ignore[assignment]
+    with pytest.raises(VerdoError) as err2:
+        auth.finalize_and_get_session()
+    assert post_calls["count"] == 1  # single-use AuthCode POST is never retried
+    assert "netseidbroker.mitid.dk/signin" in str(err2.value)
+    assert "secret=123" not in str(err2.value)
+
+
+def test_verdo_hydrate_retries_transient_timeout_on_doauthenticate() -> None:
+    from kmd_easy_energy.api.verdo_client import _hydrate_session_and_token
+
+    calls = {"count": 0}
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if method == "GET" and url == f"{PORTAL_URL}login?doauthenticate=1":
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise TimeoutError("The read operation timed out")
+            return _FakeHttpResp(
+                f"{PORTAL_URL}Forside",
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"><meta name="groups" value="1"></head></html>',
+            )
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    landing = _FakeHttpResp(
+        f"{PORTAL_URL}default.aspx",
+        "<html><script>$ts.ready(function() { location.href='/login?doauthenticate=1'; })</script></html>",
+    )
+    tok = _hydrate_session_and_token(
+        FakeVerdoHttpSession(handler),  # type: ignore[arg-type]
+        PORTAL_URL,
+        landing,
+        retry_delay=0,
+    )
+    assert tok == DEMO_TOKEN
+    assert calls["count"] == 2
+
+
+def test_verdo_list_heat_contracts_retries_timeout_and_raises_when_all_timeout() -> None:
+    attempts = {"count": 0}
+
+    def handler_recover(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise TimeoutError("The read operation timed out")
+        return _FakeHttpResp(
+            url,
+            {
+                "result": {
+                    "count": 1,
+                    "data": [
+                        {
+                            "id": 900001,
+                            "contractnumber": DEMO_CONTRACT,
+                            "types": "Varme",
+                            "active": "1",
+                            "meter_ids_consumption": DEMO_METER,
+                        }
+                    ],
+                }
+            },
+        )
+
+    client_ok = VerdoClient(
+        PORTAL_URL,
+        session=FakeVerdoHttpSession(handler_recover),  # type: ignore[arg-type]
+        user_token=DEMO_TOKEN,
+        retry_delay=0,
+    )
+    contracts = client_ok.list_heat_contracts()
+    assert len(contracts) == 1
+    assert attempts["count"] == 2
+
+    def handler_always_timeout(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        raise TimeoutError("The read operation timed out")
+
+    client_fail = VerdoClient(
+        PORTAL_URL,
+        session=FakeVerdoHttpSession(handler_always_timeout),  # type: ignore[arg-type]
+        user_token=DEMO_TOKEN,
+        retry_delay=0,
+        contract_poll_interval=0,
+        contract_poll_max_attempts=2,
+    )
+    with pytest.raises(VerdoError, match="dr-usercontracts"):
+        client_fail.list_heat_contracts()
+
+
+def test_verdo_fetch_chart_retries_and_fetch_keeps_daily_when_hourly_times_out() -> None:
+    chart_calls = {"yr_energy": 0, "hourly": 0}
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {
+                    "result": {
+                        "count": 1,
+                        "data": [
+                            {
+                                "id": 900001,
+                                "contractnumber": DEMO_CONTRACT,
+                                "types": "Varme",
+                                "active": "1",
+                                "meter_ids_consumption": DEMO_METER,
+                            }
+                        ],
+                    }
+                },
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(
+                url,
+                f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>',
+            )
+        p = call["params"]
+        res = p["resolution"]
+        measure = p["measure"]
+        owner = p["ownerid"]
+        if res == "year":
+            if owner == "568":
+                return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 34.0)], unit="°C"))
+            if measure == "energy":
+                chart_calls["yr_energy"] += 1
+                if chart_calls["yr_energy"] == 1:
+                    raise TimeoutError("The read operation timed out")
+                return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 1200.0)], unit="kWh"))
+            return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 30.0)], unit="m3"))
+        if res == "month":
+            if owner == "568":
+                return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 33.0)], unit="°C"))
+            if measure == "energy":
+                return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 500.0)], unit="kWh"))
+            return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 12.0)], unit="m3"))
+        if res == "week":
+            if p["inclusivefrom"].startswith("2026-10-31") or p["inclusivefrom"].startswith("2026-11-01"):
+                days = [
+                    (_cph_iso(date(2026, 11, 26)), 30.0, 0.8, 32.0),
+                    (_cph_iso(date(2026, 11, 27)), 40.0, 1.0, 34.0),
+                ]
+                if owner == "568":
+                    return _FakeHttpResp(url, _chart_payload([(d, c) for d, _, _, c in days], unit="°C"))
+                if measure == "energy":
+                    return _FakeHttpResp(url, _chart_payload([(d, e) for d, e, _, _ in days], unit="kWh"))
+                return _FakeHttpResp(url, _chart_payload([(d, v) for d, _, v, _ in days], unit="m3"))
+            return _FakeHttpResp(url, _chart_payload([], unit="kWh", nodata_code=2))
+        if res == "hour":
+            chart_calls["hourly"] += 1
+            if chart_calls["hourly"] == 1:
+                return _FakeHttpResp(
+                    url,
+                    _chart_payload([(_cph_iso(date(2026, 11, 26), 0), 1.5)], unit="kWh"),
+                )
+            raise TimeoutError("The read operation timed out")
+        raise AssertionError(f"Unexpected call: {url} {p}")
+
+    client = VerdoClient(
+        PORTAL_URL,
+        session=FakeVerdoHttpSession(handler),  # type: ignore[arg-type]
+        user_token=DEMO_TOKEN,
+        contract=DEMO_CONTRACT,
+        cid=DEMO_CID,
+        retry_delay=0,
+    )
+    fetched = client.fetch(TODAY, first_sync=False)
+    assert chart_calls["yr_energy"] == 2
+    assert len(fetched["daily_rows"]) == 2
+    assert len(fetched["hourly_intervals"]) == 1
+
+    # Exhausted _fetch_chart raises VerdoError (not VerdoLoginError)
+    def always_timeout(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        raise TimeoutError("The read operation timed out")
+
+    bad_client = VerdoClient(
+        PORTAL_URL,
+        session=FakeVerdoHttpSession(always_timeout),  # type: ignore[arg-type]
+        user_token=DEMO_TOKEN,
+        retry_delay=0,
+    )
+    with pytest.raises(VerdoError, match="forbrugsdata \\(year/energy\\)"):
+        bad_client._fetch_chart(
+            owner_id="561",
+            cid=DEMO_CID,
+            contract=DEMO_CONTRACT,
+            measure="energy",
+            unit="kWh",
+            resolution="year",
+            start_iso="2026-01-01T00:00:00Z",
+            end_iso="2027-01-01T00:00:00Z",
+        )

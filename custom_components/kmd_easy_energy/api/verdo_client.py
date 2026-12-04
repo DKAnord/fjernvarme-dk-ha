@@ -27,6 +27,7 @@ from .kmd_mitid_auth import (
     _form_action_url,
     _form_payload,
     _is_auto_post_form,
+    _is_timeout_error,
     _qr_to_svg,
 )
 
@@ -35,6 +36,7 @@ _LOGGER = logging.getLogger(__name__)
 CPH_TZ = ZoneInfo("Europe/Copenhagen")
 
 DEFAULT_VERDO_URL = "https://selvbetjening.verdo.dk/"
+DEFAULT_VERDO_TIMEOUT = 45
 VERDO_OIDC_MITID_ID = 1
 VERDO_OIDC_PASSWORD_ID = 2
 
@@ -93,8 +95,59 @@ class _VerdoRedirectHandler(urllib.request.HTTPRedirectHandler):
 class VerdoSession(UrllibSession):
     """UrllibSession configured for Verdo + FoxIDs + Nets eID Broker redirects."""
 
-    def __init__(self) -> None:
-        super().__init__(redirect_handler=_VerdoRedirectHandler())
+    def __init__(self, *, timeout: int = DEFAULT_VERDO_TIMEOUT) -> None:
+        super().__init__(
+            redirect_handler=_VerdoRedirectHandler(),
+            default_timeout=timeout,
+        )
+
+
+def _sanitize_endpoint_label(url: str) -> str:
+    """Return ``host/path`` without query params or tokens for timeout error messages."""
+    parsed = urlparse(str(url or ""))
+    label = f"{parsed.hostname or ''}{parsed.path or ''}".strip()
+    return label or "ukendt endepunkt"
+
+
+def _get_with_timeout_retry(
+    session: UrllibSession,
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: int = DEFAULT_VERDO_TIMEOUT,
+    retries: int = 1,
+    retry_delay: float = 0.35,
+    step: str = "",
+) -> Any:
+    """Perform an idempotent GET request with one retry on read/connect timeouts."""
+    kw: dict[str, Any] = {"timeout": timeout}
+    if params is not None:
+        kw["params"] = params
+    if headers is not None:
+        kw["headers"] = headers
+
+    total_attempts = max(0, retries) + 1
+    for attempt in range(total_attempts):
+        try:
+            return session.get(url, **kw)
+        except Exception as err:
+            if not _is_timeout_error(err):
+                raise
+            if attempt < retries:
+                _LOGGER.debug(
+                    "Verdo GET timeout (%s, forsøg %d/%d) — prøver igen",
+                    step or _sanitize_endpoint_label(url),
+                    attempt + 1,
+                    total_attempts,
+                )
+                if retry_delay > 0:
+                    time.sleep(retry_delay)
+                continue
+            label = step or _sanitize_endpoint_label(url)
+            raise VerdoError(
+                f"Verdo timeout ({label}) — portalen svarede ikke inden for {timeout} s"
+            ) from err
 
 
 def normalize_verdo_url(raw: str | None) -> str:
@@ -123,7 +176,7 @@ def _follow_redirects_and_forms(
     session: UrllibSession,
     resp: Any,
     *,
-    timeout: int = 25,
+    timeout: int = DEFAULT_VERDO_TIMEOUT,
     max_hops: int = 12,
     stop_if: Callable[[Any], bool] | None = None,
 ) -> Any:
@@ -137,7 +190,15 @@ def _follow_redirects_and_forms(
 
         refresh_url = _meta_refresh_target(body, cur_url)
         if refresh_url:
-            cur = session.get(refresh_url, headers={"Referer": cur_url}, timeout=timeout)
+            try:
+                cur = session.get(refresh_url, headers={"Referer": cur_url}, timeout=timeout)
+            except Exception as err:
+                if _is_timeout_error(err):
+                    raise VerdoError(
+                        f"Verdo timeout ved viderestilling ({_sanitize_endpoint_label(refresh_url)}) "
+                        f"— serveren svarede ikke inden for {timeout} s"
+                    ) from err
+                raise
             cur.raise_for_status()
             continue
 
@@ -150,24 +211,40 @@ def _follow_redirects_and_forms(
             if method == "get" and payload and (
                 "netseidbroker.dk" in action.lower() or _is_auto_post_form(form)
             ):
-                cur = session.get(
-                    action,
-                    params=payload,
-                    headers={"Referer": cur_url},
-                    timeout=timeout,
-                )
+                try:
+                    cur = session.get(
+                        action,
+                        params=payload,
+                        headers={"Referer": cur_url},
+                        timeout=timeout,
+                    )
+                except Exception as err:
+                    if _is_timeout_error(err):
+                        raise VerdoError(
+                            f"Verdo timeout ved viderestilling ({_sanitize_endpoint_label(action)}) "
+                            f"— serveren svarede ikke inden for {timeout} s"
+                        ) from err
+                    raise
                 cur.raise_for_status()
                 followed = True
                 break
             if method == "post" and _is_auto_post_form(form) and (
                 _OIDC_POST_FIELDS.intersection(payload.keys())
             ):
-                cur = session.post(
-                    action,
-                    data=payload,
-                    headers={"Referer": cur_url},
-                    timeout=timeout,
-                )
+                try:
+                    cur = session.post(
+                        action,
+                        data=payload,
+                        headers={"Referer": cur_url},
+                        timeout=timeout,
+                    )
+                except Exception as err:
+                    if _is_timeout_error(err):
+                        raise VerdoError(
+                            f"Verdo timeout ved viderestilling ({_sanitize_endpoint_label(action)}) "
+                            f"— serveren svarede ikke inden for {timeout} s"
+                        ) from err
+                    raise
                 cur.raise_for_status()
                 followed = True
                 break
@@ -202,7 +279,7 @@ def _hydrate_session_and_token(
     portal_url: str,
     landing_resp: Any,
     *,
-    timeout: int = 25,
+    timeout: int = DEFAULT_VERDO_TIMEOUT,
     retry_delay: float = 0.35,
 ) -> str:
     """Confirm Verdo portal session and extract the authenticated user token GUID."""
@@ -231,10 +308,14 @@ def _hydrate_session_and_token(
             candidate = urljoin(portal_url, html_mod.unescape(m_auth.group(1)).strip())
             if (urlparse(candidate).hostname or "").lower() == portal_host:
                 auth_url = candidate
-        r_auth = session.get(
+        r_auth = _get_with_timeout_retry(
+            session,
             auth_url,
             headers={"Referer": cur_url or portal_url},
             timeout=timeout,
+            retries=1,
+            retry_delay=retry_delay,
+            step="login/doauthenticate",
         )
         r_auth.raise_for_status()
         r_auth = _follow_redirects_and_forms(
@@ -268,7 +349,14 @@ def _hydrate_session_and_token(
                 time.sleep(retry_delay)
 
     if not token:
-        r_page = session.get(f"{portal_url}mit-forbrug", timeout=timeout)
+        r_page = _get_with_timeout_retry(
+            session,
+            f"{portal_url}mit-forbrug",
+            timeout=timeout,
+            retries=1,
+            retry_delay=retry_delay,
+            step="/mit-forbrug",
+        )
         r_page.raise_for_status()
         r_page = _follow_redirects_and_forms(session, r_page, timeout=timeout)
         page_path = urlparse(getattr(r_page, "url", "") or "").path.lower()
@@ -485,10 +573,10 @@ def _yearly_looks_unselected(
 class VerdoMitIDAuthenticator:
     """Pure-Python MitID + Nets eID Broker + FoxIDs OIDC authenticator for Verdo."""
 
-    def __init__(self, portal_url: str = DEFAULT_VERDO_URL, timeout: int = 25) -> None:
+    def __init__(self, portal_url: str = DEFAULT_VERDO_URL, timeout: int = DEFAULT_VERDO_TIMEOUT) -> None:
         self.portal_url = normalize_verdo_url(portal_url)
         self.timeout = timeout
-        self.session = VerdoSession()
+        self.session = VerdoSession(timeout=timeout)
         self.mitid_client: BrowserClient | None = None
         self._signin_url: str = ""
         self._signin_referer: str = ""
@@ -497,9 +585,12 @@ class VerdoMitIDAuthenticator:
     def start_session(self, portal_url: str, mitid_username: str) -> None:
         """Start OIDC -> FoxIDs -> Nets eID Broker -> MitID APP session."""
         self.portal_url = normalize_verdo_url(portal_url or self.portal_url)
-        r1 = self.session.get(
+        r1 = _get_with_timeout_retry(
+            self.session,
             f"{self.portal_url}login?login=1&oidcid={VERDO_OIDC_MITID_ID}",
             timeout=self.timeout,
+            retries=1,
+            step="MitID-opstart (/login)",
         )
         r1.raise_for_status()
         r_mitid = _follow_redirects_and_forms(
@@ -535,8 +626,8 @@ class VerdoMitIDAuthenticator:
         self._signin_referer = r_mitid.url
         self._signin_payload = _form_payload(login_form)
 
-        self.mitid_client = BrowserClient(client_hash, auth_session_id, self.session)
         try:
+            self.mitid_client = BrowserClient(client_hash, auth_session_id, self.session)
             authenticators = self.mitid_client.identify_as_user_and_get_available_authenticators(
                 mitid_username.strip()
             )
@@ -546,6 +637,10 @@ class VerdoMitIDAuthenticator:
                 )
             self.mitid_client.start_app_authentication()
         except Exception as err:
+            if _is_timeout_error(err):
+                raise VerdoError(
+                    f"MitID timeout ved opstart af MitID-session — serveren svarede ikke inden for {self.timeout} s"
+                ) from err
             err_text = str(err)
             if "control.identity_not_found" in err_text:
                 raise RuntimeError(MSG_MITID_USER_NOT_FOUND) from err
@@ -557,7 +652,13 @@ class VerdoMitIDAuthenticator:
         """Poll MitID APP status once (blocking, run in executor)."""
         if not self.mitid_client:
             raise RuntimeError("MitID session not started")
-        res = self.mitid_client.poll_app_authentication_status()
+        try:
+            res = self.mitid_client.poll_app_authentication_status()
+        except Exception as err:
+            if _is_timeout_error(err):
+                _LOGGER.debug("Verdo MitID long-poll read timeout; continuing poll loop")
+                return {"status": "waiting", "message": "Waiting for response..."}
+            raise
         if res.get("status") == "qr_ready":
             qrs = self.mitid_client.get_current_qr_codes()
             if qrs and all(qrs):
@@ -570,21 +671,36 @@ class VerdoMitIDAuthenticator:
         """Complete MitID SRP, submit OIDC callbacks, and return authenticated session + token."""
         if not self.mitid_client:
             raise RuntimeError("MitID session not started")
-        self.mitid_client.complete_app_authentication()
-        auth_code = self.mitid_client.finalize_authentication_and_get_authorization_code()
+        try:
+            self.mitid_client.complete_app_authentication()
+            auth_code = self.mitid_client.finalize_authentication_and_get_authorization_code()
+        except Exception as err:
+            if _is_timeout_error(err):
+                raise VerdoError(
+                    f"MitID timeout ved afslutning af MitID-godkendelse — serveren svarede ikke inden for {self.timeout} s"
+                ) from err
+            raise
 
         payload = dict(self._signin_payload)
         payload["AuthCode"] = auth_code
         parsed_signin = urlparse(self._signin_url)
-        r_signin = self.session.post(
-            self._signin_url,
-            data=payload,
-            headers={
-                "Referer": self._signin_referer,
-                "Origin": f"{parsed_signin.scheme}://{parsed_signin.netloc}",
-            },
-            timeout=self.timeout,
-        )
+        try:
+            r_signin = self.session.post(
+                self._signin_url,
+                data=payload,
+                headers={
+                    "Referer": self._signin_referer,
+                    "Origin": f"{parsed_signin.scheme}://{parsed_signin.netloc}",
+                },
+                timeout=self.timeout,
+            )
+        except Exception as err:
+            if _is_timeout_error(err):
+                raise VerdoError(
+                    f"Verdo timeout ved MitID-callback ({_sanitize_endpoint_label(self._signin_url)}) "
+                    f"— serveren svarede ikke inden for {self.timeout} s"
+                ) from err
+            raise
         r_signin.raise_for_status()
         r_final = _follow_redirects_and_forms(
             self.session,
@@ -614,7 +730,7 @@ class VerdoClient:
         cid: str | None = None,
         session: UrllibSession | None = None,
         user_token: str | None = None,
-        timeout: int = 25,
+        timeout: int = DEFAULT_VERDO_TIMEOUT,
         retry_delay: float = 0.35,
         contract_poll_interval: float | None = None,
         contract_poll_timeout: float = VERDO_CONTRACT_POLL_TIMEOUT,
@@ -625,7 +741,7 @@ class VerdoClient:
         self.password = password
         self.contract = str(contract).strip() if contract else None
         self.cid = str(cid).strip() if cid else None
-        self.session: UrllibSession = session or VerdoSession()
+        self.session: UrllibSession = session or VerdoSession(timeout=timeout)
         self.user_token: str = str(user_token or "").strip()
         self.timeout = timeout
         self.retry_delay = retry_delay
@@ -648,9 +764,13 @@ class VerdoClient:
         if not self.username or not self.password:
             raise VerdoLoginError("Manglende Verdo e-mail eller adgangskode")
 
-        r1 = self.session.get(
+        r1 = _get_with_timeout_retry(
+            self.session,
             f"{self.portal_url}login?login=1&oidcid={VERDO_OIDC_PASSWORD_ID}",
             timeout=self.timeout,
+            retries=1,
+            retry_delay=self.retry_delay,
+            step="login-opstart (/login)",
         )
         r1.raise_for_status()
         r_email_page = _follow_redirects_and_forms(self.session, r1, timeout=self.timeout)
@@ -670,12 +790,20 @@ class VerdoClient:
         email_payload = _form_payload(email_form)
         email_payload[str(email_inp["name"])] = self.username
         email_action = _form_action_url(email_form, r_email_page.url)
-        r_email_post = self.session.post(
-            email_action,
-            data=email_payload,
-            headers={"Referer": r_email_page.url},
-            timeout=self.timeout,
-        )
+        try:
+            r_email_post = self.session.post(
+                email_action,
+                data=email_payload,
+                headers={"Referer": r_email_page.url},
+                timeout=self.timeout,
+            )
+        except Exception as err:
+            if _is_timeout_error(err):
+                raise VerdoError(
+                    f"Verdo timeout ved login ({_sanitize_endpoint_label(email_action)}) "
+                    f"— serveren svarede ikke inden for {self.timeout} s"
+                ) from err
+            raise
         r_email_post.raise_for_status()
         r_pw_page = _follow_redirects_and_forms(self.session, r_email_post, timeout=self.timeout)
 
@@ -691,12 +819,20 @@ class VerdoClient:
         pw_field = str(pw_inp.get("name") or "Password")
         pw_payload[pw_field] = self.password
         pw_action = _form_action_url(pw_form, r_pw_page.url)
-        r_pw_post = self.session.post(
-            pw_action,
-            data=pw_payload,
-            headers={"Referer": r_pw_page.url},
-            timeout=self.timeout,
-        )
+        try:
+            r_pw_post = self.session.post(
+                pw_action,
+                data=pw_payload,
+                headers={"Referer": r_pw_page.url},
+                timeout=self.timeout,
+            )
+        except Exception as err:
+            if _is_timeout_error(err):
+                raise VerdoError(
+                    f"Verdo timeout ved login ({_sanitize_endpoint_label(pw_action)}) "
+                    f"— serveren svarede ikke inden for {self.timeout} s"
+                ) from err
+            raise
         r_pw_post.raise_for_status()
         r_final = _follow_redirects_and_forms(
             self.session,
@@ -750,7 +886,14 @@ class VerdoClient:
     def _fetch_contracts_payload(self, *, active_only: bool = False) -> Any:
         """Fetch one ``dr-usercontracts`` JSON payload."""
         url = self._contracts_url(active_only=active_only)
-        resp = self.session.get(url, timeout=self.timeout)
+        resp = _get_with_timeout_retry(
+            self.session,
+            url,
+            timeout=self.timeout,
+            retries=1,
+            retry_delay=self.retry_delay,
+            step="kontraktopslag (dr-usercontracts)",
+        )
         self.requests += 1
         if resp.status_code in (401, 403):
             raise VerdoLoginError("Verdo-session afvist ved opslag af kontrakter")
@@ -772,10 +915,41 @@ class VerdoClient:
         last_payload: Any = None
         last_count: Any = None
         last_was_active_only = False
+        last_timeout_err: VerdoError | None = None
+        got_valid_payload = False
 
         for attempt in range(self.contract_poll_max_attempts):
             active_only = attempt > 0
-            payload = self._fetch_contracts_payload(active_only=active_only)
+            try:
+                payload = self._fetch_contracts_payload(active_only=active_only)
+            except VerdoError as err:
+                if err.__cause__ is not None and _is_timeout_error(err.__cause__):
+                    last_timeout_err = err
+                    attempts += 1
+                    elapsed = time.monotonic() - started
+                    if attempt + 1 >= self.contract_poll_max_attempts or (
+                        self.contract_poll_timeout > 0 and elapsed >= self.contract_poll_timeout
+                    ):
+                        break
+                    if self.contract_poll_interval > 0:
+                        step_delay = (
+                            min(2.0, self.contract_poll_interval)
+                            if attempt == 0
+                            else (
+                                min(3.0, self.contract_poll_interval)
+                                if attempt == 1
+                                else self.contract_poll_interval
+                            )
+                        )
+                        if self.contract_poll_timeout > 0:
+                            step_delay = min(
+                                step_delay, max(0.0, self.contract_poll_timeout - elapsed)
+                            )
+                        if step_delay > 0:
+                            time.sleep(step_delay)
+                    continue
+                raise
+            got_valid_payload = True
             attempts += 1
             last_payload = payload
             last_was_active_only = active_only
@@ -817,11 +991,14 @@ class VerdoClient:
 
         if last_was_active_only and last_count == 0:
             payload = self._fetch_contracts_payload(active_only=False)
+            got_valid_payload = True
             attempts += 1
             last_payload = payload
             last_count = (payload.get("result") or {}).get("count") if isinstance(payload, dict) else None
 
         contracts = parse_heat_contracts(last_payload)
+        if not contracts and not got_valid_payload and last_timeout_err is not None:
+            raise last_timeout_err
         _LOGGER.debug(
             "Verdo dr-usercontracts returned %d heat contract(s) after %d attempt(s) in %.1fs (last_count=%s)",
             len(contracts),
@@ -847,10 +1024,14 @@ class VerdoClient:
             "unit": "kWh",
             "active": "1" if active else "0",
         }
-        resp = self.session.get(
+        resp = _get_with_timeout_retry(
+            self.session,
             f"{self.portal_url}mit-forbrug",
             params=params,
             timeout=self.timeout,
+            retries=1,
+            retry_delay=self.retry_delay,
+            step="kontraktvalg (/mit-forbrug)",
         )
         self.requests += 1
         if resp.status_code in (401, 403):
@@ -900,10 +1081,14 @@ class VerdoClient:
             "resolution": resolution,
             "culture": "da-DK",
         }
-        resp = self.session.get(
+        resp = _get_with_timeout_retry(
+            self.session,
             f"{self.portal_url}listchartdata.ashx",
             params=params,
             timeout=self.timeout,
+            retries=1,
+            retry_delay=self.retry_delay,
+            step=f"forbrugsdata ({resolution}/{measure})",
         )
         self.requests += 1
         if resp.status_code in (401, 403):
@@ -1265,51 +1450,61 @@ class VerdoClient:
             d_obj = date.fromisoformat(day_s)
             h_from = _cph_midnight_utc_iso(d_obj)
             h_to = _cph_midnight_utc_iso(d_obj + timedelta(days=1))
-            if energy_source == "direct":
-                pts_h, u_h, _ = self._fetch_chart(
-                    owner_id=VERDO_CONSUMPTION_OWNER_ID,
-                    cid=cid,
-                    contract=contract,
-                    measure="energy",
-                    unit="kWh",
-                    resolution="hour",
-                    start_iso=h_from,
-                    end_iso=h_to,
-                    active=active_flag,
-                )
-                h_fac = _energy_unit_factor(u_h) or energy_factor
-                for ident, val in pts_h:
-                    dt = _ident_to_cph_datetime(ident)
-                    if dt:
-                        hourly_intervals.append(
-                            {"start": dt.isoformat(), "kwh": round(val * h_fac, 4)}
-                        )
-            else:
-                cool_day = daily_cooling.get(day_s)
-                if not cool_day or cool_day <= 0:
-                    continue
-                pts_h, _, _ = self._fetch_chart(
-                    owner_id=VERDO_CONSUMPTION_OWNER_ID,
-                    cid=cid,
-                    contract=contract,
-                    measure="volume",
-                    unit="m3",
-                    resolution="hour",
-                    start_iso=h_from,
-                    end_iso=h_to,
-                    active=active_flag,
-                )
-                for ident, m3_val in pts_h:
-                    dt = _ident_to_cph_datetime(ident)
-                    if dt:
-                        hourly_intervals.append(
-                            {
-                                "start": dt.isoformat(),
-                                "kwh": round(
-                                    m3_val * cool_day * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 4
-                                ),
-                            }
-                        )
+            try:
+                if energy_source == "direct":
+                    pts_h, u_h, _ = self._fetch_chart(
+                        owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                        cid=cid,
+                        contract=contract,
+                        measure="energy",
+                        unit="kWh",
+                        resolution="hour",
+                        start_iso=h_from,
+                        end_iso=h_to,
+                        active=active_flag,
+                    )
+                    h_fac = _energy_unit_factor(u_h) or energy_factor
+                    for ident, val in pts_h:
+                        dt = _ident_to_cph_datetime(ident)
+                        if dt:
+                            hourly_intervals.append(
+                                {"start": dt.isoformat(), "kwh": round(val * h_fac, 4)}
+                            )
+                else:
+                    cool_day = daily_cooling.get(day_s)
+                    if not cool_day or cool_day <= 0:
+                        continue
+                    pts_h, _, _ = self._fetch_chart(
+                        owner_id=VERDO_CONSUMPTION_OWNER_ID,
+                        cid=cid,
+                        contract=contract,
+                        measure="volume",
+                        unit="m3",
+                        resolution="hour",
+                        start_iso=h_from,
+                        end_iso=h_to,
+                        active=active_flag,
+                    )
+                    for ident, m3_val in pts_h:
+                        dt = _ident_to_cph_datetime(ident)
+                        if dt:
+                            hourly_intervals.append(
+                                {
+                                    "start": dt.isoformat(),
+                                    "kwh": round(
+                                        m3_val * cool_day * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 4
+                                    ),
+                                }
+                            )
+            except VerdoError as err:
+                if err.__cause__ is not None and _is_timeout_error(err.__cause__):
+                    _LOGGER.warning(
+                        "Verdo hourly chart timed out on %s; keeping %d hourly intervals and daily/monthly/yearly data",
+                        day_s,
+                        len(hourly_intervals),
+                    )
+                    break
+                raise
 
         monthly_cooling: dict[int, dict[int, float]] = {}
         for (yr, mo), val in mo_c_raw.items():

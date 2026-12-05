@@ -138,13 +138,13 @@
       "name": "Struer Energi",
       "city": "Struer",
       "portal_url": "https://struerenergi.dk/selvbetjening/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "MitID",
       "backend": "kmd",
       "latitude": 56.492,
       "longitude": 8.594,
-      "notes": "Min Forsyning (KMD). MitID or email + activation code.",
+      "notes": "KMD Min Forsyning 2 (OIDC discovery bekræftet live mod mf 0460000). Bekræftet live via issue #121 af @kraen med lokalt MitID (Pure-HA SRP + OIDC PKCE) og kWh/m³-måling (direct_temp_unit: false).",
       "tariffs": [
         {
           "year": 2026,
@@ -663,6 +663,37 @@
           ],
           "source": "https://www.fors.dk/priser/priser-paa-fjernvarme/priser-paa-fjernvarme-i-roskilde/",
           "source_note": "Priser på fjernvarme i Roskilde 2026 (Fors Varme Roskilde A/S, inkl. moms): Variabel varmepris 704,09 kr./MWh inkl. moms / 563,27 ekskl. (0,70409 kr./kWh). Fast arealpris (0–500 m² BBR): 38,45 kr./m²/år inkl. moms / 30,76 ekskl. Målerabonnement: 625,00 kr./år inkl. moms / 500,00 ekskl. Dynamisk afkølingstakst uden midterzone (fors.dk/fjernvarme/faa-hjaelp-til-din-fjernvarme/afkoeling-og-returtemperatur/): forventet returtemperatur 47,5 °C ved 55 °C fremløb, 40,0 °C ved 70 °C fremløb og 36,25 °C ved 85 °C fremløb; bonus -2,64 kr./MWh/°C (-0,00264 kr./kWh/°C) under kravet og ekstrabetaling +5,29 kr./MWh/°C (+0,00529 kr./kWh/°C) over kravet inkl. moms."
+        }
+      ]
+    },
+    {
+      "id": "glostrup-forsyning",
+      "name": "Glostrup Forsyning",
+      "city": "Glostrup",
+      "portal_url": "https://glostrupforsyning.dk/selvbetjening/min-forsyning",
+      "portal_aliases": [
+        "https://glostrupforsyning.dk/selvbetjening",
+        "https://minforsyning-2.kmd.dk/?plant=364&utility=5&plus=True",
+        "https://minforsyning-2.kmd.dk/?plant=364&utility=5",
+        "https://minforsyning-2.kmd.dk/login?plant=364&utility=5"
+      ],
+      "kmd_utility_code": "0364005",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "MitID",
+      "backend": "kmd",
+      "latitude": 55.667,
+      "longitude": 12.4,
+      "notes": "KMD Min Forsyning 2 (minforsyning-2.kmd.dk, plant 364 / utility 0364005; OIDC discovery bekræftet live fra glostrupforsyning.dk/selvbetjening/min-forsyning). Bekræftet live via issue #122 af @Jermo66 med lokalt MitID (Pure-HA SRP + OIDC PKCE) og GJ/m³-måling (GJ omregnes automatisk til kWh; direct_temp_unit: false). Officielle 2026-takster indbygget (120,50 kr./GJ = 0,4338 kr./kWh inkl. moms og administrationsbidrag 1.053,50 kr./år); fast effektbidrag (930,25 kr./kW/år) og evt. PLUS-abonnement (375,00 kr./mdr. + 10 % af fast bidrag) kan lægges ind under fast årsbidrag i ⚙️.",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.4338,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_year": 1053.5,
+          "source": "https://glostrupforsyning.dk/files/media/document/Prisliste%202026.pdf",
+          "source_note": "Prisliste 2026 (Glostrup Forsyning / Glostrup Varme A/S, inkl. moms): Forbrugsbidrag 120,50 kr./GJ inkl. moms (svarende til 433,80 kr./MWh = 0,4338 kr./kWh inkl. moms). Administrationsbidrag (BASIS og PLUS): 1.053,50 kr./år inkl. moms. Fast bidrag (kW-baseret, ikke m²): 930,25 kr./kW/år (1–1.500 kW) + evt. PLUS-abonnement 375,00 kr./mdr. og 10 % supplerende abonnementsbidrag af det faste bidrag (kan indtastes samlet som fast årsbidrag under ⚙️). Afkølingstarif (årsafkøling ΔT): neutralzone 26–32 °C ΔT; fradrag -1,11 kr./GJ/°C (-0,004 kr./kWh/°C) over 32 °C ΔT og tillæg +1,11 kr./GJ/°C (+0,004 kr./kWh/°C) under 26 °C ΔT."
         }
       ]
     },

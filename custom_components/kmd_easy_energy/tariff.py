@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
 
 from homeassistant.config_entries import ConfigEntry
 
@@ -151,6 +152,27 @@ def _norm_portal_url(url: Any) -> str:
     return re.sub(r"^(https?://)www\.", r"\1", raw)
 
 
+def _extract_kmd_utility_code(url: Any) -> str | None:
+    """Extract a 7-digit KMD utility code (PPPPUUU) from MF2 or identity URLs."""
+    raw = str(url or "").strip()
+    if not raw:
+        return None
+    qs = {k.lower(): v for k, v in parse_qs(urlparse(raw).query).items()}
+    plant = (qs.get("plant") or [""])[0].strip()
+    utility = (qs.get("utility") or [""])[0].strip()
+    if plant.isdigit() and utility.isdigit():
+        return f"{int(plant):04d}{int(utility):03d}"
+    if len(utility) == 7 and utility.isdigit():
+        return utility
+    ret = (qs.get("returnurl") or [""])[0].strip()
+    if ret:
+        inner_qs = {k.lower(): v for k, v in parse_qs(urlparse(unquote(ret)).query).items()}
+        inner_util = (inner_qs.get("utility") or [""])[0].strip()
+        if len(inner_util) == 7 and inner_util.isdigit():
+            return inner_util
+    return None
+
+
 def match_utility_for_entry(
     entry_data: Mapping[str, Any],
     utilities: list[dict[str, Any]] | None = None,
@@ -194,6 +216,20 @@ def match_utility_for_entry(
         )
         if by_portal is not None:
             return by_portal
+
+        kmd_code = _extract_kmd_utility_code(entry_data.get(CONF_PORTAL_URL))
+        if kmd_code:
+            by_kmd_code = next(
+                (
+                    u
+                    for u in utilities
+                    if u.get("id") not in _GENERIC_UTILITY_IDS
+                    and str(u.get("kmd_utility_code") or "").strip() == kmd_code
+                ),
+                None,
+            )
+            if by_kmd_code is not None:
+                return by_kmd_code
 
     return next((u for u in utilities if u.get("id") == utility_id), None)
 

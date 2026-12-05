@@ -874,6 +874,14 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert kerteminde["backend"] == "kmd"
     assert kerteminde["status"] == "confirmed"
     assert kerteminde["tier"] == "confirmed"
+    struer = by_id["struer-energi"]
+    assert struer["backend"] == "kmd"
+    assert struer["status"] == "confirmed"
+    assert struer["tier"] == "confirmed"
+    glostrup = by_id["glostrup-forsyning"]
+    assert glostrup["backend"] == "kmd"
+    assert glostrup["status"] == "confirmed"
+    assert glostrup["tier"] == "confirmed"
     for uid in eforsyning:
         u = by_id[uid]
         assert is_uuid(u["eforsyning_supplier_id"]), uid

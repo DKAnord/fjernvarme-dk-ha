@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 91
+    assert len(utilities) == 92
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 91
-    assert len({u["id"] for u in utilities}) == 91
+    assert len(with_tariffs) == len(utilities) == 92
+    assert len({u["id"] for u in utilities}) == 92
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 17, "eforsyning": 67, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {"kmd": 18, "eforsyning": 67, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3244,3 +3244,65 @@ def test_logten_skodstrup_fjernvarmevaerk_confirmed_2026_2027_and_custom_matchin
     assert r_27.price_dkk_per_kwh == 0.815
     assert r_27.fixed_fee_dkk_per_m2_year == 21.25
     assert r_27.suggested_fixed_fee_dkk_per_year == 937.5
+
+
+def test_struer_energi_confirmed_and_glostrup_forsyning_2026_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    struer = by_id["struer-energi"]
+    assert struer["status"] == "confirmed"
+    assert struer["tier"] == "confirmed"
+    s_26 = resolve_tariff(
+        _entry(data={"utility_id": "struer-energi"}),
+        today=date(2026, 12, 5),
+        utilities=utilities,
+    )
+    assert s_26.utility_id == "struer-energi"
+    assert s_26.price_dkk_per_kwh == 0.725
+    assert s_26.fixed_fee_dkk_per_m2_year == 10.25
+    assert s_26.suggested_fixed_fee_dkk_per_year == 975.0
+
+    glostrup = by_id["glostrup-forsyning"]
+    assert glostrup["status"] == "confirmed"
+    assert glostrup["tier"] == "confirmed"
+    assert glostrup["kmd_utility_code"] == "0364005"
+    assert glostrup["portal_url"] == "https://glostrupforsyning.dk/selvbetjening/min-forsyning"
+
+    for portal in (
+        "https://glostrupforsyning.dk/selvbetjening",
+        "https://minforsyning-2.kmd.dk/?plant=364&utility=5&plus=True",
+        "https://easy-energy-identity.kmd.dk/Identity/Account/Sign/Login?ReturnUrl=%2Foidc%2Fauthorize%3Fclient_id%3D1DA5CFAF-F67F-4DA1-A1A6-513A7768F994%26utility%3D0364005%26login_type%3Dmf",
+    ):
+        matched = match_utility_for_entry(
+            {"utility_id": "custom", "portal_url": portal},
+            utilities,
+        )
+        assert matched is not None and matched["id"] == "glostrup-forsyning", portal
+
+    g_26 = resolve_tariff(
+        _entry(data={"utility_id": "glostrup-forsyning"}),
+        today=date(2026, 12, 5),
+        utilities=utilities,
+    )
+    assert g_26.utility_id == "glostrup-forsyning"
+    assert g_26.price_dkk_per_kwh == 0.4338
+    assert g_26.price_dkk_per_m3 is None
+    assert g_26.fixed_fee_dkk_per_m2_year is None
+    assert g_26.suggested_fixed_fee_dkk_per_year == 1053.5
+
+    g_custom = resolve_tariff(
+        _entry(
+            data={
+                "utility_id": "custom",
+                "portal_url": "https://easy-energy-identity.kmd.dk/Identity/Account/Sign/Login?ReturnUrl=%2Foidc%2Fauthorize%3Fclient_id%3D1DA5CFAF-F67F-4DA1-A1A6-513A7768F994%26utility%3D0364005%26login_type%3Dmf",
+            },
+        ),
+        today=date(2026, 12, 5),
+        utilities=utilities,
+    )
+    assert g_custom.utility_id == "glostrup-forsyning"
+    assert g_custom.price_dkk_per_kwh == 0.4338
+    assert g_custom.suggested_fixed_fee_dkk_per_year == 1053.5

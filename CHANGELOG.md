@@ -2,6 +2,13 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.7.8] - 2026-12-05
+
+### Tilføjet & Bekræftet
+- **Struer Energi bekræftet live ([issue #121](https://github.com/DKAnord/fjernvarme-dk-ha/issues/121), tak til `@kraen`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** KMD Min Forsyning 2-værk (`struer-energi`, `https://struerenergi.dk/selvbetjening/`, verificeret live med lokalt MitID og `kWh`/`m³`-måling samt officielle 2026-takster).
+- **Glostrup Forsyning tilføjet og bekræftet live + 2026-takster ([issue #122](https://github.com/DKAnord/fjernvarme-dk-ha/issues/122), tak til `@Jermo66`):** Tilføjet som dedikeret ✅ **Bekræftet** KMD Min Forsyning 2-værk (`glostrup-forsyning`, `plant=364&utility=5` / `utility 0364005`, `https://glostrupforsyning.dk/selvbetjening/min-forsyning`, automatisk opgradering fra `custom` via både portal-URL og KMD `utility`-kode — nu **67** live-bekræftede værker og **92/92** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026-takster inkl. moms (`120,50 kr./GJ` = `0,4338 kr./kWh`, administrationsbidrag `1.053,50 kr./år`, `GJ`/`m³`-måling med automatisk omregning til `kWh`).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.7.8`.
+
 ## [1.7.7] - 2026-12-04
 
 ### Tilføjet & Bekræftet

@@ -3716,12 +3716,39 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_finish_backend_sync(state, today)
         self._schedule_reload_if_capabilities_grew(state, before)
 
+    @staticmethod
+    def _verdo_sync_flags(
+        state: Mapping[str, Any], today: dt_mod.date
+    ) -> tuple[bool, bool]:
+        """Return ``(first_sync, include_prev_year_monthly)`` for Verdo fetches."""
+        daily_hist = state.get("daily_kwh_history") or {}
+        verdo_meta = state.get("verdo") or {}
+        prev_yr_s = str(today.year - 1)
+        pos_months = {
+            str(d)[:7]
+            for d, v in daily_hist.items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+        }
+        first_sync = (not daily_hist) or (
+            not verdo_meta.get("history_v2") and len(pos_months) < 6
+        )
+        has_prev_monthly = bool((state.get("monthly") or {}).get(prev_yr_s))
+        cool = state.get("cooling") or {}
+        has_prev_cool = bool(cool.get(f"monthly_{prev_yr_s}"))
+        has_prev_cool_ann = bool((cool.get("annual") or {}).get(prev_yr_s))
+        include_prev_year_monthly = (
+            first_sync
+            or (not has_prev_monthly)
+            or (has_prev_cool_ann and not has_prev_cool)
+        )
+        return (first_sync, include_prev_year_monthly)
+
     async def async_sync_verdo(self) -> None:
         """One Verdo email+password sync: FoxIDs login -> contracts -> charts -> stats."""
         state = await self._async_load_cache()
         before = set(self._entity_capabilities_for(state))
         today = copenhagen_today()
-        first_sync = not (state.get("daily_kwh_history") or {})
+        first_sync, include_prev_year_monthly = self._verdo_sync_flags(state, today)
         cached_hourly_days = self._cached_verdo_hourly_days(state)
 
         def _run() -> dict[str, Any]:
@@ -3730,6 +3757,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return client.fetch(
                     today,
                     first_sync=first_sync,
+                    include_prev_year_monthly=include_prev_year_monthly,
                     cached_hourly_days=cached_hourly_days,
                 )
             finally:
@@ -3750,7 +3778,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state = await self._async_load_cache()
         before = set(self._entity_capabilities_for(state))
         today = copenhagen_today()
-        first_sync = not (state.get("daily_kwh_history") or {})
+        first_sync, include_prev_year_monthly = self._verdo_sync_flags(state, today)
         cached_hourly_days = self._cached_verdo_hourly_days(state)
         client = self._make_verdo_client(session=session, user_token=user_token)
         try:
@@ -3758,6 +3786,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 lambda: client.fetch(
                     today,
                     first_sync=first_sync,
+                    include_prev_year_monthly=include_prev_year_monthly,
                     cached_hourly_days=cached_hourly_days,
                 )
             )

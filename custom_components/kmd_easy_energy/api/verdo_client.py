@@ -1121,6 +1121,7 @@ class VerdoClient:
         today: date,
         *,
         first_sync: bool = False,
+        include_prev_year_monthly: bool = False,
         cached_hourly_days: set[str] | None = None,
     ) -> dict[str, Any]:
         """Fetch yearly, monthly, daily, cooling, and recent hourly Verdo heat data."""
@@ -1205,9 +1206,9 @@ class VerdoClient:
             active=active_flag,
         )
 
-        # 2. Monthly totals for current year (+ previous year on first sync / Jan-Feb)
+        # 2. Monthly totals for current year (+ previous year on first sync / backfill / Jan-Feb)
         mo_years = [today.year]
-        if first_sync or today.month <= 2:
+        if first_sync or include_prev_year_monthly or today.month <= 2:
             mo_years.append(today.year - 1)
         mo_e_raw: list[tuple[str, float, str | None]] = []
         mo_v_raw: dict[tuple[int, int], float] = {}
@@ -1364,22 +1365,49 @@ class VerdoClient:
         daily_kwh: dict[str, float] = {}
         monthly_energy: dict[int, dict[int, float]] = {}
         annual_energy: dict[str, int] = {}
+        yr_c_map = {
+            dt.year: val
+            for ident, val in yr_c_pts
+            if (dt := _ident_to_cph_datetime(ident)) and val > 0
+        }
 
         if has_direct_daily_energy or has_direct_monthly_energy:
             energy_source = "direct"
-            for day_s, (val, u) in daily_e_raw.items():
-                fac = _energy_unit_factor(u) or energy_factor
-                daily_kwh[day_s] = round(val * fac, 3)
             for ident, val, u in mo_e_raw:
                 dt = _ident_to_cph_datetime(ident)
                 fac = _energy_unit_factor(u) or energy_factor
                 if dt and val > 0:
                     monthly_energy.setdefault(dt.year, {})[dt.month] = round(val * fac, 2)
+            for (yr, mo), m3_val in mo_v_raw.items():
+                if mo not in monthly_energy.get(yr, {}) and m3_val > 0:
+                    cool_val = mo_c_raw.get((yr, mo))
+                    if cool_val and cool_val > 0:
+                        monthly_energy.setdefault(yr, {})[mo] = round(
+                            m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 2
+                        )
             yr_fac = _energy_unit_factor(yr_e_unit) or energy_factor
             for ident, val in yr_e_pts:
                 dt = _ident_to_cph_datetime(ident)
                 if dt and val > 0:
                     annual_energy[str(dt.year)] = round(val * yr_fac)
+            for ident, m3_val in yr_v_pts:
+                dt = _ident_to_cph_datetime(ident)
+                if dt and str(dt.year) not in annual_energy and m3_val > 0:
+                    cool_val = yr_c_map.get(dt.year)
+                    if cool_val and cool_val > 0:
+                        annual_energy[str(dt.year)] = round(
+                            m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K
+                        )
+            for day_s, (val, u) in daily_e_raw.items():
+                fac = _energy_unit_factor(u) or energy_factor
+                daily_kwh[day_s] = round(val * fac, 3)
+            for day_s, m3_val in daily_m3.items():
+                if daily_kwh.get(day_s, 0.0) <= 0 and m3_val > 0:
+                    cool_val = daily_cooling.get(day_s)
+                    if cool_val and cool_val > 0:
+                        daily_kwh[day_s] = round(
+                            m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 3
+                        )
         else:
             energy_source = "derived_from_m3_and_cooling"
             detected_energy_unit = detected_energy_unit or "kWh"
@@ -1397,11 +1425,6 @@ class VerdoClient:
                     monthly_energy.setdefault(yr, {})[mo] = round(
                         m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 2
                     )
-            yr_c_map = {
-                dt.year: val
-                for ident, val in yr_c_pts
-                if (dt := _ident_to_cph_datetime(ident)) and val > 0
-            }
             for ident, m3_val in yr_v_pts:
                 dt = _ident_to_cph_datetime(ident)
                 cool_val = yr_c_map.get(dt.year) if dt else None
@@ -1409,6 +1432,27 @@ class VerdoClient:
                     annual_energy[str(dt.year)] = round(
                         m3_val * cool_val * WATER_HEAT_CAPACITY_KWH_PER_M3_K
                     )
+
+        # Drop placeholder all-zero daily months when the portal has positive monthly totals.
+        pos_kwh_months = {
+            (yr, mo)
+            for yr, mmap in monthly_energy.items()
+            for mo, val in mmap.items()
+            if val > 0
+        }
+        pos_m3_months = {ym for ym, val in mo_v_raw.items() if val > 0}
+        for series, pos_months in ((daily_kwh, pos_kwh_months), (daily_m3, pos_m3_months)):
+            by_month: dict[tuple[int, int], list[str]] = {}
+            for day_s in list(series):
+                try:
+                    ym = (int(day_s[:4]), int(day_s[5:7]))
+                except (ValueError, IndexError):
+                    continue
+                by_month.setdefault(ym, []).append(day_s)
+            for ym, mdays in by_month.items():
+                if ym in pos_months and all(series[d] <= 0 for d in mdays):
+                    for d in mdays:
+                        series.pop(d, None)
 
         # Trim trailing zero-only unsettled lag days after the last active reading day.
         all_days = sorted(set(daily_kwh) | set(daily_m3) | set(daily_cooling))

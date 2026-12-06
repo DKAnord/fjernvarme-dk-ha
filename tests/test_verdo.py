@@ -1794,3 +1794,167 @@ def test_verdo_fetch_chart_retries_and_fetch_keeps_daily_when_hourly_times_out()
             start_iso="2026-01-01T00:00:00Z",
             end_iso="2027-01-01T00:00:00Z",
         )
+
+
+# ------------------------------------------------------------------ 2025 & Jan-Sep backfill (#127)
+
+
+def test_apply_verdo_data_preserves_prior_year_and_purges_zero_only_daily_months() -> None:
+    day_oct = date(2026, 10, 15)
+    day_nov = date(2026, 11, 29)
+    state: dict = {
+        "monthly": {
+            "2025": {"Jan": 1500, "Okt": 900},
+            "2026": {"Jan": 1400, "Sep": 700, "Okt": 950},
+        },
+        "annual": {"2025": 12000, "2026": 10000},
+        "cooling": {
+            "annual": {"2025": 31.5, "2026": 33.0},
+            "monthly_2025": {"Jan": 31.0, "Okt": 32.5},
+            "monthly_2026": {"Okt": 33.5},
+        },
+        "daily_kwh_history": {
+            "2026-09-01": 0.0,
+            "2026-09-02": 0.0,
+            day_oct.isoformat(): 30.0,
+        },
+        "daily_m3_history": {
+            "2026-09-01": 0.0,
+            "2026-09-02": 0.0,
+            day_oct.isoformat(): 0.9,
+        },
+    }
+    fetched = {
+        "contract_meta": {"cid": DEMO_CID, "contract": DEMO_CONTRACT},
+        "daily_rows": [
+            {"date": day_oct.isoformat(), "kwh": 30.0, "m3": 0.9},
+            {"date": day_nov.isoformat(), "kwh": 50.0, "m3": 1.4},
+        ],
+        "daily_cooling": {day_nov.isoformat(): 35.0},
+        "monthly_energy": {2026: {9: 750.0, 10: 950.0}},
+        "annual_energy": {"2026": 10500},
+        "monthly_cooling": {2026: {10: 33.5}},
+        "annual_cooling": {"2025": 31.5, "2026": 34.0},
+        "hourly_intervals": [],
+        "energy_unit": "kWh",
+        "energy_source": "direct",
+        "cooling_unit": "°C",
+        "requests": 10,
+    }
+
+    apply_verdo_data(state, fetched, TODAY, cooling_low_limit=25.0)
+
+    assert state["monthly"]["2025"] == {"Jan": 1500, "Okt": 900}
+    assert state["annual"]["2025"] == 12000
+    assert state["cooling"]["annual"]["2025"] == 31.5
+    assert state["cooling"]["monthly_2025"] == {"Jan": 31.0, "Okt": 32.5}
+    # Stale 0-only Sep daily placeholder purged so portal monthly 750 kWh isn't masked
+    assert "2026-09-01" not in state["daily_kwh_history"]
+    assert "2026-09-01" not in state["daily_m3_history"]
+    assert state["monthly"]["2026"]["Jan"] == 1400
+    assert state["monthly"]["2026"]["Sep"] == 750
+    assert state["monthly"]["2026"]["Nov"] == 50
+    assert state["verdo"]["history_v2"] is True
+
+
+def test_verdo_client_fetch_drops_zero_daily_months_and_derives_missing_months() -> None:
+    seen_month_years: set[str] = set()
+
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(url, f'<html><head><meta name="me" content="{DEMO_TOKEN}"></head></html>')
+        p = call["params"]
+        res, measure, owner = p["resolution"], p["measure"], p["ownerid"]
+        if res == "year":
+            if owner == "568":
+                return _FakeHttpResp(url, _chart_payload([("2025-01-01T00:00:00", 31.0), ("2026-01-01T00:00:00", 33.0)], unit="°C"))
+            if measure == "energy":
+                return _FakeHttpResp(url, _chart_payload([("2025-01-01T00:00:00", 11000.0), ("2026-01-01T00:00:00", 8500.0)], unit="kWh"))
+            return _FakeHttpResp(url, _chart_payload([("2025-01-01T00:00:00", 300.0), ("2026-01-01T00:00:00", 230.0)], unit="m3"))
+        if res == "month":
+            seen_month_years.add(p["inclusivefrom"][:4])
+            # 2025 query (`inclusivefrom` 2024-12-31T23:00Z)
+            if p["inclusivefrom"].startswith("2024-12") or p["inclusivefrom"].startswith("2025-01"):
+                if owner == "568":
+                    return _FakeHttpResp(url, _chart_payload([("2025-01-01T00:00:00", 31.0)], unit="°C"))
+                if measure == "energy":
+                    return _FakeHttpResp(url, _chart_payload([("2025-01-01T00:00:00", 1600.0)], unit="kWh"))
+                return _FakeHttpResp(url, _chart_payload([("2025-01-01T00:00:00", 44.0)], unit="m3"))
+            # 2026 query: Aug has only m3 + cooling, Sep & Oct have direct energy
+            if owner == "568":
+                return _FakeHttpResp(
+                    url,
+                    _chart_payload([("2026-08-01T00:00:00", 30.0), ("2026-09-01T00:00:00", 32.0), ("2026-10-01T00:00:00", 34.0)], unit="°C"),
+                )
+            if measure == "energy":
+                return _FakeHttpResp(
+                    url,
+                    _chart_payload([("2026-08-01T00:00:00", 0.0), ("2026-09-01T00:00:00", 600.0), ("2026-10-01T00:00:00", 1000.0)], unit="kWh"),
+                )
+            return _FakeHttpResp(
+                url,
+                _chart_payload([("2026-08-01T00:00:00", 20.0), ("2026-09-01T00:00:00", 16.0), ("2026-10-01T00:00:00", 26.0)], unit="m3"),
+            )
+        if res == "week":
+            # Oct has real daily rows; Sep returns all-0.0 placeholder rows without nodata
+            if p["inclusivefrom"].startswith("2026-09-30") or p["inclusivefrom"].startswith("2026-10-01"):
+                if owner == "568":
+                    return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 10, 5)), 34.0)], unit="°C"))
+                if measure == "energy":
+                    return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 10, 5)), 35.0)], unit="kWh"))
+                return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 10, 5)), 1.0)], unit="m3"))
+            if p["inclusivefrom"].startswith("2026-08-31") or p["inclusivefrom"].startswith("2026-09-01"):
+                zeros = [(_cph_iso(date(2026, 9, d)), 0.0) for d in (1, 2, 3)]
+                return _FakeHttpResp(url, _chart_payload(zeros, unit="°C" if owner == "568" else ("kWh" if measure == "energy" else "m3")))
+            return _FakeHttpResp(url, _chart_payload([], unit="kWh", nodata_code=2))
+        if res == "hour":
+            return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 10, 5), 0), 1.5)], unit="kWh"))
+        raise AssertionError(url)
+
+    client = VerdoClient(PORTAL_URL, session=FakeVerdoHttpSession(handler), user_token=DEMO_TOKEN, retry_delay=0)
+    fetched = client.fetch(TODAY, first_sync=False, include_prev_year_monthly=True)
+
+    # 2025 monthly chart fetched despite first_sync=False
+    assert fetched["monthly_energy"][2025][1] == 1600.0
+    assert fetched["monthly_cooling"][2025][1] == 31.0
+    # 2026-08 fell back per-month to m3 * cooling * 1.163; 2026-09 kept direct 600.0
+    assert fetched["monthly_energy"][2026][8] == round(20.0 * 30.0 * WATER_HEAT_CAPACITY_KWH_PER_M3_K, 2)
+    assert fetched["monthly_energy"][2026][9] == 600.0
+    # Placeholder all-zero 2026-09 daily rows dropped while 2026-10 real daily row remains
+    assert [r["date"] for r in fetched["daily_rows"]] == ["2026-10-05"]
+    assert seen_month_years
+
+
+def test_coordinator_verdo_sync_flags_trigger_backfill_then_stay_incremental() -> None:
+    from kmd_easy_energy.coordinator import KMDEasyEnergyCoordinator
+
+    # Pre-history_v2 partial cache (only Oct & Nov -> <6 months, no 2025 monthly) -> backfill
+    partial = {
+        "daily_kwh_history": {"2026-10-01": 25.0, "2026-11-01": 40.0},
+        "monthly": {"2026": {"Okt": 700, "Nov": 900}},
+        "cooling": {"annual": {"2025": 31.0, "2026": 33.0}},
+    }
+    assert KMDEasyEnergyCoordinator._verdo_sync_flags(partial, TODAY) == (True, True)
+
+    # history_v2 present with 2025 monthly energy, but missing 2025 monthly cooling -> prev-year monthly only
+    missing_cool_m = {
+        "daily_kwh_history": {"2026-10-01": 25.0, "2026-11-01": 40.0},
+        "monthly": {"2025": {"Jan": 1500}, "2026": {"Okt": 700}},
+        "cooling": {"annual": {"2025": 31.0, "2026": 33.0}},
+        "verdo": {"history_v2": True},
+    }
+    assert KMDEasyEnergyCoordinator._verdo_sync_flags(missing_cool_m, TODAY) == (False, True)
+
+    # Complete cache -> incremental sync
+    complete = {
+        "daily_kwh_history": {"2026-10-01": 25.0, "2026-11-01": 40.0},
+        "monthly": {"2025": {"Jan": 1500}, "2026": {"Okt": 700}},
+        "cooling": {"annual": {"2025": 31.0, "2026": 33.0}, "monthly_2025": {"Jan": 31.0}},
+        "verdo": {"history_v2": True},
+    }
+    assert KMDEasyEnergyCoordinator._verdo_sync_flags(complete, TODAY) == (False, False)

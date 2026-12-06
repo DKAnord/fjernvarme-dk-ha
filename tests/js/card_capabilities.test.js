@@ -1228,4 +1228,135 @@ try {
 vdPwSynced.shadowRoot.getElementById("syncBtn").listeners.click();
 assert.deepStrictEqual(calls.pop(), ["kmd_easy_energy", "sync", { entry_id: "e_vd" }], "Verdo password syncBtn calls sync");
 
+// 33) Issue #124: E|Forsyning daily visuals, cooling KPI alongside return temp, expected curves, and daily temp correlation (DA & EN)
+const ef124Attrs = {
+  backend: "eforsyning",
+  data_source: "E|Forsyning",
+  utility: "Solrød Fjernvarme",
+  utility_id: "eforsyning-custom",
+  portal_url: "https://eforsyning.dk/solrodfjernvarme/",
+  forward_temp: 69.0,
+  forward_temp_source: "meter",
+  expected_return_temp: 37.0,
+  expected_return_auto: true,
+  capabilities: [
+    "auto_sync", "cooling", "cost", "daily", "expected_energy",
+    "expected_return", "expected_volume", "forward_temp", "monthly",
+    "temperatures", "volume",
+  ],
+  monthly: { "2026": { Jan: 1800, Nov: 950 } },
+  daily: {
+    month: "November 2026",
+    latest_date: "2026-11-04",
+    latest_complete: true,
+    gennemsnit: 28,
+    days: { "1": 25, "2": 30, "3": 29, "4": 28 },
+    expected_days: { "1": 27, "2": 29, "3": 31, "4": 30 },
+  },
+  daily_m3: {
+    month: "November 2026",
+    latest_date: "2026-11-04",
+    total: 2.4,
+    days: { "1": 0.6, "2": 0.7, "3": 0.55, "4": 0.55 },
+    expected_days: { "1": 0.65, "2": 0.68, "3": 0.6, "4": 0.58 },
+  },
+  return_temp: {
+    annual: { "2026": 32.0 },
+    forward_annual: { "2026": 69.0 },
+    monthly_2026: { Jan: 33.0, Nov: 31.5 },
+    forward_monthly_2026: { Jan: 71.0, Nov: 68.0 },
+    expected_monthly_2026: { Jan: 37.0, Nov: 36.5 },
+  },
+  cooling: {
+    latest: 37.0,
+    annual: { "2026": 37.0 },
+    daily_days: { "1": 38.0, "2": 37.5, "3": 36.5, "4": 37.0 },
+  },
+  latest_reading: {
+    date: "2026-11-04",
+    kwh: 28.0,
+    m3: 0.55,
+    expected_kwh: 30.0,
+    expected_m3: 0.58,
+    temp_forward: 69.0,
+    temp_return: 32.0,
+    cooling: 37.0,
+  },
+  cost_estimate: {
+    effective_price_dkk_per_kwh: 0.8,
+    latest_day_dkk: 22,
+    latest_day_kwh: 28,
+    latest_day_label: "4. November 2026",
+    current_month_dkk: 90,
+    ytd_dkk: 2200,
+  },
+  insights: {
+    baseload_kwh_mo: 150,
+    daily_temp_corr: {
+      days: 15,
+      heating_days: 15,
+      r2_pct: 92.4,
+      reliable: true,
+      slope_kwh_per_c: 2.4,
+      dkk_per_deg_c: 1.92,
+      intercept_at_0c: 55.0,
+      fit_line: [[0.0, 55.0], [10.0, 31.0]],
+      latest_day: { date: "2026-11-04", temp_c: 6.5, kwh: 28.0, expected_kwh: 39.4, diff_pct: -28.9 },
+      points: Array.from({ length: 15 }, (_, idx) => [`2026-10-${String(idx + 10).padStart(2, "0")}`, idx, 55 - 2.4 * idx]),
+    },
+  },
+};
+const ef124DaHtml = render(ef124Attrs, []).shadowRoot.innerHTML;
+const ef124Secs = sections(ef124DaHtml);
+for (const reqSec of ["temp-profile", "daily-volume", "temp-correlation", "daily", "ins-temp-corr", "ins-temp"]) {
+  assert.ok(ef124Secs.includes(reqSec), `issue #124 DA renders ${reqSec}`);
+}
+assert.ok(!ef124Secs.includes("ins-cooling"), "does not duplicate separate ins-cooling when ins-temp shows forward & ΔT");
+assert.ok(ef124DaHtml.includes('data-kpi="cooling"'), "renders Cooling KPI alongside Return Temp KPI");
+assert.ok(ef124DaHtml.includes("Fremløb 69,0 °C − Retur 32,0 °C"), "Cooling KPI subtitle shows forward − return");
+assert.ok(ef124DaHtml.includes('data-role="forward-temp-line"') && ef124DaHtml.includes('data-role="return-temp-line"'), "temp-profile draws forward and return curves");
+assert.ok(ef124DaHtml.includes('data-role="expected-m3-curve"'), "daily-volume draws expected m³ curve");
+assert.ok(ef124DaHtml.includes('data-role="expected-kwh-curve"'), "daily chart draws expected kWh curve");
+assert.ok(ef124DaHtml.includes('data-role="temp-corr-line"'), "temp-correlation scatter plot draws heating signature trendline");
+assert.ok(ef124DaHtml.includes("+2,4 kWh/dag pr. °C koldere (R² 92%)"), "DA daily temp correlation insight headline");
+assert.ok(ef124DaHtml.includes("0,55 m³") && ef124DaHtml.includes("forv. 30 kWh"), "latest-day cost KPI shows m³ and expected kWh");
+
+const ef124EnCard = new Card();
+ef124EnCard.setConfig({ language: "en" });
+ef124EnCard.hass = mkHass(ef124Attrs, []);
+const ef124EnHtml = ef124EnCard.shadowRoot.innerHTML;
+assert.ok(ef124EnHtml.includes("+2.4 kWh/day per °C colder (R² 92%)") || ef124EnHtml.includes("+2,4 kWh/day per °C colder (R² 92%)"), "EN daily temp correlation insight headline");
+assert.ok(ef124EnHtml.includes("Forward 69,0 °C − Return 32,0 °C") || ef124EnHtml.includes("Forward 69.0 °C − Return 32.0 °C"), "EN Cooling KPI subtitle");
+
+// Daily-mode fallback for temp-profile when fewer than 2 months exist
+const ef124DailyOnlyTempHtml = render(Object.assign({}, ef124Attrs, {
+  return_temp: {
+    annual: { "2026": 32.0 },
+    monthly_2026: { Nov: 32.0 },
+    forward_monthly_2026: { Nov: 69.0 },
+    daily_forward: { "1": 70.0, "2": 68.5, "3": 69.0 },
+    daily_return: { "1": 31.0, "2": 32.0, "3": 31.5 },
+    daily_expected: { "1": 37.0, "2": 36.5, "3": 37.0 },
+  },
+}), []).shadowRoot.innerHTML;
+assert.ok(sections(ef124DailyOnlyTempHtml).includes("temp-profile"), "temp-profile falls back to daily readings when <2 months exist");
+assert.ok(ef124DailyOnlyTempHtml.includes('data-role="forward-temp-line"'), "daily temp-profile draws forward line");
+
+// Users WITHOUT #124 data (even legacy without capabilities) must see ZERO extra graphs
+const minimalNo124Html = render({
+  backend: "kmd",
+  annual: { "2026": 5000 },
+  monthly: { "2026": { Jan: 900, Nov: 600 } },
+  daily: { month: "Nov 2026", days: { "1": 20, "2": 22 }, gennemsnit: 21, latest_complete: true, latest_date: "2026-11-02" },
+  return_temp: { annual: { "2026": 33.0 }, monthly_2026: { Jan: 33.0, Nov: 32.0 } },
+  insights: { temp_r2_pct: 88, temp_r2_reliable: true },
+}, []).shadowRoot.innerHTML;
+const minimalSecs = sections(minimalNo124Html);
+for (const hidden of ["temp-profile", "daily-volume", "temp-correlation"]) {
+  assert.ok(!minimalSecs.includes(hidden), `user without #124 data never sees ${hidden}`);
+}
+assert.ok(!minimalNo124Html.includes('data-role="expected-kwh-curve"'), "no expected-kwh-curve without expected data");
+assert.ok(!minimalNo124Html.includes('data-role="expected-m3-curve"'), "no expected-m3-curve without expected data");
+assert.ok(!minimalNo124Html.includes('data-kpi="cooling"'), "no cooling KPI without cooling data");
+
 console.log("card_capabilities.test.js: OK");

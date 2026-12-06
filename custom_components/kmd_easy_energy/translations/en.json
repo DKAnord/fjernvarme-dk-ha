@@ -267,11 +267,29 @@
       "energy": {
         "name": "Energy"
       },
+      "latest_day_energy": {
+        "name": "Energy (latest day)"
+      },
+      "latest_day_expected_energy": {
+        "name": "Expected energy (latest day)"
+      },
       "volume": {
         "name": "Volume (district heating water)"
       },
+      "latest_day_volume": {
+        "name": "Volume (latest day)"
+      },
+      "latest_day_expected_volume": {
+        "name": "Expected volume (latest day)"
+      },
       "return_temperature": {
         "name": "Return temperature"
+      },
+      "forward_temperature": {
+        "name": "Forward temperature"
+      },
+      "expected_return_temperature": {
+        "name": "Expected return temperature"
       },
       "cooling": {
         "name": "Cooling (ΔT)"

@@ -2,6 +2,23 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet (E|Forsyning, nye daglige sensorer, kort-grafer & udetemp-korrelation — [issue #124](https://github.com/DKAnord/fjernvarme-dk-ha/issues/124))
+- **Nye daglige sensorer med langtidsstatistik (`state_class: measurement`):**
+  - **`sensor.<værk>_forward_temperature` (`Fremløbstemperatur`, `°C`):** Viser seneste målte fremløbstemperatur på tværs af backends (`E|Forsyning Tempfrem`, `KMD CoolingData`, `Watts On`) med automatisk capability-detektion (`CAP_FORWARD_TEMP`).
+  - **`sensor.<værk>_expected_return_temperature` (`Forventet returtemperatur`, `°C`):** Eksponerer værkets forventede returtemperatur (`E|Forsyning Forv_Retur`) eller automatisk fremløbskurve (`CAP_EXPECTED_RETURN`).
+  - **`sensor.<værk>_cooling` (`Afkøling ΔT`, `°C`):** Aktiveret for både `E|Forsyning` (`Afkoling` med `fremløb − retur`-fallback) og `KMD`/`Watts On` med fremløb+retur samt automatisk bagudrettet udfyldning fra eksisterende cache.
+  - **`sensor.<værk>_latest_day_energy` (`Energi (seneste døgn)`, `kWh`)** og **`sensor.<værk>_latest_day_volume` (`Volumen (seneste døgn)`, `m³`):** Eksponerer seneste komplette døgns energi (inkl. udetemp/HDD-attributter) og vandvolumen med `measurement`-langtidsstatistik på tværs af backends.
+  - **`sensor.<værk>_latest_day_expected_energy` (`Forventet energi (seneste døgn)`, `kWh`)** og **`sensor.<værk>_latest_day_expected_volume` (`Forventet volumen (seneste døgn)`, `m³`):** Parser `ForventetForbrugENG1` / `ForventetForbrugM3` fra `E|Forsyning` og opretter kun entiteterne, når værket faktisk leverer positive forventede tal (`CAP_EXPECTED_ENERGY` / `CAP_EXPECTED_VOLUME`).
+- **Selvskjulende visualiseringer på dashboard-kortet:**
+  - Ny graf **🔥 Fremløb vs. Retur & Afkøling (`ΔT`)** med skraveret `ΔT`-bånd og valgfri forventet returkurve (falder blødt tilbage til dagsdata ved <2 måneder; skjules helt uden fremløbsdata).
+  - Ny graf **💧 Daglig volumen (`m³`)** med valgfri forventet `m³`-kurve og `ΔT °C`-linje samt `m³` + forventet `kWh` på seneste døgns energigraf og udgiftstile (skjules helt uden daglig volumen).
+  - **❄️ Afkøling-KPI** vises nu også ved siden af returtemperatur med `Fremløb − Retur`, når begge måles.
+- **Daglig udetemperatur-korrelation & varmesignatur-graf:**
+  - `insights.py` beregner nu daglig lineær varmesignatur (`kWh` vs. døgnmiddel-udetemperatur over seneste 120 komplette dage, inkl. stykvis baseload-knæk ved varme dage `>17 °C`, `kWh/°C`-hældning, `kr./°C`, `R²` og seneste døgn mod temperaturforventning).
+  - Vises i den nye scatter-graf **🌡️ Forbrug vs. Udetemperatur** med trendlinje samt i det opgraderede **Indsigter**-kort (skjules helt ved `<10` parrede dage eller `<3 °C` temperaturspænd).
+
 ## [1.7.8] - 2026-12-05
 
 ### Tilføjet & Bekræftet

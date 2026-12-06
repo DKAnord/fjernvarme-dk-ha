@@ -439,12 +439,15 @@ def parse_readings(result: dict[str, Any]) -> list[dict[str, Any]]:
         m3: float | None = None
         kwh_end: float | None = None
         m3_end: float | None = None
+        eng1_factor: float | None = None
         for reading in line.get("TForbrugsTaellevaerk") or []:
             if not isinstance(reading, dict):
                 continue
             index = str(reading.get("IndexNavn") or "").upper()
             if index == "ENG1":
                 factor = _energy_factor(reading.get("Enhed_Txt"))
+                if factor is not None:
+                    eng1_factor = factor
                 used = parse_number(reading.get("Forbrug"))
                 end = parse_number(reading.get("Slut"))
                 if factor is not None and used is not None:
@@ -454,6 +457,18 @@ def parse_readings(result: dict[str, Any]) -> list[dict[str, Any]]:
             elif index == "M3":
                 m3 = parse_number(reading.get("Forbrug"))
                 m3_end = parse_number(reading.get("Slut"))
+        exp_eng_raw = parse_number(line.get("ForventetForbrugENG1"))
+        expected_kwh = (
+            round(exp_eng_raw * eng1_factor, 3)
+            if eng1_factor is not None and exp_eng_raw is not None and exp_eng_raw >= 0
+            else None
+        )
+        exp_m3_raw = parse_number(line.get("ForventetForbrugM3"))
+        expected_m3 = (
+            round(exp_m3_raw, 4)
+            if exp_m3_raw is not None and exp_m3_raw >= 0
+            else None
+        )
         rows.append(
             {
                 "date": (d_to - timedelta(days=1)).isoformat() if span == 1 else d_from.isoformat(),
@@ -464,6 +479,8 @@ def parse_readings(result: dict[str, Any]) -> list[dict[str, Any]]:
                 "m3": round(m3, 4) if m3 is not None else None,
                 "kwh_meter": kwh_end,
                 "m3_meter": m3_end,
+                "expected_kwh": expected_kwh,
+                "expected_m3": expected_m3,
                 "temp_forward": parse_number(line.get("Tempfrem"), _TEMP_SANITY_MAX),
                 "temp_return": parse_number(line.get("TempRetur"), _TEMP_SANITY_MAX),
                 "temp_expected_return": parse_number(line.get("Forv_Retur"), _TEMP_SANITY_MAX),
@@ -512,6 +529,7 @@ def parse_monthly_temperatures(result: dict[str, Any]) -> dict[str, Any]:
             ("return", "TempRetur"),
             ("forward", "Tempfrem"),
             ("expected_return", "Forv_Retur"),
+            ("cooling", "Afkoling"),
         ):
             val = parse_number(src.get(src_key), _TEMP_SANITY_MAX)
             if val is not None and val > 0:

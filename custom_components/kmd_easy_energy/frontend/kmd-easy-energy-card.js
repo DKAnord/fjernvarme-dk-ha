@@ -422,7 +422,7 @@
       const syncSt = statusEnt ? (hass?.states?.[statusEnt]?.state || "") : "";
       const capsSig = Array.isArray(st?.attributes?.capabilities) ? st.attributes.capabilities.join(",") : "";
       const sig = st
-        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.cooling?.latest ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
+        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.cooling?.latest ?? ""}|${st.attributes?.latest_reading?.date || ""}|${st.attributes?.latest_reading?.temp_forward ?? ""}|${st.attributes?.latest_reading?.m3 ?? ""}|${st.attributes?.daily_m3?.total ?? ""}|${st.attributes?.insights?.daily_temp_corr?.days ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
         : "none";
       if (sig === this._lastSig) return;
       this._lastSig = sig;
@@ -768,7 +768,7 @@
       return `<svg viewBox="0 0 ${W} ${H}" class="svg">${grid}${bars}</svg>`;
     }
 
-    _renderDailySvg(daily, dailyTemp, t, wide = false, precomputedClean = null, isEforsyning = false, isEn = false) {
+    _renderDailySvg(daily, dailyTemp, t, wide = false, precomputedClean = null, isEforsyning = false, isEn = false, dailyM3Days = null) {
       const clean = precomputedClean || this._cleanDailyEntries(daily);
       if (clean.length === 0) return `<div class="empty">${esc(t.no_daily)}</div>`;
 
@@ -778,7 +778,10 @@
       const ymMonthIdx = hasValidYm ? Number(ymPrefix.slice(5, 7)) - 1 : 0;
       const W = wide ? 960 : 540, H = 220, pad = { l: 42, r: 40, t: 26, b: 32 };
       const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
-      const topK = Math.max(70, ...clean.map((x) => x[1] * 1.08));
+      const expDays = (daily && typeof daily.expected_days === "object" && daily.expected_days) || {};
+      const expVals = clean.map(([d]) => expDays[String(d)]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+      const hasExpectedCurve = expVals.length >= 2;
+      const topK = Math.max(70, ...clean.map((x) => x[1] * 1.08), ...expVals.map((v) => v * 1.08));
       const tVals = clean.map(([d]) => dailyTemp[`${ymPrefix}-${String(d).padStart(2, "0")}`]).filter((v) => typeof v === "number");
       const hasDailyTemps = tVals.length > 0;
       const minT = Math.floor(Math.min(0, ...tVals));
@@ -805,22 +808,39 @@
       const labelStep = (!wide && clean.length > 15) ? 2 : (clean.length > 31 ? 2 : 1);
       let bars = "";
       const pts = [];
+      const expPts = [];
       clean.forEach(([d, v], idx) => {
         const cx = pad.l + xStep * (idx + 0.5);
         const y = yK(v);
         const bw = Math.min(wide ? 22 : 20, xStep * 0.64);
         const dt = dailyTemp[`${ymPrefix}-${String(d).padStart(2, "0")}`];
+        const ev = expDays[String(d)];
+        const m3v = dailyM3Days && typeof dailyM3Days[String(d)] === "number" && Number.isFinite(dailyM3Days[String(d)]) ? dailyM3Days[String(d)] : null;
         let rdNote = "";
         if (isEforsyning && hasValidYm) {
           const rd = new Date(Date.UTC(ymYear, ymMonthIdx, Number(d) + 1));
           rdNote = ` · ${isEn ? "read" : "aflæst"} ${rd.getUTCDate()}/${rd.getUTCMonth() + 1}`;
         }
-        bars += `<rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(2, pad.t + ch - y)}" rx="3.5" fill="url(#gDay)" tabindex="0" data-tip="${esc(`${d}.: ${v} kWh${typeof dt === 'number' ? ` · ${t.outdoor} ${fmtDec(dt)} °C` : ''}${rdNote}`)}"/>`;
+        const expNote = (typeof ev === "number" && ev > 0) ? ` (${isEn ? "exp." : "forv."} ${fmtDec(ev, 1)} kWh)` : "";
+        const m3Note = m3v !== null ? ` · ${fmtDec(m3v, 2)} m³` : "";
+        bars += `<rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(2, pad.t + ch - y)}" rx="3.5" fill="url(#gDay)" tabindex="0" data-tip="${esc(`${d}.: ${v} kWh${expNote}${m3Note}${typeof dt === 'number' ? ` · ${t.outdoor} ${fmtDec(dt)} °C` : ''}${rdNote}`)}"/>`;
         if (idx % labelStep === 0 || idx === clean.length - 1 && (clean.length - 1) % labelStep === 0) {
           bars += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${d}.</text>`;
         }
         if (typeof dt === "number") pts.push([cx, yT(dt), `${d}. ${t.outdoor.toLowerCase()}: ${fmtDec(dt)} °C`]);
+        if (hasExpectedCurve && typeof ev === "number" && Number.isFinite(ev) && ev > 0) {
+          expPts.push([cx, yK(ev), `${d}. ${isEn ? "expected" : "forventet"}: ${fmtDec(ev, 1)} kWh`]);
+        }
       });
+
+      let expLine = "";
+      if (expPts.length >= 2) {
+        const expPath = expPts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+        expLine = `<path d="${expPath}" fill="none" stroke="#22c55e" stroke-width="2.1" stroke-dasharray="5,3" stroke-linecap="round" stroke-linejoin="round" data-role="expected-kwh-curve"/>`;
+        expPts.forEach(([x, y, tip]) => {
+          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="#16a34a" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+        });
+      }
 
       let line = "";
       if (pts.length > 1) {
@@ -830,7 +850,258 @@
           line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="#0ea5e9" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
       }
-      return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb923c"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs>${grid}${bars}${line}</svg>`;
+      return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb923c"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs>${grid}${bars}${expLine}${line}</svg>`;
+    }
+
+    _renderTempProfileSvg(fwdMap, retMap, expMap, keys, mode, curYr, isEn) {
+      const W = 540, H = 230, pad = { l: 42, r: 16, t: 28, b: 32 };
+      const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+      const allVals = [];
+      keys.forEach((k) => {
+        [fwdMap?.[k], retMap?.[k], expMap?.[k]].forEach((v) => {
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) allVals.push(v);
+        });
+      });
+      if (allVals.length < 2) return "";
+      const minY = Math.max(0, Math.floor(Math.min(20, ...allVals) - 3));
+      const maxY = Math.ceil(Math.max(70, ...allVals) + 4);
+      const yPos = (v) => pad.t + ch - ((v - minY) / Math.max(1, maxY - minY)) * ch;
+      const xStep = cw / Math.max(1, keys.length);
+
+      let grid = `<text x="${pad.l - 6}" y="13" text-anchor="end" class="ax-unit">°C</text>`;
+      const step = niceStep(maxY - minY, 4);
+      const firstTick = Math.ceil(minY / step) * step;
+      for (let tv = firstTick; tv <= maxY; tv += step) {
+        const y = yPos(tv);
+        grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="3,3"/>`;
+        grid += `<text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" class="ax">${Math.round(tv)}°</text>`;
+      }
+
+      const pairedPts = [];
+      const expPts = [];
+      const labelStep = mode === "daily" && keys.length > 15 ? 2 : 1;
+      let labels = "";
+      keys.forEach((k, idx) => {
+        const cx = pad.l + xStep * (idx + 0.5);
+        const f = fwdMap?.[k];
+        const r = retMap?.[k];
+        const e = expMap?.[k];
+        const lbl = mode === "daily" ? `${k}.` : `${k} ${curYr}`;
+        if (idx % labelStep === 0 || (mode === "daily" && idx === keys.length - 1 && (keys.length - 1) % labelStep === 0)) {
+          labels += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${mode === "daily" ? `${k}.` : k}</text>`;
+        }
+        if (typeof f === "number" && Number.isFinite(f) && f > 0 && typeof r === "number" && Number.isFinite(r) && r > 0) {
+          const dt = f - r;
+          const expTxt = (typeof e === "number" && Number.isFinite(e) && e > 0)
+            ? ` · ${isEn ? "Exp. ret." : "Forv. retur"} ${fmtDec(e)} °C`
+            : "";
+          const tip = isEn
+            ? `${lbl}: Forward ${fmtDec(f)} °C · Return ${fmtDec(r)} °C · Cooling ΔT ${fmtDec(dt)} °C${expTxt}`
+            : `${lbl}: Fremløb ${fmtDec(f)} °C · Retur ${fmtDec(r)} °C · Afkøling ΔT ${fmtDec(dt)} °C${expTxt}`;
+          pairedPts.push({ cx, yF: yPos(f), yR: yPos(r), f, r, dt, tip });
+        }
+        if (typeof e === "number" && Number.isFinite(e) && e > 0) {
+          expPts.push([cx, yPos(e), `${lbl}: ${isEn ? "Expected return" : "Forventet retur"} ${fmtDec(e)} °C`]);
+        }
+      });
+
+      let band = "";
+      let fwdLine = "";
+      let retLine = "";
+      if (pairedPts.length >= 2) {
+        const fwdD = pairedPts.map((p, i) => `${i === 0 ? "M" : "L"}${p.cx.toFixed(1)},${p.yF.toFixed(1)}`).join(" ");
+        const retD = pairedPts.map((p, i) => `${i === 0 ? "M" : "L"}${p.cx.toFixed(1)},${p.yR.toFixed(1)}`).join(" ");
+        const polyPts = [
+          ...pairedPts.map((p) => `${p.cx.toFixed(1)},${p.yF.toFixed(1)}`),
+          ...pairedPts.slice().reverse().map((p) => `${p.cx.toFixed(1)},${p.yR.toFixed(1)}`),
+        ].join(" ");
+        band = `<polygon points="${polyPts}" fill="url(#gDeltaT)"/>`;
+        fwdLine = `<path d="${fwdD}" fill="none" stroke="#ef4444" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" data-role="forward-temp-line"/>`;
+        retLine = `<path d="${retD}" fill="none" stroke="#0ea5e9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" data-role="return-temp-line"/>`;
+      }
+      let expLine = "";
+      if (expPts.length >= 2) {
+        const expD = expPts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+        expLine = `<path d="${expD}" fill="none" stroke="#22c55e" stroke-width="1.9" stroke-dasharray="5,3" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+
+      let dots = "";
+      pairedPts.forEach((p, idx) => {
+        dots += `<circle cx="${p.cx.toFixed(1)}" cy="${p.yF.toFixed(1)}" r="3.5" fill="#ef4444" stroke="var(--card-background-color, #fff)" stroke-width="1.2" tabindex="0" data-tip="${esc(p.tip)}"/>`;
+        dots += `<circle cx="${p.cx.toFixed(1)}" cy="${p.yR.toFixed(1)}" r="3.5" fill="#0ea5e9" stroke="var(--card-background-color, #fff)" stroke-width="1.2" tabindex="0" data-tip="${esc(p.tip)}"/>`;
+        if (idx === pairedPts.length - 1 && p.dt > 0) {
+          const midY = (p.yF + p.yR) / 2 + 4;
+          const badgeX = Math.min(W - pad.r - 4, p.cx - 4);
+          dots += `<text x="${badgeX.toFixed(1)}" y="${midY.toFixed(1)}" text-anchor="end" class="val val-sm">ΔT ${fmtDec(p.dt)}°</text>`;
+        }
+      });
+      expPts.forEach(([x, y, tip]) => {
+        dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="#22c55e" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+      });
+      return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gDeltaT" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ef4444" stop-opacity="0.22"/><stop offset="100%" stop-color="#0ea5e9" stop-opacity="0.10"/></linearGradient></defs>${grid}${band}${expLine}${fwdLine}${retLine}${dots}${labels}</svg>`;
+    }
+
+    _renderDailyVolumeSvg(cleanM3Entries, m3Obj, coolDailyDays, daily, isEforsyning, isEn) {
+      if (!cleanM3Entries || cleanM3Entries.length < 2) return "";
+      const ymPrefix = (m3Obj?.latest_date || daily?.latest_date || new Date().toISOString().slice(0, 7)).slice(0, 7);
+      const hasValidYm = /^\d{4}-\d{2}$/.test(ymPrefix);
+      const ymYear = hasValidYm ? Number(ymPrefix.slice(0, 4)) : 0;
+      const ymMonthIdx = hasValidYm ? Number(ymPrefix.slice(5, 7)) - 1 : 0;
+
+      const expM3Days = (m3Obj && typeof m3Obj.expected_days === "object" && m3Obj.expected_days) || {};
+      const expVals = cleanM3Entries.map(([d]) => expM3Days[String(d)]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+      const hasExpM3 = expVals.length >= 2;
+      const coolVals = cleanM3Entries.map(([d]) => coolDailyDays?.[String(d)]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+      const hasDailyCool = coolVals.length >= 2;
+
+      const W = 540, H = 220, pad = { l: 42, r: hasDailyCool ? 38 : 16, t: 26, b: 32 };
+      const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+      const topM3 = Math.max(0.5, ...cleanM3Entries.map((x) => x[1] * 1.15), ...expVals.map((v) => v * 1.15));
+      const minC = hasDailyCool ? Math.floor(Math.min(15, ...coolVals) - 2) : 15;
+      const maxC = hasDailyCool ? Math.ceil(Math.max(40, ...coolVals) + 2) : 45;
+      const xStep = cw / cleanM3Entries.length;
+      const yM3 = (v) => pad.t + ch - (v / topM3) * ch;
+      const yC = (v) => pad.t + ch - ((v - minC) / Math.max(1, maxC - minC)) * ch;
+
+      let grid = `<text x="${pad.l - 6}" y="13" text-anchor="end" class="ax-unit">m³</text>${hasDailyCool ? `<text x="${W - pad.r + 6}" y="13" text-anchor="start" class="ax-unit">ΔT °C</text>` : ""}`;
+      const m3Step = topM3 <= 1.2 ? 0.3 : (topM3 <= 2.5 ? 0.5 : niceStep(topM3, 3));
+      for (let mv = m3Step; mv <= topM3 + 1e-6; mv += m3Step) {
+        const y = yM3(mv);
+        if (y >= pad.t - 2) {
+          grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="rgba(148,163,184,0.20)" stroke-dasharray="3,3"/>`;
+          grid += `<text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" class="ax">${fmtDec(mv, m3Step < 1 ? 1 : 0)}</text>`;
+        }
+      }
+      if (hasDailyCool) {
+        const midC = Math.round((minC + maxC) / 2);
+        [minC, midC, maxC].filter((v, i, a) => a.indexOf(v) === i).forEach((cv) => {
+          grid += `<text x="${W - pad.r + 6}" y="${yC(cv) + 4}" text-anchor="start" class="ax-bonus">${cv}°</text>`;
+        });
+      }
+
+      const labelStep = cleanM3Entries.length > 15 ? 2 : 1;
+      let bars = "";
+      const expPts = [];
+      const coolPts = [];
+      cleanM3Entries.forEach(([d, v], idx) => {
+        const cx = pad.l + xStep * (idx + 0.5);
+        const y = yM3(v);
+        const bw = Math.min(20, xStep * 0.64);
+        const ev = expM3Days[String(d)];
+        const cv = coolDailyDays?.[String(d)];
+        let rdNote = "";
+        if (isEforsyning && hasValidYm) {
+          const rd = new Date(Date.UTC(ymYear, ymMonthIdx, Number(d) + 1));
+          rdNote = ` · ${isEn ? "read" : "aflæst"} ${rd.getUTCDate()}/${rd.getUTCMonth() + 1}`;
+        }
+        const expNote = (typeof ev === "number" && ev > 0) ? ` (${isEn ? "exp." : "forv."} ${fmtDec(ev, 2)} m³)` : "";
+        const coolNote = (typeof cv === "number" && cv > 0) ? ` · ΔT ${fmtDec(cv, 1)} °C` : "";
+        bars += `<rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(2, pad.t + ch - y)}" rx="3.5" fill="url(#gVol)" tabindex="0" data-tip="${esc(`${d}.: ${fmtDec(v, 2)} m³${expNote}${coolNote}${rdNote}`)}"/>`;
+        if (idx % labelStep === 0 || (idx === cleanM3Entries.length - 1 && (cleanM3Entries.length - 1) % labelStep === 0)) {
+          bars += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${d}.</text>`;
+        }
+        if (hasExpM3 && typeof ev === "number" && Number.isFinite(ev) && ev > 0) {
+          expPts.push([cx, yM3(ev), `${d}. ${isEn ? "expected" : "forventet"}: ${fmtDec(ev, 2)} m³`]);
+        }
+        if (hasDailyCool && typeof cv === "number" && Number.isFinite(cv) && cv > 0) {
+          coolPts.push([cx, yC(cv), `${d}. ΔT: ${fmtDec(cv, 1)} °C`]);
+        }
+      });
+
+      let expLine = "";
+      if (expPts.length >= 2) {
+        const d = expPts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+        expLine = `<path d="${d}" fill="none" stroke="#f59e0b" stroke-width="2.1" stroke-dasharray="5,3" stroke-linecap="round" stroke-linejoin="round" data-role="expected-m3-curve"/>`;
+        expPts.forEach(([x, y, tip]) => {
+          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="#d97706" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+        });
+      }
+      let coolLine = "";
+      if (coolPts.length >= 2) {
+        const d = coolPts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+        coolLine = `<path d="${d}" fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+        coolPts.forEach(([x, y, tip]) => {
+          coolLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="#10b981" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+        });
+      }
+      return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gVol" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>${grid}${bars}${expLine}${coolLine}</svg>`;
+    }
+
+    _renderTempCorrelationSvg(corr, isEn) {
+      const pts = Array.isArray(corr?.points) ? corr.points : [];
+      if (pts.length < 10) return "";
+      const fitLine = Array.isArray(corr?.fit_line) ? corr.fit_line : [];
+      const W = 540, H = 230, pad = { l: 46, r: 18, t: 26, b: 36 };
+      const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+
+      const xs = pts.map((p) => Number(p[1])).filter(Number.isFinite);
+      const ys = pts.map((p) => Number(p[2])).filter(Number.isFinite);
+      const fitYs = fitLine.map((p) => Number(p[1])).filter(Number.isFinite);
+      if (!xs.length || !ys.length) return "";
+      let minX = Math.floor(Math.min(...xs) - 1);
+      let maxX = Math.ceil(Math.max(...xs) + 1);
+      if (maxX - minX < 4) {
+        minX -= 2;
+        maxX += 2;
+      }
+      const maxY = Math.max(20, ...ys.map((v) => v * 1.12), ...fitYs.map((v) => v * 1.08));
+      const xPos = (t) => pad.l + ((t - minX) / Math.max(1, maxX - minX)) * cw;
+      const yPos = (k) => pad.t + ch - (k / maxY) * ch;
+
+      let grid = `<text x="${pad.l - 6}" y="13" text-anchor="end" class="ax-unit">kWh</text><text x="${W - pad.r}" y="${H - 4}" text-anchor="end" class="ax-unit">${isEn ? "Outdoor °C" : "Udetemp °C"}</text>`;
+      const yStep = niceStep(maxY, 4);
+      for (let kv = yStep; kv <= maxY; kv += yStep) {
+        const y = yPos(kv);
+        grid += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="3,3"/>`;
+        grid += `<text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" class="ax">${Math.round(kv)}</text>`;
+      }
+      const xStep = niceStep(maxX - minX, 4);
+      const firstX = Math.ceil(minX / xStep) * xStep;
+      for (let tv = firstX; tv <= maxX; tv += xStep) {
+        const x = xPos(tv);
+        grid += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${pad.t + ch}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="3,3"/>`;
+        grid += `<text x="${x}" y="${H - 12}" text-anchor="middle" class="ax">${Math.round(tv)}°</text>`;
+      }
+      if (17 > minX && 17 < maxX) {
+        const x17 = xPos(17);
+        grid += `<line x1="${x17}" y1="${pad.t}" x2="${x17}" y2="${pad.t + ch}" stroke="rgba(148,163,184,0.35)" stroke-dasharray="2,3"/>`;
+      }
+
+      let trend = "";
+      if (corr.reliable && fitLine.length >= 2) {
+        const d = fitLine.map((p, i) => `${i === 0 ? "M" : "L"}${xPos(p[0]).toFixed(1)},${yPos(p[1]).toFixed(1)}`).join(" ");
+        trend = `<path d="${d}" fill="none" stroke="#f97316" stroke-width="2.5" stroke-dasharray="6,4" stroke-linecap="round" data-role="temp-corr-line"/>`;
+      }
+      const evalFit = (t) => {
+        if (!corr.reliable || fitLine.length < 2) return null;
+        for (let i = 0; i < fitLine.length - 1; i++) {
+          const [t0, y0] = fitLine[i];
+          const [t1, y1] = fitLine[i + 1];
+          if ((t >= t0 && t <= t1) || i === fitLine.length - 2) {
+            if (Math.abs(t1 - t0) < 1e-6) return y0;
+            return Math.max(0, y0 + ((t - t0) / (t1 - t0)) * (y1 - y0));
+          }
+        }
+        return null;
+      };
+
+      let dots = "";
+      pts.forEach((pt, idx) => {
+        const [dIso, tcRaw, kvRaw] = pt;
+        const tc = Number(tcRaw);
+        const kv = Number(kvRaw);
+        if (!Number.isFinite(tc) || !Number.isFinite(kv)) return;
+        const isLast = idx === pts.length - 1;
+        const exp = evalFit(tc);
+        const dLbl = fmtIsoDay(dIso) || dIso;
+        const expTxt = exp !== null ? ` (${isEn ? "exp." : "forv."} ~${fmtDec(exp, 1)} kWh)` : "";
+        const lastTxt = isLast ? ` (${isEn ? "latest" : "seneste"})` : "";
+        const tip = `${dLbl}${lastTxt}: ${fmtDec(tc, 1)} °C · ${fmtDec(kv, 1)} kWh${expTxt}`;
+        dots += isLast
+          ? `<circle cx="${xPos(tc).toFixed(1)}" cy="${yPos(kv).toFixed(1)}" r="5.5" fill="#f97316" stroke="var(--card-background-color, #fff)" stroke-width="1.8" tabindex="0" data-tip="${esc(tip)}"/>`
+          : `<circle cx="${xPos(tc).toFixed(1)}" cy="${yPos(kv).toFixed(1)}" r="3.8" fill="#38bdf8" fill-opacity="0.82" stroke="var(--card-background-color, #fff)" stroke-width="0.9" tabindex="0" data-tip="${esc(tip)}"/>`;
+      });
+      return `<svg viewBox="0 0 ${W} ${H}" class="svg">${grid}${trend}${dots}</svg>`;
     }
 
     _render() {
@@ -1042,9 +1313,13 @@
       const isInitialSetup = !hasData || a.initial_setup_complete === false;
       const showOnboarding = isInitialSetup || (isAdmin && Boolean(this._setupOpen));
 
+      const latestReading = a.latest_reading || {};
+      const dm3 = a.daily_m3 || {};
+      const dailyCorr = ins.daily_temp_corr || null;
+
       const showYtdKpi = yCur > 0 || (typeof annCurRaw === "number" && Number.isFinite(annCurRaw) && annCurRaw >= 0);
       const showReturnTempKpi = has("temperatures") && rtCur > 0;
-      const showCoolingKpi = has("cooling") && !showReturnTempKpi && coolCur > 0;
+      const showCoolingKpi = has("cooling") && coolCur > 0;
       const showForecastKpi = has("forecast") && Number.isFinite(expK) && expK > 0;
       const billTotalRaw = bl[`total_${curYr}_kr`] ?? bl.total_2026_kr;
       const hasBillTotal = typeof billTotalRaw === "number" && Number.isFinite(billTotalRaw);
@@ -1057,24 +1332,67 @@
       const mCurHasTemp = MONTHS.some((_, i) => typeof (wx.monthly_temp || {})[`${curYr}-${String(i + 1).padStart(2, "0")}`] === "number");
       const showReturnTempChart = has("temperatures") && rtMList.length > 0;
       const showCoolingChart = has("cooling") && !showReturnTempChart && coolMList.length > 0;
+
+      const rtFwdM = rt[`forward_monthly_${curYr}`] || rt.forward_monthly_2026 || {};
+      const pairedTempMonths = MONTHS.filter((m) => typeof rtFwdM[m] === "number" && rtFwdM[m] > 0 && typeof rtM[m] === "number" && rtM[m] > 0);
+      const partialDayNum = (dy?.latest_complete === false && dy?.latest_date)
+        ? String(parseInt(String(dy.latest_date).slice(8, 10), 10))
+        : null;
+      const rtDailyFwd = rt.daily_forward || {};
+      const rtDailyRet = rt.daily_return || {};
+      const rtDailyExp = (cfg.bonus_temp == null && cfg.penalty_temp == null && a.expected_return_auto !== false)
+        ? (rt.daily_expected || {})
+        : {};
+      const pairedTempDays = Object.keys(rtDailyFwd)
+        .filter((d) => d !== partialDayNum && typeof rtDailyFwd[d] === "number" && rtDailyFwd[d] > 0 && typeof rtDailyRet[d] === "number" && rtDailyRet[d] > 0)
+        .sort((aKey, bKey) => Number(aKey) - Number(bKey));
+      const tempProfileMode = pairedTempMonths.length >= 2 ? "monthly" : (pairedTempDays.length >= 2 ? "daily" : null);
+      const showTempProfileChart = has("forward_temp") && (has("temperatures") || has("cooling")) && tempProfileMode !== null;
+
       const showHourlyChart = has("hourly") && hasHourlyKwh;
       const dailyCleanEntries = has("daily") ? this._cleanDailyEntries(dy) : [];
       const showDailyChart = has("daily") && dailyCleanEntries.length > 0;
+      const dailyHasExpected = showDailyChart && dailyCleanEntries.filter(([d]) => typeof dy?.expected_days?.[String(d)] === "number" && dy.expected_days[String(d)] > 0).length >= 2;
       const hasDailyMtd = dailyCleanEntries.length > 0 || (typeof dy?.gennemsnit === "number" && Number.isFinite(dy.gennemsnit) && dy.gennemsnit > 0);
       const mtdYtdBars = (has("daily") && hasDailyMtd) ? this._computeMtdYtdBars(ann, mPrev, dy, curYr, prevYr) : [];
       const showMtdYtdChart = has("daily") && hasDailyMtd && mtdYtdBars.length > 0;
       const dailyYmPrefix = (dy?.latest_date || new Date().toISOString().slice(0, 7)).slice(0, 7);
       const dCurHasTemp = dailyCleanEntries.some(([d]) => typeof (wx.daily_temp || {})[`${dailyYmPrefix}-${String(d).padStart(2, "0")}`] === "number");
 
-      const chartCount = [showMonthlyChart, showReturnTempChart, showCoolingChart, showHourlyChart, showMtdYtdChart, showDailyChart].filter(Boolean).length;
+      const dm3Days = dm3.days || {};
+      const cleanM3Entries = has("volume")
+        ? Object.keys(dm3Days)
+            .filter((k) => k !== partialDayNum)
+            .map((k) => [parseInt(k, 10), dm3Days[k]])
+            .filter(([d, v]) => !Number.isNaN(d) && typeof v === "number" && Number.isFinite(v) && v >= 0)
+            .sort((aKey, bKey) => aKey[0] - bKey[0])
+        : [];
+      const showDailyVolumeChart = has("volume") && cleanM3Entries.length >= 2 && cleanM3Entries.some(([, v]) => v > 0);
+      const dailyVolHasExp = showDailyVolumeChart && cleanM3Entries.filter(([d]) => typeof dm3?.expected_days?.[String(d)] === "number" && dm3.expected_days[String(d)] > 0).length >= 2;
+      const coolDailyDays = coolObj.daily_days || {};
+      const dailyVolHasCool = showDailyVolumeChart && cleanM3Entries.filter(([d]) => typeof coolDailyDays[String(d)] === "number" && coolDailyDays[String(d)] > 0).length >= 2;
+
+      const showTempCorrChart = Boolean(dailyCorr && Array.isArray(dailyCorr.points) && dailyCorr.points.length >= 10);
+
+      const chartCount = [
+        showMonthlyChart,
+        showReturnTempChart,
+        showCoolingChart,
+        showTempProfileChart,
+        showHourlyChart,
+        showMtdYtdChart,
+        showDailyVolumeChart,
+        showTempCorrChart,
+        showDailyChart,
+      ].filter(Boolean).length;
       const isDesktopWide = this._isDesktopWide();
       this._lastDesktopWide = isDesktopWide;
       const wideDaily = chartCount % 2 === 1 && isDesktopWide;
 
-      const showInsTempCorr = ins.temp_r2_pct != null || ins.baseload_kwh_mo != null;
+      const showInsTempCorr = ins.temp_r2_pct != null || ins.baseload_kwh_mo != null || Boolean(dailyCorr && dailyCorr.days >= 10);
       const showInsHourly = showHourlyChart;
       const showInsReturnTemp = showReturnTempKpi;
-      const showInsCooling = showCoolingKpi;
+      const showInsCooling = showCoolingKpi && !showInsReturnTemp;
       const showInsHdd = hddEntries.length > 0;
       const showInsightsPanel = showInsTempCorr || showInsHourly || showInsReturnTemp || showInsCooling || showInsHdd;
 
@@ -1672,7 +1990,9 @@
                   ? (coolHigh !== null && coolCur >= coolHigh
                     ? (isEn ? `🟢 Strong cooling (≥${fmtInt(coolHigh)} °C)` : `🟢 God afkøling (≥${fmtInt(coolHigh)} °C)`)
                     : (isEn ? `🟡 In target (${coolRange})` : `🟡 I mål (${coolRange})`))
-                  : (isEn ? "Average cooling (ΔT)" : "Gennemsnitlig afkøling (ΔT)"));
+                  : ((showReturnTempKpi && fwdTemp !== null && rtCur > 0)
+                    ? (isEn ? `Forward ${fmtDec(fwdTemp)} °C − Return ${fmtDec(rtCur)} °C` : `Fremløb ${fmtDec(fwdTemp)} °C − Retur ${fmtDec(rtCur)} °C`)
+                    : (isEn ? "Average cooling (ΔT)" : "Gennemsnitlig afkøling (ΔT)")));
               return `<div class="kpi" data-kpi="cooling">
                 <div class="k-lbl">${esc(t.kpi_cool)} ${curYr}</div>
                 <div class="k-val ${coolCls}">${fmtDec(coolCur)} °C</div>
@@ -1791,11 +2111,20 @@
                 <div class="p-leg"><span>${panelLegend}</span></div>
               </div>
               <div class="kpis">
-                ${typeof costEst.latest_day_dkk === "number" ? `<div class="kpi">
+                ${typeof costEst.latest_day_dkk === "number" ? (() => {
+                  const latestM3Txt = (typeof latestReading.m3 === "number" && Number.isFinite(latestReading.m3) && latestReading.m3 > 0)
+                    ? ` · ${fmtDec(latestReading.m3, 2)} m³`
+                    : "";
+                  const latestExpTxt = (typeof latestReading.expected_kwh === "number" && Number.isFinite(latestReading.expected_kwh) && latestReading.expected_kwh > 0)
+                    ? ` (${isEn ? "exp." : "forv."} ${fmtInt(latestReading.expected_kwh)} kWh)`
+                    : "";
+                  const hasPrev = typeof costEst.latest_day_kwh === "number" || Boolean(latestExpTxt) || Boolean(latestM3Txt);
+                  return `<div class="kpi">
                   <div class="k-lbl">${lang === "en" ? "Latest day" : "Seneste døgn"}</div>
                   <div class="k-val">~${fmtInt(costEst.latest_day_dkk)} kr.</div>
-                  <div class="k-sub">${typeof costEst.latest_day_kwh === "number" ? `${fmtInt(costEst.latest_day_kwh)} kWh` : ""}${costEst.latest_day_label ? `${typeof costEst.latest_day_kwh === "number" ? " · " : ""}${esc(costEst.latest_day_label)}` : ""}</div>
-                </div>` : ""}
+                  <div class="k-sub">${typeof costEst.latest_day_kwh === "number" ? `${fmtInt(costEst.latest_day_kwh)} kWh` : ""}${latestExpTxt}${latestM3Txt}${costEst.latest_day_label ? `${hasPrev ? " · " : ""}${esc(costEst.latest_day_label)}` : ""}</div>
+                </div>`;
+                })() : ""}
                 ${typeof costEst.current_month_dkk === "number" ? `<div class="kpi">
                   <div class="k-lbl">${lang === "en" ? "This month" : "Denne måned"}</div>
                   <div class="k-val">~${fmtInt(costEst.current_month_dkk)} kr.</div>
@@ -1856,6 +2185,25 @@
               ${this._renderCoolingSvg(coolM, coolLow, coolHigh, curYr, isEn)}
             </div>` : ""}
 
+            ${showTempProfileChart ? (() => {
+              const tpFwd = tempProfileMode === "monthly" ? rtFwdM : rtDailyFwd;
+              const tpRet = tempProfileMode === "monthly" ? rtM : rtDailyRet;
+              const tpExp = tempProfileMode === "monthly" ? rtExpM : rtDailyExp;
+              const tpKeys = tempProfileMode === "monthly" ? MONTHS : pairedTempDays;
+              const tpHasExp = tpKeys.filter((k) => typeof tpExp[k] === "number" && tpExp[k] > 0).length >= 2;
+              return `<div class="panel" data-section="temp-profile">
+                <div class="p-head">
+                  <div class="p-title">${isEn ? `🔥 Forward vs. Return &amp; Cooling (ΔT)` : `🔥 Fremløb vs. Retur &amp; Afkøling (ΔT)`}${tempProfileMode === "daily" ? ` (${esc(dy.month || curYr)})` : ` ${curYr}`}</div>
+                  <div class="p-leg">
+                    <span><i class="dot" style="background:#ef4444"></i>${isEn ? "Forward °C" : "Fremløb °C"}</span>
+                    <span><i class="dot" style="background:#0ea5e9"></i>${isEn ? "Return °C" : "Retur °C"}</span>
+                    ${tpHasExp ? `<span><i class="dot" style="background:#22c55e"></i>${isEn ? "Expected return °C" : "Forventet retur °C"}</span>` : ""}
+                  </div>
+                </div>
+                ${this._renderTempProfileSvg(tpFwd, tpRet, tpExp, tpKeys, tempProfileMode, curYr, isEn)}
+              </div>`;
+            })() : ""}
+
             ${showHourlyChart ? `<div class="panel" data-section="hourly">
               <div class="p-head">
                 <div class="p-title">🚿 Timeprofil · ${esc(hr.period || `${curYr} MTD`)} (snit pr. time)</div>
@@ -1875,16 +2223,40 @@
               ${this._renderMtdVsYtdSvg(ann, mPrev, dy, curYr, prevYr, mtdYtdBars)}
             </div>` : ""}
 
+            ${showDailyVolumeChart ? `<div class="panel" data-section="daily-volume">
+              <div class="p-head">
+                <div class="p-title">💧 ${esc(dm3.month || dy.month || `${curYr}`)}: ${isEn ? "Daily volume (m³)" : "Daglig volumen (m³)"}</div>
+                <div class="p-leg">
+                  <span><i class="dot" style="background:#0284c7"></i>${isEn ? "Actual m³" : "Forbrug m³"}</span>
+                  ${dailyVolHasExp ? `<span><i class="dot" style="background:#f59e0b"></i>${isEn ? "Expected m³" : "Forventet m³"}</span>` : ""}
+                  ${dailyVolHasCool ? `<span><i class="dot" style="background:#10b981"></i>ΔT °C</span>` : ""}
+                </div>
+              </div>
+              ${this._renderDailyVolumeSvg(cleanM3Entries, dm3, coolDailyDays, dy, backend === "eforsyning", isEn)}
+            </div>` : ""}
+
+            ${showTempCorrChart ? `<div class="panel" data-section="temp-correlation">
+              <div class="p-head">
+                <div class="p-title">🌡️ ${isEn ? `Consumption vs. Outdoor Temp (${dailyCorr.days} days)` : `Forbrug vs. Udetemperatur (${dailyCorr.days} dage)`}</div>
+                <div class="p-leg">
+                  <span><i class="dot" style="background:#38bdf8"></i>${isEn ? "Days" : "Dage"}</span>
+                  ${dailyCorr.reliable ? `<span><i class="dot" style="background:#f97316"></i>${isEn ? `+${fmtDec(dailyCorr.slope_kwh_per_c, 1)} kWh/°C colder · R² ${fmtDec(dailyCorr.r2_pct, 0)}%` : `+${fmtDec(dailyCorr.slope_kwh_per_c, 1)} kWh/°C koldere · R² ${fmtDec(dailyCorr.r2_pct, 0)}%`}</span>` : `<span>R² ${fmtDec(dailyCorr.r2_pct, 0)}%</span>`}
+                </div>
+              </div>
+              ${this._renderTempCorrelationSvg(dailyCorr, isEn)}
+            </div>` : ""}
+
             ${showDailyChart ? `<div class="panel" data-section="daily">
               <div class="p-head">
                 <div class="p-title">📅 ${esc(dy.month || `${curYr}`)}: Dagligt forbrug (kWh)${dCurHasTemp ? " &amp; Udetemp" : ""}</div>
                 <div class="p-leg">
                   <span>Snit ${fmtDec(dy.gennemsnit || 0)} ${esc(t.avg_day)}</span>
                   ${backend === "eforsyning" ? `<span>${isEn ? "Usage day (read 00:00 next day)" : "Forbrugsdøgn (aflæst kl. 00:00 dagen efter)"}</span>` : ""}
+                  ${dailyHasExpected ? `<span><i class="dot" style="background:#22c55e"></i>${isEn ? "Expected kWh" : "Forventet kWh"}</span>` : ""}
                   ${dCurHasTemp ? `<span><i class="dot" style="background:#38bdf8"></i>${esc(t.outdoor)} °C</span>` : ""}
                 </div>
               </div>
-              ${this._renderDailySvg(dy, wx.daily_temp || {}, t, wideDaily, dailyCleanEntries, backend === "eforsyning", isEn)}
+              ${this._renderDailySvg(dy, wx.daily_temp || {}, t, wideDaily, dailyCleanEntries, backend === "eforsyning", isEn, dm3Days)}
             </div>` : ""}
           </div>` : ""}
 
@@ -1894,22 +2266,59 @@
               <div class="p-leg"><span class="fresh-pill${isToday ? " today" : ""}">${isToday ? "🟢 " : ""}${esc(freshText)}</span></div>
             </div>
             <div class="insights">
-              ${showInsTempCorr ? `<div class="ins">
-                <div class="ins-title">🌡️ ${ins.temp_r2_reliable ? `${esc(ins.temp_r2_pct)}% styret af udetemperaturen` : (ins.temp_r2_pct != null ? `Kun ${esc(ins.temp_r2_pct)}% samvariation med udetemperaturen` : "Udetemperatur-sammenhæng")}</div>
-                ${ins.temp_r2_reliable
-                  ? `Månedligt forbrug følger ${esc(locName)}-temperaturen tæt (R² = ${esc(ins.temp_r2_pct)}%).`
-                  : (ins.temp_r2_pct != null
-                    ? `Månedligt forbrug følger ikke udetemperaturen tydeligt (R² = ${esc(ins.temp_r2_pct)}%). Tjek at kortet viser fjernvarme og ikke el, og at måneder uden data er sprunget over.`
-                    : `Ikke nok komplette måneder til at beregne sammenhængen med udetemperaturen.`)}
-                ${ins.baseload_kwh_mo != null ? ` Grundlast til varmt brugsvand + tomgang er <b>~${fmtDec(ins.baseload_kwh_mo, 0)} kWh/md</b> (~${fmtDec(baseDayKwh, 1)} kWh/dag om sommeren).` : ""}
-              </div>` : ""}
+              ${showInsTempCorr ? (() => {
+                if (dailyCorr && dailyCorr.reliable) {
+                  const ld = dailyCorr.latest_day;
+                  const ldSign = ld && ld.diff_pct > 0 ? "+" : "";
+                  const slopeCostTxt = (typeof dailyCorr.dkk_per_deg_c === "number" && dailyCorr.dkk_per_deg_c > 0)
+                    ? ` (~${fmtDec(dailyCorr.dkk_per_deg_c, 2)} ${isEn ? "DKK/day" : "kr./dag"})`
+                    : "";
+                  const latestTxt = ld
+                    ? (isEn
+                      ? ` Latest day (${fmtIsoDay(ld.date) || ld.date}, ${fmtDec(ld.temp_c, 1)} °C): <b>${fmtDec(ld.kwh, 1)} kWh</b> vs. weather-expected <b>~${fmtDec(ld.expected_kwh, 1)} kWh</b> (${ldSign}${fmtDec(ld.diff_pct, 0)}%).`
+                      : ` Seneste døgn (${fmtIsoDay(ld.date) || ld.date}, ${fmtDec(ld.temp_c, 1)} °C): <b>${fmtDec(ld.kwh, 1)} kWh</b> mod temperatur-forventet <b>~${fmtDec(ld.expected_kwh, 1)} kWh</b> (${ldSign}${fmtDec(ld.diff_pct, 0)}%).`)
+                    : "";
+                  const baseTxt = ins.baseload_kwh_mo != null
+                    ? (isEn
+                      ? ` Hot-water + standby baseload is <b>~${fmtDec(ins.baseload_kwh_mo, 0)} kWh/mo</b> (~${fmtDec(baseDayKwh, 1)} kWh/day in summer).`
+                      : ` Grundlast til varmt brugsvand + tomgang er <b>~${fmtDec(ins.baseload_kwh_mo, 0)} kWh/md</b> (~${fmtDec(baseDayKwh, 1)} kWh/dag om sommeren).`)
+                    : (typeof dailyCorr.warm_baseload_kwh_day === "number"
+                      ? (isEn
+                        ? ` Warm-day baseload (>17 °C) is <b>~${fmtDec(dailyCorr.warm_baseload_kwh_day, 1)} kWh/day</b>.`
+                        : ` Grundlast på varme dage (>17 °C) er <b>~${fmtDec(dailyCorr.warm_baseload_kwh_day, 1)} kWh/dag</b>.`)
+                      : "");
+                  return `<div class="ins" data-section="ins-temp-corr">
+                    <div class="ins-title">🌡️ ${isEn ? `+${fmtDec(dailyCorr.slope_kwh_per_c, 1)} kWh/day per °C colder (R² ${fmtDec(dailyCorr.r2_pct, 0)}%)` : `+${fmtDec(dailyCorr.slope_kwh_per_c, 1)} kWh/dag pr. °C koldere (R² ${fmtDec(dailyCorr.r2_pct, 0)}%)`}</div>
+                    ${isEn
+                      ? `Over <b>${dailyCorr.days} days</b> in ${esc(locName)}, each 1 °C drop adds <b>~${fmtDec(dailyCorr.slope_kwh_per_c, 1)} kWh/day</b>${slopeCostTxt} (R² = ${fmtDec(dailyCorr.r2_pct, 1)}%).`
+                      : `Over <b>${dailyCorr.days} dage</b> i ${esc(locName)} koster 1 °C koldere udetemperatur <b>~${fmtDec(dailyCorr.slope_kwh_per_c, 1)} kWh/dag</b>${slopeCostTxt} (R² = ${fmtDec(dailyCorr.r2_pct, 1)}%).`}${latestTxt}${baseTxt}
+                  </div>`;
+                }
+                if (ins.temp_r2_pct != null || ins.baseload_kwh_mo != null) {
+                  return `<div class="ins">
+                    <div class="ins-title">🌡️ ${ins.temp_r2_reliable ? `${esc(ins.temp_r2_pct)}% styret af udetemperaturen` : (ins.temp_r2_pct != null ? `Kun ${esc(ins.temp_r2_pct)}% samvariation med udetemperaturen` : "Udetemperatur-sammenhæng")}</div>
+                    ${ins.temp_r2_reliable
+                      ? `Månedligt forbrug følger ${esc(locName)}-temperaturen tæt (R² = ${esc(ins.temp_r2_pct)}%).`
+                      : (ins.temp_r2_pct != null
+                        ? `Månedligt forbrug følger ikke udetemperaturen tydeligt (R² = ${esc(ins.temp_r2_pct)}%). Tjek at kortet viser fjernvarme og ikke el, og at måneder uden data er sprunget over.`
+                        : `Ikke nok komplette måneder til at beregne sammenhængen med udetemperaturen.`)}
+                    ${ins.baseload_kwh_mo != null ? ` Grundlast til varmt brugsvand + tomgang er <b>~${fmtDec(ins.baseload_kwh_mo, 0)} kWh/md</b> (~${fmtDec(baseDayKwh, 1)} kWh/dag om sommeren).` : ""}
+                  </div>`;
+                }
+                return `<div class="ins" data-section="ins-temp-corr">
+                  <div class="ins-title">🌡️ ${isEn ? `Outdoor temperature correlation (${dailyCorr.days} days)` : `Udetemperatur-sammenhæng (${dailyCorr.days} dage)`}</div>
+                  ${isEn
+                    ? `Daily consumption shows low correlation with outdoor temperature (R² = ${fmtDec(dailyCorr.r2_pct, 1)}%).`
+                    : `Dagligt forbrug følger ikke udetemperaturen tydeligt over de seneste ${dailyCorr.days} dage (R² = ${fmtDec(dailyCorr.r2_pct, 1)}%).`}
+                </div>`;
+              })() : ""}
               ${showInsHourly ? `<div class="ins" data-section="ins-hourly">
                 <div class="ins-title">🚿 Døgnrytme (${esc(hr.days_averaged || Object.keys(dy.days || {}).length)}-dages MTD)</div>
                 Højeste spidstime er kl. <b>${String(peakHourIdx).padStart(2, "0")}:00</b> med <b>${fmtDec(peakHourVal, 2)} kWh</b>${esc(peakInsightSub)}, mens bundniveauet ligger på ~${fmtDec(minHourVal, 2)} kWh.
               </div>` : ""}
               ${showInsReturnTemp ? `<div class="ins" data-section="ins-temp">
                 <div class="ins-title">⚡ Returtemperatur &amp; Afkøling</div>
-                Aktuelt års-snit er <b>${fmtDec(rtCur)} °C</b>${!allowBonus ? `${rtCur <= penaltyT ? ` (🟢 under krav ≤<b>${penaltyT} °C</b> — intet gebyr)` : ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over krav <b>${penaltyT} °C</b>)`}${fwdTemp !== null ? ` ved fremløb <b>${fmtDec(fwdTemp)} °C</b>` : ""}` : (singleReturnTarget ? (rtDist < 0 ? ` (🟢 under forventet retur <b>${bonusT} °C</b>)` : (rtCur > penaltyT ? ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over forventet retur <b>${penaltyT} °C</b>)` : ` (på forventet retur <b>${bonusT} °C</b>)`)) : (rtDist < 0 ? ` (🟢 i bonus-zone under <b>${bonusT} °C</b>)` : ` (<b>${fmtDec(rtDist, 1)} °C</b> fra bonus under <b>${bonusT} °C</b>, gebyr over <b>${penaltyT} °C</b>)`))}.
+                Aktuelt års-snit er <b>${fmtDec(rtCur)} °C</b>${!allowBonus ? `${rtCur <= penaltyT ? ` (🟢 under krav ≤<b>${penaltyT} °C</b> — intet gebyr)` : ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over krav <b>${penaltyT} °C</b>)`}${fwdTemp !== null ? ` ved fremløb <b>${fmtDec(fwdTemp)} °C</b>` : ""}` : (singleReturnTarget ? (rtDist < 0 ? ` (🟢 under forventet retur <b>${bonusT} °C</b>)` : (rtCur > penaltyT ? ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over forventet retur <b>${penaltyT} °C</b>)` : ` (på forventet retur <b>${bonusT} °C</b>)`)) : (rtDist < 0 ? ` (🟢 i bonus-zone under <b>${bonusT} °C</b>)` : ` (<b>${fmtDec(rtDist, 1)} °C</b> fra bonus under <b>${bonusT} °C</b>, gebyr over <b>${penaltyT} °C</b>)`))}.${(fwdTemp !== null && coolCur > 0) ? (isEn ? ` Forward <b>${fmtDec(fwdTemp)} °C</b> → return <b>${fmtDec(rtCur)} °C</b> = cooling <b>${fmtDec(coolCur)} °C</b>.` : ` Fremløb <b>${fmtDec(fwdTemp)} °C</b> → retur <b>${fmtDec(rtCur)} °C</b> = afkøling <b>${fmtDec(coolCur)} °C</b>.`) : ""}${(typeof latestReading.expected_kwh === "number" && latestReading.expected_kwh > 0 && typeof latestReading.kwh === "number") ? (isEn ? ` Latest day: <b>${fmtDec(latestReading.kwh, 1)} kWh</b> vs. utility expected <b>${fmtDec(latestReading.expected_kwh, 1)} kWh</b>.` : ` Seneste døgn: <b>${fmtDec(latestReading.kwh, 1)} kWh</b> mod værkets forventning <b>${fmtDec(latestReading.expected_kwh, 1)} kWh</b>.`) : ""}
               </div>` : ""}
               ${showInsCooling ? `<div class="ins" data-section="ins-cooling">
                 <div class="ins-title">❄️ ${isEn ? "Cooling (ΔT)" : "Afkøling (ΔT)"}</div>
@@ -4040,9 +4449,13 @@
             </div>
 
             <div class="insights">
-              ${hasTempCap ? `
-                <div class="ins"><span class="ins-ico">🎯</span><span><strong>${isEn ? "Return temp:" : "Returtemperatur:"}</strong> ${Number.isFinite(vRetTemp) ? `${esc(fmtNum(vRetTemp, 1))} °C` : "–"} ${allowBonus ? `(${isEn ? "bonus" : "bonus"} &lt; ${esc(fmtNum(vBonus, 0))} °C · ${isEn ? "penalty" : "tillæg"} &gt; ${esc(fmtNum(vPenalty, 0))} °C)` : `(${isEn ? "target" : "krav"} ≤ ${esc(fmtNum(vPenalty, 0))} °C)`}</span></div>
-              ` : (hasCoolingCap && Number.isFinite(vCool) && vCool > 0 ? `
+              ${hasTempCap ? (() => {
+                const vFwd = Number(ka.forward_temp);
+                const extraCool = (Number.isFinite(vFwd) && vFwd > 0 && Number.isFinite(vCool) && vCool > 0)
+                  ? ` · ${isEn ? "fwd" : "frem"} ${fmtNum(vFwd, 1)} °C · ΔT ${fmtNum(vCool, 1)} °C`
+                  : "";
+                return `<div class="ins"><span class="ins-ico">🎯</span><span><strong>${isEn ? "Return temp:" : "Returtemperatur:"}</strong> ${Number.isFinite(vRetTemp) ? `${esc(fmtNum(vRetTemp, 1))} °C` : "–"} ${allowBonus ? `(${isEn ? "bonus" : "bonus"} &lt; ${esc(fmtNum(vBonus, 0))} °C · ${isEn ? "penalty" : "tillæg"} &gt; ${esc(fmtNum(vPenalty, 0))} °C)` : `(${isEn ? "target" : "krav"} ≤ ${esc(fmtNum(vPenalty, 0))} °C)`}${esc(extraCool)}</span></div>`;
+              })() : (hasCoolingCap && Number.isFinite(vCool) && vCool > 0 ? `
                 <div class="ins"><span class="ins-ico">❄️</span><span><strong>${isEn ? "Cooling (ΔT):" : "Afkøling (ΔT):"}</strong> ${esc(fmtNum(vCool, 1))} °C${vCoolLow !== null ? ` (${isEn ? "target" : "mål"} ${esc(fmtNum(vCoolLow, 0))}${vCoolHigh !== null ? `–${esc(fmtNum(vCoolHigh, 0))}` : "+"} °C)` : ""}</span></div>
               ` : "")}
               <div class="ins"><span class="ins-ico">🌡️</span><span><strong>${isEn ? "Weather efficiency:" : "Klimastyret forbrug:"}</strong> ${vHddCur ? `${esc(fmtNum(vHddCur, 2))} kWh/${isEn ? "HDD" : "graddag"}` : "–"}${vR2 ? ` (R² ${esc(fmtNum(vR2, 0))} %)` : ""}${vFcDiffPct !== null ? ` · ${isEn ? "forecast" : "prognose"} ${vFcDiffPct > 0 ? "+" : ""}${vFcDiffPct} % vs. budget` : ""}</span></div>

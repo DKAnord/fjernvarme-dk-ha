@@ -23,6 +23,11 @@ from .capabilities import (
     CAP_BILLING,
     CAP_COOLING,
     CAP_COST,
+    CAP_DAILY,
+    CAP_EXPECTED_ENERGY,
+    CAP_EXPECTED_RETURN,
+    CAP_EXPECTED_VOLUME,
+    CAP_FORWARD_TEMP,
     CAP_SETTLEMENT,
     CAP_TEMPERATURES,
     CAP_VOLUME,
@@ -55,8 +60,14 @@ async def async_setup_entry(
 
 # Sensors that need a specific backend capability (others are always created).
 SENSOR_CAPABILITY: dict[str, str] = {
+    "KMDLatestDayEnergySensor": CAP_DAILY,
     "KMDVolumeSensor": CAP_VOLUME,
+    "KMDLatestDayVolumeSensor": CAP_VOLUME,
+    "KMDLatestDayExpectedEnergySensor": CAP_EXPECTED_ENERGY,
+    "KMDLatestDayExpectedVolumeSensor": CAP_EXPECTED_VOLUME,
     "KMDReturnTempSensor": CAP_TEMPERATURES,
+    "KMDForwardTempSensor": CAP_FORWARD_TEMP,
+    "KMDExpectedReturnTempSensor": CAP_EXPECTED_RETURN,
     "KMDCoolingSensor": CAP_COOLING,
     "KMDBalanceSensor": CAP_BILLING,
     "KMDSettlementSensor": CAP_SETTLEMENT,
@@ -78,8 +89,14 @@ def sensors_for(coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> li
     classes = [
         KMDOverviewSensor,
         KMDEnergySensor,
+        KMDLatestDayEnergySensor,
+        KMDLatestDayExpectedEnergySensor,
         KMDVolumeSensor,
+        KMDLatestDayVolumeSensor,
+        KMDLatestDayExpectedVolumeSensor,
         KMDReturnTempSensor,
+        KMDForwardTempSensor,
+        KMDExpectedReturnTempSensor,
         KMDCoolingSensor,
         KMDBalanceSensor,
         KMDSettlementSensor,
@@ -140,6 +157,9 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "daily_hdd",
             "daily_kwh_history",
             "daily_m3_history",
+            "daily_expected_kwh_history",
+            "daily_expected_m3_history",
+            "daily_m3",
             "daily_return_temp",
             "daily_forward_temp",
             "daily_expected_return_temp",
@@ -272,9 +292,11 @@ class KMDOverviewSensor(KMDBaseSensor):
             "annual": data.get("annual") or {},
             "monthly": data.get("monthly") or {},
             "daily": data.get("daily") or {},
+            "daily_m3": data.get("daily_m3") or {},
             "hourly": data.get("hourly") or {},
             "return_temp": data.get("return_temp") or {},
             "cooling": data.get("cooling") or {},
+            "latest_reading": data.get("latest_reading") or {},
             "weather": data.get("weather") or {},
             "temp_source": data.get("temp_source"),
             "outdoor_temp": _outdoor_attr(data.get("outdoor_temp")),
@@ -380,7 +402,7 @@ class KMDReturnTempSensor(KMDBaseSensor):
 
 
 class KMDCoolingSensor(KMDBaseSensor):
-    """Cooling (ΔT) in °C for Webtools 3 portals with Cooling penalty type."""
+    """Cooling (ΔT) in °C for portals reporting ΔT or forward − return temperature."""
 
     _attr_translation_key = "cooling"
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
@@ -415,6 +437,253 @@ class KMDCoolingSensor(KMDBaseSensor):
             "high_limit": cool.get("high_limit"),
             "period": cool.get("period"),
             "penalty_type": cool.get("penalty_type"),
+        }
+
+
+def _is_sensor_num(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+class KMDForwardTempSensor(KMDBaseSensor):
+    """Forward (supply) temperature in °C from latest reading or annual weighted average."""
+
+    _attr_translation_key = "forward_temperature"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:thermometer-chevron-up"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_forward_temp"
+
+    @property
+    def native_value(self) -> float | None:
+        data = self.coordinator.data or {}
+        latest = (data.get("latest_reading") or {}).get("temp_forward")
+        if _is_sensor_num(latest) and float(latest) > 0:
+            return round(float(latest), 1)
+        rt_fwd_ann = (data.get("return_temp") or {}).get("forward_annual") or {}
+        yr_s = str(dt_util.now().year)
+        val = rt_fwd_ann.get(yr_s)
+        if _is_sensor_num(val) and float(val) > 0:
+            return round(float(val), 1)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        latest = data.get("latest_reading") or {}
+        rt = data.get("return_temp") or {}
+        return {
+            "latest_date": latest.get("date"),
+            "annual": rt.get("forward_annual") or {},
+            "source": data.get("forward_temp_source"),
+        }
+
+
+class KMDExpectedReturnTempSensor(KMDBaseSensor):
+    """Expected return temperature in °C from utility or dynamic supply curve."""
+
+    _attr_translation_key = "expected_return_temperature"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:thermometer-check"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_expected_return_temp"
+
+    @property
+    def native_value(self) -> float | None:
+        data = self.coordinator.data or {}
+        latest = (data.get("latest_reading") or {}).get("temp_expected_return")
+        if _is_sensor_num(latest) and float(latest) > 0:
+            return round(float(latest), 1)
+        if data.get("expected_return_auto"):
+            exp_t = data.get("expected_return_temp")
+            if _is_sensor_num(exp_t) and float(exp_t) > 0:
+                return round(float(exp_t), 1)
+        rt_exp_ann = (data.get("return_temp") or {}).get("expected_annual") or {}
+        yr_s = str(dt_util.now().year)
+        val = rt_exp_ann.get(yr_s)
+        if _is_sensor_num(val) and float(val) > 0:
+            return round(float(val), 1)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        latest = data.get("latest_reading") or {}
+        rt = data.get("return_temp") or {}
+        return {
+            "latest_date": latest.get("date"),
+            "annual": rt.get("expected_annual") or {},
+            "auto": bool(data.get("expected_return_auto", False)),
+        }
+
+
+class KMDLatestDayEnergySensor(KMDBaseSensor):
+    """Latest complete day's energy consumption in kWh (measurement for LTS)."""
+
+    _attr_translation_key = "latest_day_energy"
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:fire"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_latest_day_energy"
+
+    @property
+    def native_value(self) -> float | None:
+        data = self.coordinator.data or {}
+        val = (data.get("latest_reading") or {}).get("kwh")
+        if _is_sensor_num(val) and float(val) >= 0:
+            return round(float(val), 2)
+        est_val = (data.get("cost_estimate") or {}).get("latest_day_kwh")
+        if _is_sensor_num(est_val) and float(est_val) >= 0:
+            return round(float(est_val), 2)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        latest = data.get("latest_reading") or {}
+        d_iso = latest.get("date")
+        daily_temp = (data.get("weather") or {}).get("daily_temp") or {}
+        daily_hdd = data.get("daily_hdd") or {}
+        attrs: dict[str, Any] = {
+            "date": d_iso,
+            "outdoor_temp_c": daily_temp.get(d_iso) if d_iso else None,
+            "hdd": daily_hdd.get(d_iso) if d_iso else None,
+        }
+        if latest.get("expected_kwh") is not None:
+            attrs["expected_kwh"] = latest.get("expected_kwh")
+        return attrs
+
+
+class KMDLatestDayVolumeSensor(KMDBaseSensor):
+    """Latest complete day's circulating water volume in m³ (measurement for LTS)."""
+
+    _attr_translation_key = "latest_day_volume"
+    _attr_native_unit_of_measurement = UnitOfVolume.CUBIC_METERS
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:water"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_latest_day_volume"
+
+    @property
+    def native_value(self) -> float | None:
+        data = self.coordinator.data or {}
+        val = (data.get("latest_reading") or {}).get("m3")
+        if _is_sensor_num(val) and float(val) >= 0:
+            return round(float(val), 3)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        latest = (self.coordinator.data or {}).get("latest_reading") or {}
+        attrs: dict[str, Any] = {
+            "date": latest.get("m3_date") or latest.get("date"),
+        }
+        if latest.get("expected_m3") is not None:
+            attrs["expected_m3"] = latest.get("expected_m3")
+        return attrs
+
+
+class KMDLatestDayExpectedEnergySensor(KMDBaseSensor):
+    """Latest complete day's utility-expected energy consumption in kWh."""
+
+    _attr_translation_key = "latest_day_expected_energy"
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:chart-line-variant"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_latest_day_expected_energy"
+
+    @property
+    def native_value(self) -> float | None:
+        val = ((self.coordinator.data or {}).get("latest_reading") or {}).get("expected_kwh")
+        if _is_sensor_num(val) and float(val) >= 0:
+            return round(float(val), 2)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        latest = (self.coordinator.data or {}).get("latest_reading") or {}
+        actual = latest.get("kwh")
+        expected = latest.get("expected_kwh")
+        diff_kwh: float | None = None
+        diff_pct: float | None = None
+        if (
+            _is_sensor_num(actual)
+            and _is_sensor_num(expected)
+            and float(expected) > 0
+        ):
+            diff_kwh = round(float(actual) - float(expected), 2)
+            diff_pct = round((float(actual) - float(expected)) / float(expected) * 100.0, 1)
+        return {
+            "date": latest.get("date"),
+            "actual_kwh": actual,
+            "diff_kwh": diff_kwh,
+            "diff_pct": diff_pct,
+        }
+
+
+class KMDLatestDayExpectedVolumeSensor(KMDBaseSensor):
+    """Latest complete day's utility-expected volume consumption in m³."""
+
+    _attr_translation_key = "latest_day_expected_volume"
+    _attr_native_unit_of_measurement = UnitOfVolume.CUBIC_METERS
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:water-percent"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_latest_day_expected_volume"
+
+    @property
+    def native_value(self) -> float | None:
+        val = ((self.coordinator.data or {}).get("latest_reading") or {}).get("expected_m3")
+        if _is_sensor_num(val) and float(val) >= 0:
+            return round(float(val), 3)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        latest = (self.coordinator.data or {}).get("latest_reading") or {}
+        actual = latest.get("m3")
+        expected = latest.get("expected_m3")
+        diff_m3: float | None = None
+        diff_pct: float | None = None
+        if (
+            _is_sensor_num(actual)
+            and _is_sensor_num(expected)
+            and float(expected) > 0
+        ):
+            diff_m3 = round(float(actual) - float(expected), 3)
+            diff_pct = round((float(actual) - float(expected)) / float(expected) * 100.0, 1)
+        return {
+            "date": latest.get("date"),
+            "actual_m3": actual,
+            "diff_m3": diff_m3,
+            "diff_pct": diff_pct,
         }
 
 

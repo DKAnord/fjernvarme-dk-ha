@@ -13,6 +13,12 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .capabilities import (
+    CAP_COOLING,
+    CAP_FORWARD_TEMP,
+    _has_cooling,
+    has_forward_temp,
+)
 from .eforsyning_mapping import M_KEYS, apply_daily_readings
 
 CPH_TZ = ZoneInfo("Europe/Copenhagen")
@@ -134,6 +140,10 @@ def apply_wattson_data(
         detected.add("volume")
     if any(v[3] is not None for v in store.values()):
         detected.add("temperatures")
+    if has_forward_temp(state):
+        detected.add(CAP_FORWARD_TEMP)
+    if _has_cooling(state):
+        detected.add(CAP_COOLING)
     wattson_units: list[dict[str, str]] = []
     if hourly_kwh or any(r.get("kwh") is not None for r in rows) or any(v[0] is not None for v in store.values()):
         wattson_units.append({"Name": "kWh"})

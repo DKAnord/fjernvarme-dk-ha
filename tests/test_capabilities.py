@@ -16,7 +16,18 @@ FULL_KMD_STATE = {
     "hourly_kwh": [{"DateFrom": "x", "Value": 1, "IsComplete": True}],
     "daily": {"days": {"1": 10}},
     "monthly": {"2026": {"Jan": 100}},
-    "return_temp": {"annual": {"2026": 31.0}},
+    "return_temp": {
+        "annual": {"2026": 31.0},
+        "forward_annual": {"2026": 66.0},
+        "expected_annual": {"2026": 35.0},
+    },
+    "cooling": {"latest": 35.0, "annual": {"2026": 35.0}},
+    "latest_reading": {
+        "date": "2026-11-01",
+        "temp_return": 31.0,
+        "temp_forward": 66.0,
+        "temp_expected_return": 35.0,
+    },
     "hourly_m3": [{"DateFrom": "x", "Value": 0.1, "IsComplete": True}],
     "energy_price_dkk_per_kwh": 0.668,
     "billing": {"saldo_kr": -12.0},
@@ -26,9 +37,20 @@ FULL_KMD_STATE = {
 
 
 def test_static_backend_capabilities() -> None:
-    assert {"hourly", "mitid", "billing", "settlement"} <= BACKEND_CAPABILITIES["kmd"]
+    assert {"hourly", "mitid", "billing", "settlement", "forward_temp", "expected_return", "cooling"} <= BACKEND_CAPABILITIES["kmd"]
     ef = BACKEND_CAPABILITIES["eforsyning"]
-    assert {"daily", "monthly", "temperatures", "volume", "settlement"} <= ef
+    assert {
+        "daily",
+        "monthly",
+        "temperatures",
+        "forward_temp",
+        "expected_return",
+        "cooling",
+        "volume",
+        "expected_energy",
+        "expected_volume",
+        "settlement",
+    } <= ef
     assert not ef & {"hourly", "mitid", "billing", "forecast"}
     wt = BACKEND_CAPABILITIES["webtools"]
     assert {"hourly", "daily", "monthly", "cooling", "temperatures", "volume", "cost", "forecast", "auto_sync"} <= wt
@@ -44,9 +66,13 @@ def test_kmd_full_data_has_everything() -> None:
 
 
 def test_kmd_without_hourly_or_temps_hides_them() -> None:
-    state = {k: v for k, v in FULL_KMD_STATE.items() if k not in ("hourly", "hourly_kwh", "return_temp")}
+    state = {
+        k: v
+        for k, v in FULL_KMD_STATE.items()
+        if k not in ("hourly", "hourly_kwh", "return_temp", "latest_reading", "cooling")
+    }
     caps = effective_capabilities("kmd", state)
-    assert "hourly" not in caps and "temperatures" not in caps
+    assert "hourly" not in caps and "temperatures" not in caps and "forward_temp" not in caps
     assert "daily" in caps and "mitid" in caps
 
 
@@ -80,23 +106,88 @@ def test_sensors_only_created_when_backend_can_fill_them() -> None:
     entry = SimpleNamespace(entry_id="e1", title="T")
     kmd = {type(s).__name__ for s in sensors_for(_coord("kmd"), entry)}
     ef = {type(s).__name__ for s in sensors_for(_coord("eforsyning"), entry)}
-    assert len(kmd) == 17
+    assert len(kmd) == 19
     assert "KMDBalanceSensor" in kmd and "KMDBalanceSensor" not in ef
     assert "KMDSettlementSensor" not in kmd and "KMDSettlementSensor" not in ef
     assert {
         "KMDVolumeSensor",
+        "KMDLatestDayVolumeSensor",
+        "KMDLatestDayEnergySensor",
         "KMDReturnTempSensor",
         "KMDEnergySensor",
         "KMDLastSyncSensor",
         "KMDEffectivePriceSensor",
         "KMDYearCostSensor",
     } <= ef
+    assert not ef & {
+        "KMDForwardTempSensor",
+        "KMDExpectedReturnTempSensor",
+        "KMDCoolingSensor",
+        "KMDLatestDayExpectedEnergySensor",
+        "KMDLatestDayExpectedVolumeSensor",
+    }
 
     kmd_stl = {type(s).__name__ for s in sensors_for(_coord("kmd", ["settlement"]), entry)}
     ef_stl = {type(s).__name__ for s in sensors_for(_coord("eforsyning", ["settlement"]), entry)}
     w_stl = {type(s).__name__ for s in sensors_for(_coord("wattson", ["settlement"]), entry)}
-    assert len(kmd_stl) == 18 and "KMDSettlementSensor" in kmd_stl
+    assert len(kmd_stl) == 20 and "KMDSettlementSensor" in kmd_stl
     assert "KMDSettlementSensor" in ef_stl and "KMDSettlementSensor" in w_stl
+
+
+def test_issue_124_detected_capabilities_and_sensors() -> None:
+    from kmd_easy_energy.sensor import sensors_for
+
+    empty_ef = {
+        "latest_reading": {"date": "2026-11-01", "kwh": 20.0, "m3": 0.5, "expected_kwh": 0.0, "expected_m3": 0.0},
+        "daily_expected_kwh_history": {"2026-11-01": 0.0},
+        "daily_expected_m3_history": {"2026-11-01": 0.0},
+        "forward_temp": 65.0,  # manual option fallback only — must NOT claim forward_temp capability
+        "expected_return_temp": 37.0,
+        "expected_return_auto": False,
+    }
+    caps_absent = data_capabilities(empty_ef)
+    assert not caps_absent & {"forward_temp", "expected_return", "cooling", "expected_energy", "expected_volume"}
+
+    full_ef = {
+        "daily": {"days": {"1": 25}},
+        "monthly": {"2026": {"Nov": 25}},
+        "daily_m3": {"total": 0.6},
+        "return_temp": {"annual": {"2026": 31.2}, "forward_annual": {"2026": 70.5}, "expected_annual": {"2026": 37.0}},
+        "cooling": {"latest": 39.3, "annual": {"2026": 39.3}},
+        "daily_expected_kwh_history": {"2026-11-01": 30.0},
+        "daily_expected_m3_history": {"2026-11-01": 0.5},
+        "latest_reading": {
+            "date": "2026-11-01",
+            "temp_return": 31.2,
+            "temp_forward": 70.5,
+            "temp_expected_return": 37.0,
+            "cooling": 39.3,
+            "kwh": 25.0,
+            "m3": 0.6,
+            "expected_kwh": 30.0,
+            "expected_m3": 0.5,
+        },
+    }
+    caps_present = set(effective_capabilities("eforsyning", full_ef))
+    assert {"forward_temp", "expected_return", "cooling", "expected_energy", "expected_volume"} <= caps_present
+
+    entry = SimpleNamespace(entry_id="e_ef_124", title="Solrød")
+    created = {
+        type(s).__name__
+        for s in sensors_for(
+            _coord("eforsyning", ["forward_temp", "expected_return", "cooling", "expected_energy", "expected_volume"]),
+            entry,
+        )
+    }
+    assert {
+        "KMDForwardTempSensor",
+        "KMDExpectedReturnTempSensor",
+        "KMDCoolingSensor",
+        "KMDLatestDayEnergySensor",
+        "KMDLatestDayVolumeSensor",
+        "KMDLatestDayExpectedEnergySensor",
+        "KMDLatestDayExpectedVolumeSensor",
+    } <= created
 
 
 def test_binary_sensors_follow_capabilities() -> None:

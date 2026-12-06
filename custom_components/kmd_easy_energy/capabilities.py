@@ -23,8 +23,12 @@ CAP_HOURLY = "hourly"
 CAP_DAILY = "daily"
 CAP_MONTHLY = "monthly"
 CAP_TEMPERATURES = "temperatures"
+CAP_FORWARD_TEMP = "forward_temp"
+CAP_EXPECTED_RETURN = "expected_return"
 CAP_COOLING = "cooling"
 CAP_VOLUME = "volume"
+CAP_EXPECTED_ENERGY = "expected_energy"
+CAP_EXPECTED_VOLUME = "expected_volume"
 CAP_COST = "cost"
 CAP_BILLING = "billing"
 CAP_SETTLEMENT = "settlement"
@@ -43,6 +47,9 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
             CAP_DAILY,
             CAP_MONTHLY,
             CAP_TEMPERATURES,
+            CAP_FORWARD_TEMP,
+            CAP_EXPECTED_RETURN,
+            CAP_COOLING,
             CAP_VOLUME,
             CAP_COST,
             CAP_BILLING,
@@ -59,7 +66,12 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
             CAP_DAILY,
             CAP_MONTHLY,
             CAP_TEMPERATURES,
+            CAP_FORWARD_TEMP,
+            CAP_EXPECTED_RETURN,
+            CAP_COOLING,
             CAP_VOLUME,
+            CAP_EXPECTED_ENERGY,
+            CAP_EXPECTED_VOLUME,
             CAP_COST,
             CAP_SETTLEMENT,
             CAP_REMINDER,
@@ -76,6 +88,9 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
             CAP_DAILY,
             CAP_MONTHLY,
             CAP_TEMPERATURES,
+            CAP_FORWARD_TEMP,
+            CAP_EXPECTED_RETURN,
+            CAP_COOLING,
             CAP_VOLUME,
             CAP_COST,
             CAP_SETTLEMENT,
@@ -122,10 +137,32 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
 # Capabilities that a backend may or may not deliver: their entities are only
 # created after a sync or option detected matching data (the entry reloads once then).
 DETECTED_CAPABILITIES: dict[str, frozenset[str]] = {
-    BACKEND_KMD: frozenset({CAP_SETTLEMENT}),
+    BACKEND_KMD: frozenset(
+        {CAP_SETTLEMENT, CAP_FORWARD_TEMP, CAP_EXPECTED_RETURN, CAP_COOLING}
+    ),
     # Benchmark: only utilities with a "Sammenlign forbrug" page deliver it.
-    BACKEND_EFORSYNING: frozenset({CAP_SETTLEMENT, CAP_BENCHMARK}),
-    BACKEND_WATTSON: frozenset({CAP_HOURLY, CAP_TEMPERATURES, CAP_VOLUME, CAP_SETTLEMENT}),
+    BACKEND_EFORSYNING: frozenset(
+        {
+            CAP_SETTLEMENT,
+            CAP_BENCHMARK,
+            CAP_FORWARD_TEMP,
+            CAP_EXPECTED_RETURN,
+            CAP_COOLING,
+            CAP_EXPECTED_ENERGY,
+            CAP_EXPECTED_VOLUME,
+        }
+    ),
+    BACKEND_WATTSON: frozenset(
+        {
+            CAP_HOURLY,
+            CAP_TEMPERATURES,
+            CAP_FORWARD_TEMP,
+            CAP_EXPECTED_RETURN,
+            CAP_COOLING,
+            CAP_VOLUME,
+            CAP_SETTLEMENT,
+        }
+    ),
     BACKEND_WEBTOOLS: frozenset(
         {CAP_HOURLY, CAP_TEMPERATURES, CAP_COOLING, CAP_VOLUME, CAP_FORECAST, CAP_SETTLEMENT}
     ),
@@ -137,8 +174,12 @@ _DATA_CAPS = (
     CAP_DAILY,
     CAP_MONTHLY,
     CAP_TEMPERATURES,
+    CAP_FORWARD_TEMP,
+    CAP_EXPECTED_RETURN,
     CAP_COOLING,
     CAP_VOLUME,
+    CAP_EXPECTED_ENERGY,
+    CAP_EXPECTED_VOLUME,
     CAP_COST,
     CAP_BILLING,
     CAP_SETTLEMENT,
@@ -227,6 +268,68 @@ def _has_cooling(state: dict[str, Any]) -> bool:
     return False
 
 
+def has_forward_temp(state: Any) -> bool:
+    """True when meter/portal data contains measured forward (supply) temperatures."""
+    if not isinstance(state, Mapping):
+        return False
+    latest_fwd = (state.get("latest_reading") or {}).get("temp_forward")
+    if _has_positive_num(latest_fwd):
+        return True
+    if _has_positive_num(state.get("daily_forward_temp")):
+        return True
+    rt = state.get("return_temp")
+    if isinstance(rt, Mapping):
+        if _has_positive_num(rt.get("forward_annual")):
+            return True
+        for key, val in rt.items():
+            if str(key).startswith("forward_monthly_") and _has_positive_num(val):
+                return True
+    return False
+
+
+def has_expected_return(state: Any) -> bool:
+    """True when portal or automatic forward-temp curve provides expected return temp."""
+    if not isinstance(state, Mapping):
+        return False
+    latest_exp = (state.get("latest_reading") or {}).get("temp_expected_return")
+    if _has_positive_num(latest_exp):
+        return True
+    if _has_positive_num(state.get("daily_expected_return_temp")):
+        return True
+    rt = state.get("return_temp")
+    if isinstance(rt, Mapping):
+        if _has_positive_num(rt.get("expected_annual")):
+            return True
+        for key, val in rt.items():
+            if str(key).startswith("expected_monthly_") and _has_positive_num(val):
+                return True
+    if state.get("expected_return_auto") is True and _has_positive_num(
+        state.get("expected_return_temp")
+    ):
+        return True
+    return False
+
+
+def has_expected_energy(state: Any) -> bool:
+    """True when daily expected energy consumption (> 0 kWh) is present."""
+    if not isinstance(state, Mapping):
+        return False
+    latest_exp = (state.get("latest_reading") or {}).get("expected_kwh")
+    if _has_positive_num(latest_exp):
+        return True
+    return _has_positive_num(state.get("daily_expected_kwh_history"))
+
+
+def has_expected_volume(state: Any) -> bool:
+    """True when daily expected volume consumption (> 0 m³) is present."""
+    if not isinstance(state, Mapping):
+        return False
+    latest_exp = (state.get("latest_reading") or {}).get("expected_m3")
+    if _has_positive_num(latest_exp):
+        return True
+    return _has_positive_num(state.get("daily_expected_m3_history"))
+
+
 def data_capabilities(state: dict[str, Any] | None) -> set[str]:
     """Data capabilities actually present in a coordinator state/cache."""
     s = state or {}
@@ -239,6 +342,10 @@ def data_capabilities(state: dict[str, Any] | None) -> set[str]:
         caps.add(CAP_MONTHLY)
     if _has_return_temp(s):
         caps.add(CAP_TEMPERATURES)
+    if has_forward_temp(s):
+        caps.add(CAP_FORWARD_TEMP)
+    if has_expected_return(s):
+        caps.add(CAP_EXPECTED_RETURN)
     if _has_cooling(s):
         caps.add(CAP_COOLING)
     if (
@@ -247,6 +354,10 @@ def data_capabilities(state: dict[str, Any] | None) -> set[str]:
         or ((s.get("daily_m3") or {}).get("total") is not None)
     ):
         caps.add(CAP_VOLUME)
+    if has_expected_energy(s):
+        caps.add(CAP_EXPECTED_ENERGY)
+    if has_expected_volume(s):
+        caps.add(CAP_EXPECTED_VOLUME)
     if s.get("energy_price_dkk_per_kwh"):
         caps.add(CAP_COST)
     bal_val = (s.get("balance") or {}).get("Balance")

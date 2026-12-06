@@ -2012,3 +2012,100 @@ async def test_auto_sync_transient_error_schedules_single_retry_and_skips_login_
     unsub()
     unload_cancel.assert_called_once()
     assert coord._auto_retry_unsub is None
+
+
+def test_issue_124_eforsyning_cooling_expected_and_daily_maps() -> None:
+    # 1. parse_readings carries cooling, expected_kwh (MWh/kWh/GJ), and expected_m3.
+    gj_line = fx._line("01-11-2026", "02-11-2026", "0,36", "1,0", "70,0", "32,0", unit="GJ")
+    gj_line["Afkoling"] = "38,0"
+    gj_line["ForventetForbrugENG1"] = "0,72"
+    gj_line["ForventetForbrugM3"] = "1,2"
+    kwh_line = fx._line("02-11-2026", "03-11-2026", "25", "0,5", "68,0", "31,0", unit="kWh")
+    kwh_line["Afkoling"] = ""
+    kwh_line["ForventetForbrugENG1"] = "30"
+    kwh_line["ForventetForbrugM3"] = "0,6"
+    parsed = parse_readings(fx.daily_response([gj_line, kwh_line]))
+    assert parsed[0]["cooling"] == 38.0
+    assert parsed[0]["expected_kwh"] == 200.0
+    assert parsed[0]["expected_m3"] == 1.2
+    assert parsed[1]["cooling"] is None
+    assert parsed[1]["expected_kwh"] == 30.0
+    assert parsed[1]["expected_m3"] == 0.6
+
+    # 2. parse_monthly_temperatures extracts Afkoling -> cooling.
+    monthly_raw = {
+        "ForbrugsLinjer": {
+            "AntLinjer": "1",
+            "TForbrugsLinje": [
+                {
+                    "FraDatoStr": "01-11-2026",
+                    "TilDatoStr": "01-12-2026",
+                    "Tempfrem": "68,50",
+                    "TempRetur": "32,50",
+                    "Forv_Retur": "36,00",
+                    "Afkoling": "36,00",
+                }
+            ],
+        },
+        "IaltLinje": {
+            "FraDatoStr": "01-01-2026",
+            "TilDatoStr": "01-12-2026",
+            "Tempfrem": "66,00",
+            "TempRetur": "33,00",
+            "Forv_Retur": "36,50",
+            "Afkoling": "33,00",
+        },
+    }
+    mt = parse_monthly_temperatures(monthly_raw)
+    assert mt["monthly"]["2026"]["cooling"] == {"Nov": 36.0}
+    assert mt["annual"]["2026"]["cooling"] == 33.0
+
+    # 3. apply_eforsyning_data fills cooling (with fwd-ret fallback), daily maps, expected consumption, and latest_reading.
+    state = apply_eforsyning_data(
+        {},
+        {"readings": parsed, "years": [2026], "year_marker": fx.YEAR_MARKER, "installation": {}},
+        date(2026, 11, 5),
+    )
+    assert state["daily_cooling"]["2026-11-01"] == 38.0
+    assert state["daily_cooling"]["2026-11-02"] == 37.0  # 68.0 - 31.0 fallback
+    assert state["cooling"]["latest"] == 37.0
+    assert state["cooling"]["latest_date"] == "2026-11-02"
+    assert state["cooling"]["daily_days"] == {"1": 38.0, "2": 37.0}
+    assert state["cooling"]["monthly_2026"]["Nov"] == round((38.0 * 1.0 + 37.0 * 0.5) / 1.5, 1)
+    assert state["daily"]["expected_days"] == {"1": 200, "2": 30}
+    assert state["daily_m3"]["days"] == {"1": 1.0, "2": 0.5}
+    assert state["daily_m3"]["expected_days"] == {"1": 1.2, "2": 0.6}
+    assert state["return_temp"]["daily_return"] == {"1": 32.0, "2": 31.0}
+    assert state["return_temp"]["daily_forward"] == {"1": 70.0, "2": 68.0}
+    assert state["return_temp"]["daily_expected"] == {"1": 37.0, "2": 37.0}
+    assert state["latest_reading"] == {
+        "date": "2026-11-02",
+        "temp_return": 31.0,
+        "temp_forward": 68.0,
+        "kwh": 25.0,
+        "m3": 0.5,
+        "temp_expected_return": 37.0,
+        "cooling": 37.0,
+        "expected_kwh": 30.0,
+        "expected_m3": 0.6,
+    }
+
+    # 4. Zero expected consumption does NOT pollute state or trigger expected capabilities;
+    #    energy-only rows without temps still populate latest_reading.
+    zero_exp_line = fx._line("01-11-2026", "02-11-2026", "0,020", "0,4", "", "", unit="MWh")
+    zero_exp_line["Afkoling"] = ""
+    zero_exp_line["Forv_Retur"] = ""
+    zero_exp_line["ForventetForbrugENG1"] = "0"
+    zero_exp_line["ForventetForbrugM3"] = "0"
+    state_no_exp = apply_eforsyning_data(
+        {},
+        {"readings": parse_readings(fx.daily_response([zero_exp_line])), "years": [2026]},
+        date(2026, 11, 5),
+    )
+    assert "daily_expected_kwh_history" not in state_no_exp
+    assert "daily_expected_m3_history" not in state_no_exp
+    assert "expected_days" not in state_no_exp["daily"]
+    assert "expected_days" not in state_no_exp["daily_m3"]
+    assert state_no_exp["latest_reading"]["date"] == "2026-11-01"
+    assert state_no_exp["latest_reading"]["kwh"] == 20.0
+    assert state_no_exp["latest_reading"]["m3"] == 0.4

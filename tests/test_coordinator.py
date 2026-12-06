@@ -1917,3 +1917,95 @@ async def test_kmd_m3_and_temp_hourly_fetch_caps_end_date_at_today(tmp_path: Pat
     assert ("°C", dt.datetime(2026, 12, 1), dt.datetime(2026, 12, 3)) in hourly_calls
     assert ("M3", dt.datetime(2026, 12, 1), dt.datetime(2027, 1, 1)) not in hourly_calls
     assert ("°C", dt.datetime(2026, 12, 1), dt.datetime(2027, 1, 1)) not in hourly_calls
+
+
+def test_enrich_derived_backfills_cooling_daily_m3_and_temp_corr(tmp_path: Path) -> None:
+    import datetime as dt
+    from kmd_easy_energy.const import BACKEND_KMD
+
+    coord, _, _, _ = make_coordinator(tmp_path)
+    today = dt.date(2026, 12, 6)
+
+    # 15 complete days + partial trailing day (Dec 5) in hourly_m3
+    daily_kwh_hist = {}
+    daily_temp = {}
+    hourly_m3 = []
+    for day_offset in range(1, 16):
+        d = today - dt.timedelta(days=16 - day_offset)
+        t = -1.0 + day_offset * 0.7
+        daily_temp[d.isoformat()] = round(t, 1)
+        daily_kwh_hist[d.isoformat()] = round(50.0 - 2.0 * t, 1)
+    # Dec 3 & Dec 4 full m3 (24 hours each), Dec 5 partial (only 4 hours, marked latest_complete=False)
+    for day_num in (3, 4):
+        for hr in range(24):
+            hourly_m3.append(
+                {
+                    "DateFrom": f"2026-12-{day_num:02d}T{hr:02d}:00:00+01:00",
+                    "Value": 0.05,
+                    "IsComplete": True,
+                }
+            )
+    for hr in range(4):
+        hourly_m3.append(
+            {
+                "DateFrom": f"2026-12-05T{hr:02d}:00:00+01:00",
+                "Value": 0.01,
+                "IsComplete": True,
+            }
+        )
+
+    state = {
+        "backend": BACKEND_KMD,
+        "daily": {
+            "month": "December 2026",
+            "days": {
+                "1": daily_kwh_hist["2026-12-01"],
+                "2": daily_kwh_hist["2026-12-02"],
+                "3": daily_kwh_hist["2026-12-03"],
+                "4": daily_kwh_hist["2026-12-04"],
+                "5": 5,
+            },
+            "latest_date": "2026-12-05",
+            "latest_complete": False,
+        },
+        "daily_kwh_history": daily_kwh_hist,
+        "hourly_m3": hourly_m3,
+        "daily_forward_temp": {"2026-12-03": 68.0, "2026-12-04": 70.0},
+        "daily_return_temp": {"2026-12-03": 33.0, "2026-12-04": 34.0},
+        "return_temp": {
+            "annual": {"2026": 33.5},
+            "monthly_2026": {"Dec": 33.5},
+            "forward_annual": {"2026": 69.0},
+            "forward_monthly_2026": {"Dec": 69.0},
+        },
+        "weather": {"daily_temp": daily_temp},
+    }
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=today):
+        coord._enrich_derived(state)
+
+    # Pre-upgrade cooling backfill from daily_forward_temp - daily_return_temp
+    assert state["daily_cooling"] == {"2026-12-03": 35.0, "2026-12-04": 36.0}
+    assert state["cooling"]["latest"] == 36.0
+    assert state["cooling"]["daily_days"] == {"3": 35.0, "4": 36.0}
+    # Partial Dec 5 is excluded from daily_m3["days"] and latest_reading
+    assert state["daily_m3"]["days"] == {"3": 1.2, "4": 1.2}
+    assert "5" not in state["daily_m3"]["days"]
+    assert state["latest_reading"]["date"] == "2026-12-04"
+    assert state["latest_reading"]["m3"] == 1.2
+    assert state["latest_reading"]["kwh"] == daily_kwh_hist["2026-12-04"]
+    assert state["latest_reading"]["cooling"] == 36.0
+    # Daily return/forward maps populated for current month
+    assert state["return_temp"]["daily_forward"] == {"3": 68.0, "4": 70.0}
+    assert state["return_temp"]["daily_return"] == {"3": 33.0, "4": 34.0}
+    # Daily temperature correlation computed and cached in insights
+    corr = state["insights"]["daily_temp_corr"]
+    assert corr["reliable"] is True
+    assert corr["slope_kwh_per_c"] == 2.0
+    assert "cooling" in state["backend_capabilities"]
+    assert "forward_temp" in state["backend_capabilities"]
+
+    # Reload scheduling when new issue #124 capabilities grow from empty cache
+    coord.registered_entity_capabilities = frozenset({"daily", "monthly"})
+    coord.hass.config_entries.async_schedule_reload = MagicMock()
+    coord._schedule_reload_if_capabilities_grew(state, {"daily", "monthly"})
+    coord.hass.config_entries.async_schedule_reload.assert_called_once_with(coord.entry.entry_id)

@@ -115,11 +115,21 @@ from .const import (
 from .capabilities import (
     CAP_AUTO_SYNC,
     CAP_BENCHMARK,
+    CAP_COOLING,
+    CAP_EXPECTED_ENERGY,
+    CAP_EXPECTED_RETURN,
+    CAP_EXPECTED_VOLUME,
+    CAP_FORWARD_TEMP,
     CAP_MITID,
     CAP_SETTLEMENT,
+    _has_cooling,
     effective_capabilities,
     entity_capabilities,
     has_benchmark,
+    has_expected_energy,
+    has_expected_return,
+    has_expected_volume,
+    has_forward_temp,
 )
 from .eforsyning_mapping import apply_eforsyning_data
 from .verdo_mapping import apply_verdo_data
@@ -149,6 +159,7 @@ from .kmd_supply import (
 )
 from .insights import (
     DK_TZ,
+    analyze_temp_consumption_correlation,
     compact_hourly_point,
     copenhagen_today,
     daily_hdd_from_temps,
@@ -377,8 +388,12 @@ _CONSUMPTION_CACHE_KEYS = (
     "balance",
     "settlement",
     "return_temp",
+    "daily_return_temp",
     "daily_forward_temp",
     "daily_expected_return_temp",
+    "daily_m3_history",
+    "daily_expected_kwh_history",
+    "daily_expected_m3_history",
     "expected_return_temp",
     "expected_return_auto",
     "forward_temp",
@@ -797,6 +812,7 @@ def _apply_kmd_cooling_monthly(
 
     rt_monthly: dict[str, float] = {}
     fwd_monthly: dict[str, float] = {}
+    cool_monthly: dict[str, float] = {}
     flow_monthly: dict[str, float] = {}
     energy_monthly: dict[str, float] = {}
 
@@ -807,15 +823,19 @@ def _apply_kmd_cooling_monthly(
         if not mk:
             continue
         deg_out = _cooling_float(row.get("DegreesOut"))
-        if deg_out is not None and 5.0 <= deg_out <= 95.0:
+        valid_out = deg_out is not None and 5.0 <= deg_out <= 95.0
+        if valid_out:
             rt_monthly[mk] = round(deg_out, 1)
         deg_in = _cooling_float(row.get("DegreesIn"))
-        if (
+        valid_in = (
             deg_in is not None
             and 20.0 <= deg_in <= 130.0
-            and (deg_out is None or not (5.0 <= deg_out <= 95.0) or deg_in > deg_out)
-        ):
+            and (not valid_out or deg_in > deg_out)
+        )
+        if valid_in:
             fwd_monthly[mk] = round(deg_in, 1)
+        if valid_out and valid_in and deg_in > deg_out:
+            cool_monthly[mk] = round(deg_in - deg_out, 1)
         flow = _cooling_float(row.get("Flow"))
         if flow is not None and flow > 0.0:
             flow_monthly[mk] = round(flow, 2)
@@ -841,6 +861,16 @@ def _apply_kmd_cooling_monthly(
             rt_dict["forward_annual"] = fwd_map
     if rt_monthly or fwd_monthly:
         state["return_temp"] = rt_dict
+
+    if cool_monthly:
+        cool_dict = dict(state.get("cooling") or {})
+        cool_dict[f"monthly_{yr_s}"] = cool_monthly
+        ann_cool = _weighted_cooling_avg(cool_monthly, flow_monthly, energy_monthly)
+        if ann_cool is not None:
+            c_ann_map = dict(cool_dict.get("annual") or {})
+            c_ann_map[yr_s] = ann_cool
+            cool_dict["annual"] = c_ann_map
+        state["cooling"] = cool_dict
 
     if flow_monthly:
         mon_m3 = dict(state.get("monthly_m3") or {})
@@ -884,12 +914,15 @@ def _apply_kmd_cooling_daily(
 
     daily_rt = dict(state.get("daily_return_temp") or {})
     daily_fwd = dict(state.get("daily_forward_temp") or {})
+    daily_cool = dict(state.get("daily_cooling") or {})
     daily_m3 = dict(state.get("daily_m3_history") or {})
     month_prefix = f"{yr:04d}-{mo:02d}-"
     cur_month_flows: dict[str, float] = {}
+    cur_month_cool: dict[str, float] = {}
     latest_day: str | None = None
     latest_rt: float | None = None
     latest_fwd: float | None = None
+    latest_cool: float | None = None
     count = 0
 
     for row in rows:
@@ -913,6 +946,11 @@ def _apply_kmd_cooling_daily(
         if valid_in:
             daily_fwd[day_iso] = round(deg_in, 1)
             row_used = True
+        if valid_out and valid_in and deg_in > deg_out:
+            c_val = round(deg_in - deg_out, 2)
+            daily_cool[day_iso] = c_val
+            if day_iso.startswith(month_prefix):
+                cur_month_cool[str(int(day_iso[8:10]))] = round(c_val, 1)
         if populate_m3:
             flow = _cooling_float(row.get("Flow"))
             if flow is not None and flow > 0.0:
@@ -929,11 +967,28 @@ def _apply_kmd_cooling_daily(
                     latest_rt = round(deg_out, 1)
                 if valid_in:
                     latest_fwd = round(deg_in, 1)
+                latest_cool = (
+                    round(deg_in - deg_out, 1)
+                    if (valid_out and valid_in and deg_in > deg_out)
+                    else None
+                )
 
     if daily_rt:
         state["daily_return_temp"] = daily_rt
     if daily_fwd:
         state["daily_forward_temp"] = daily_fwd
+    if daily_cool:
+        state["daily_cooling"] = daily_cool
+        cool_dict = dict(state.get("cooling") or {})
+        if cur_month_cool:
+            cool_dict["daily_days"] = {
+                **dict(cool_dict.get("daily_days") or {}),
+                **cur_month_cool,
+            }
+        if latest_cool is not None and latest_day is not None:
+            cool_dict["latest"] = latest_cool
+            cool_dict["latest_date"] = latest_day
+        state["cooling"] = cool_dict
     if populate_m3 and daily_m3:
         state["daily_m3_history"] = daily_m3
         if cur_month_flows:
@@ -949,6 +1004,8 @@ def _apply_kmd_cooling_daily(
             latest_obj["temp_return"] = latest_rt
         if latest_fwd is not None:
             latest_obj["temp_forward"] = latest_fwd
+        if latest_cool is not None:
+            latest_obj["cooling"] = latest_cool
         state["latest_reading"] = latest_obj
 
     return count
@@ -1172,6 +1229,16 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 detected.add(CAP_SETTLEMENT)
             if has_benchmark(src):
                 detected.add(CAP_BENCHMARK)
+            if has_forward_temp(src):
+                detected.add(CAP_FORWARD_TEMP)
+            if has_expected_return(src):
+                detected.add(CAP_EXPECTED_RETURN)
+            if _has_cooling(src):
+                detected.add(CAP_COOLING)
+            if has_expected_energy(src):
+                detected.add(CAP_EXPECTED_ENERGY)
+            if has_expected_volume(src):
+                detected.add(CAP_EXPECTED_VOLUME)
         return sorted(detected) if detected else None
 
     @property
@@ -1827,6 +1894,102 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     exp_daily = built_exp
 
         daily_month_start = self._parse_daily_month_start(state.get("daily"), today)
+        daily_obj_cur = state.get("daily") or {}
+        partial_day_iso: str | None = None
+        if daily_obj_cur.get("latest_complete") is False and daily_obj_cur.get("latest_date"):
+            partial_day_iso = str(daily_obj_cur["latest_date"])[:10]
+        today_iso = today.isoformat()
+
+        # Pre-upgrade cache backfill for cooling (ΔT = forward - return) when available.
+        if self.backend in (BACKEND_EFORSYNING, BACKEND_KMD, BACKEND_WATTSON) and not _has_cooling(
+            state
+        ):
+            raw_dfwd = state.get("daily_forward_temp") or {}
+            raw_dret = state.get("daily_return_temp") or {}
+            derived_cool: dict[str, float] = {}
+            for d_iso, f_val in raw_dfwd.items():
+                r_val = raw_dret.get(d_iso)
+                if (
+                    _is_num(f_val)
+                    and _is_num(r_val)
+                    and 0.0 < float(r_val) < float(f_val) < 150.0
+                ):
+                    derived_cool[str(d_iso)] = round(float(f_val) - float(r_val), 2)
+            if derived_cool:
+                derived_cool = dict(sorted(derived_cool.items()))
+                state["daily_cooling"] = derived_cool
+                w_map = state.get("daily_m3_history") or state.get("daily_kwh_history") or {}
+
+                def _cool_wavg(c_days: list[str]) -> float | None:
+                    num = den = 0.0
+                    plain: list[float] = []
+                    for c_d in c_days:
+                        c_v = derived_cool.get(c_d)
+                        if c_v is None or c_v <= 0:
+                            continue
+                        plain.append(c_v)
+                        c_w = w_map.get(c_d)
+                        if _is_num(c_w) and float(c_w) > 0:
+                            num += c_v * float(c_w)
+                            den += float(c_w)
+                    if den > 0:
+                        return round(num / den, 1)
+                    return round(sum(plain) / len(plain), 1) if plain else None
+
+                cool_state: dict[str, Any] = {}
+                cool_ann: dict[str, float] = {}
+                for y in (today.year - 1, today.year):
+                    ys = str(y)
+                    c_ydays = [d for d in derived_cool if d.startswith(f"{ys}-")]
+                    c_yavg = _cool_wavg(c_ydays)
+                    if c_yavg is not None:
+                        cool_ann[ys] = c_yavg
+                    c_months: dict[str, float] = {}
+                    for m_idx in range(1, 13):
+                        c_mdays = [d for d in c_ydays if int(d[5:7]) == m_idx]
+                        c_mavg = _cool_wavg(c_mdays)
+                        if c_mavg is not None:
+                            c_months[M_KEYS[m_idx - 1]] = c_mavg
+                    if c_months:
+                        cool_state[f"monthly_{ys}"] = c_months
+                if cool_ann:
+                    cool_state["annual"] = cool_ann
+                last_c_day = max(derived_cool)
+                cool_state["latest"] = round(derived_cool[last_c_day], 1)
+                cool_state["latest_date"] = last_c_day
+                state["cooling"] = cool_state
+            elif isinstance(state.get("return_temp"), Mapping):
+                rt_map = state["return_temp"]
+                cool_state = {}
+                cool_ann = {}
+                for y in (today.year - 1, today.year):
+                    ys = str(y)
+                    fm_map = rt_map.get(f"forward_monthly_{ys}") or {}
+                    rm_map = rt_map.get(f"monthly_{ys}") or {}
+                    c_months = {}
+                    if isinstance(fm_map, Mapping) and isinstance(rm_map, Mapping):
+                        for mk in M_KEYS:
+                            fv = fm_map.get(mk)
+                            rv = rm_map.get(mk)
+                            if (
+                                _is_num(fv)
+                                and _is_num(rv)
+                                and 0.0 < float(rv) < float(fv) < 150.0
+                            ):
+                                c_months[mk] = round(float(fv) - float(rv), 1)
+                    if c_months:
+                        cool_state[f"monthly_{ys}"] = c_months
+                    fa = (rt_map.get("forward_annual") or {}).get(ys)
+                    ra = (rt_map.get("annual") or {}).get(ys)
+                    if _is_num(fa) and _is_num(ra) and 0.0 < float(ra) < float(fa) < 150.0:
+                        cool_ann[ys] = round(float(fa) - float(ra), 1)
+                    elif c_months:
+                        cool_ann[ys] = round(sum(c_months.values()) / len(c_months), 1)
+                if cool_ann:
+                    cool_state["annual"] = cool_ann
+                if cool_state:
+                    state["cooling"] = cool_state
+
         daily_kwh = daily_kwh_from_history(
             state.get("daily_kwh_history"),
             (state.get("daily") or {}).get("days"),
@@ -1878,6 +2041,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) >= 0:
                 daily_m3_by_iso[str(k)[:10]] = float(v)
         hourly_m3_daily: dict[str, float] = {}
+        hourly_m3_hours: dict[str, set[int]] = {}
         for pt in state.get("hourly_m3") or []:
             if not isinstance(pt, Mapping) or not pt.get("IsComplete"):
                 continue
@@ -1887,10 +2051,53 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             parsed_m3_dt = parse_iso_dt(str(pt.get("DateFrom") or ""))
             if parsed_m3_dt is None:
                 continue
-            d_iso = hour_start_local(parsed_m3_dt).date().isoformat()
+            loc_m3 = hour_start_local(parsed_m3_dt)
+            d_iso = loc_m3.date().isoformat()
             hourly_m3_daily[d_iso] = hourly_m3_daily.get(d_iso, 0.0) + float(val)
+            hourly_m3_hours.setdefault(d_iso, set()).add(loc_m3.hour)
         for d_iso, d_val in hourly_m3_daily.items():
             daily_m3_by_iso.setdefault(d_iso, round(d_val, 3))
+
+        complete_daily_m3_by_iso: dict[str, float] = {}
+        for k, v in (state.get("daily_m3_history") or {}).items():
+            d_iso = str(k)[:10]
+            if (
+                isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and float(v) >= 0
+                and d_iso < today_iso
+                and (not partial_day_iso or d_iso != partial_day_iso)
+            ):
+                complete_daily_m3_by_iso[d_iso] = float(v)
+        for d_iso, d_val in hourly_m3_daily.items():
+            if (
+                d_iso < today_iso
+                and (not partial_day_iso or d_iso != partial_day_iso)
+                and len(hourly_m3_hours.get(d_iso) or ()) >= 10
+            ):
+                complete_daily_m3_by_iso.setdefault(d_iso, round(d_val, 3))
+
+        m3_prefix = daily_month_start.strftime("%Y-%m-")
+        complete_m3_month_days = {
+            str(int(d_iso[8:10])): round(val, 3)
+            for d_iso, val in sorted(complete_daily_m3_by_iso.items())
+            if d_iso.startswith(m3_prefix)
+        }
+        if complete_m3_month_days:
+            dm3 = dict(state.get("daily_m3") or {})
+            if not dm3.get("days"):
+                dm3["days"] = complete_m3_month_days
+                dm3.setdefault(
+                    "month",
+                    f"{M_FULL[daily_month_start.month - 1]} {daily_month_start.year}",
+                )
+                dm3.setdefault(
+                    "latest_date",
+                    max(d for d in complete_daily_m3_by_iso if d.startswith(m3_prefix)),
+                )
+                if dm3.get("total") is None:
+                    dm3["total"] = round(sum(complete_m3_month_days.values()), 3)
+                state["daily_m3"] = dm3
 
         monthly_m3_cur: dict[str, float] = {}
         raw_mon_m3 = (state.get("monthly_m3") or {}).get(yr_s)
@@ -1994,6 +2201,106 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state["abnormal_consumption"] = detect_abnormal_consumption(
             daily_kwh, daily_hdd, target
         )
+
+        # Enrich latest_reading across backends (never clobbering existing fields).
+        kwh_complete_by_iso = {
+            d.isoformat(): v
+            for d, v in daily_kwh.items()
+            if d.isoformat() < today_iso
+            and (not partial_day_iso or d.isoformat() != partial_day_iso)
+        }
+        latest_complete_iso = max(kwh_complete_by_iso) if kwh_complete_by_iso else None
+        latest_obj = dict(state.get("latest_reading") or {})
+        if latest_obj.get("kwh") is None:
+            ref_d = latest_obj.get("date")
+            if ref_d and ref_d in kwh_complete_by_iso:
+                latest_obj["kwh"] = round(kwh_complete_by_iso[ref_d], 2)
+            elif latest_complete_iso is not None:
+                latest_obj["kwh"] = round(kwh_complete_by_iso[latest_complete_iso], 2)
+                latest_obj.setdefault("date", latest_complete_iso)
+        if latest_obj.get("m3") is None and complete_daily_m3_by_iso:
+            ref_d = latest_obj.get("date") or latest_complete_iso
+            if ref_d and ref_d in complete_daily_m3_by_iso:
+                latest_obj["m3"] = round(complete_daily_m3_by_iso[ref_d], 3)
+            else:
+                m3_d = max(complete_daily_m3_by_iso)
+                latest_obj["m3"] = round(complete_daily_m3_by_iso[m3_d], 3)
+                if latest_obj.get("date") and m3_d != latest_obj["date"]:
+                    latest_obj["m3_date"] = m3_d
+                elif not latest_obj.get("date"):
+                    latest_obj["date"] = m3_d
+        if latest_obj.get("cooling") is None:
+            cool_latest = (state.get("cooling") or {}).get("latest")
+            if _is_num(cool_latest) and float(cool_latest) > 0:
+                latest_obj["cooling"] = round(float(cool_latest), 1)
+        if latest_obj.get("temp_expected_return") is None and expected_return_auto and exp_daily:
+            exp_d = latest_obj.get("date")
+            if exp_d and _is_num(exp_daily.get(exp_d)) and float(exp_daily[exp_d]) > 0:
+                latest_obj["temp_expected_return"] = round(float(exp_daily[exp_d]), 1)
+        if latest_obj:
+            state["latest_reading"] = latest_obj
+
+        # Current-month daily temp & cooling maps (only when missing & non-empty).
+        m_pfx = daily_month_start.strftime("%Y-%m-")
+        rt_cur = dict(state.get("return_temp") or {})
+        rt_changed = False
+        for src_map, dst_key in (
+            (state.get("daily_return_temp"), "daily_return"),
+            (state.get("daily_forward_temp"), "daily_forward"),
+            (
+                state.get("daily_expected_return_temp")
+                or (exp_daily if expected_return_auto else None),
+                "daily_expected",
+            ),
+        ):
+            if not isinstance(src_map, Mapping) or rt_cur.get(dst_key):
+                continue
+            sub = {
+                str(int(k[8:10])): round(float(v), 1)
+                for k, v in sorted(src_map.items())
+                if str(k).startswith(m_pfx)
+                and _is_num(v)
+                and float(v) > 0
+                and str(k)[:10] < today_iso
+                and (not partial_day_iso or str(k)[:10] != partial_day_iso)
+            }
+            if sub:
+                rt_cur[dst_key] = sub
+                rt_changed = True
+        if rt_changed:
+            state["return_temp"] = rt_cur
+
+        daily_cool_map = state.get("daily_cooling")
+        if isinstance(daily_cool_map, Mapping) and not (state.get("cooling") or {}).get("daily_days"):
+            cool_sub = {
+                str(int(k[8:10])): round(float(v), 1)
+                for k, v in sorted(daily_cool_map.items())
+                if str(k).startswith(m_pfx)
+                and _is_num(v)
+                and 0.0 < float(v) < 150.0
+                and str(k)[:10] < today_iso
+                and (not partial_day_iso or str(k)[:10] != partial_day_iso)
+            }
+            if cool_sub:
+                cool_cur = dict(state.get("cooling") or {})
+                cool_cur["daily_days"] = cool_sub
+                state["cooling"] = cool_cur
+
+        corr = analyze_temp_consumption_correlation(
+            daily_kwh,
+            weather.get("daily_temp"),
+            today=today,
+            partial_day_iso=partial_day_iso,
+            price_dkk_per_kwh=tariff.price_dkk_per_kwh,
+        )
+        ins = dict(state.get("insights") or {})
+        if corr:
+            ins["daily_temp_corr"] = corr
+            state["insights"] = ins
+        elif "daily_temp_corr" in ins:
+            ins.pop("daily_temp_corr", None)
+            state["insights"] = ins
+
         outdoor = self._outdoor_temp_summary(state)
         state["outdoor_temp"] = outdoor
         state["temp_source"] = outdoor.get("source")

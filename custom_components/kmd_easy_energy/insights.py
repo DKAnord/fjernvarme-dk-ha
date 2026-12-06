@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import math
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 from statistics import mean, pstdev
@@ -411,6 +412,173 @@ def daily_hdd_from_temps(
             continue
         out[day] = max(0.0, base - float(temp))
     return out
+
+
+def analyze_temp_consumption_correlation(
+    daily_kwh: Mapping[date | str, float] | None,
+    daily_temp: Mapping[str, Any] | None,
+    *,
+    today: date | None = None,
+    partial_day_iso: str | None = None,
+    price_dkk_per_kwh: float | None = None,
+    min_days: int = 10,
+    min_temp_spread: float = 3.0,
+    max_points: int = 90,
+) -> dict[str, Any]:
+    """Correlate daily kWh with outdoor mean temperature and fit a heating signature."""
+    if not daily_kwh or not daily_temp:
+        return {}
+    ref_today = today or copenhagen_today()
+    today_s = ref_today.isoformat()
+    partial_s = str(partial_day_iso)[:10] if partial_day_iso else None
+
+    kwh_by_iso: dict[str, float] = {}
+    for k, v in daily_kwh.items():
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            continue
+        fv = float(v)
+        if not math.isfinite(fv) or fv < 0.0:
+            continue
+        if isinstance(k, datetime):
+            d_iso = k.date().isoformat()
+        elif isinstance(k, date):
+            d_iso = k.isoformat()
+        else:
+            try:
+                d_iso = date.fromisoformat(str(k)[:10]).isoformat()
+            except ValueError:
+                continue
+        if d_iso >= today_s or (partial_s and d_iso == partial_s):
+            continue
+        kwh_by_iso[d_iso] = fv
+
+    temp_by_iso: dict[str, float] = {}
+    for k, v in daily_temp.items():
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            continue
+        ft = float(v)
+        if not math.isfinite(ft) or not (-40.0 <= ft <= 45.0):
+            continue
+        try:
+            d_iso = date.fromisoformat(str(k)[:10]).isoformat()
+        except ValueError:
+            continue
+        temp_by_iso[d_iso] = ft
+
+    pairs = sorted(
+        (d_iso, temp_by_iso[d_iso], kwh_by_iso[d_iso])
+        for d_iso in kwh_by_iso.keys() & temp_by_iso.keys()
+    )
+    if not pairs:
+        return {}
+    pairs = pairs[-120:]
+    if len(pairs) < min_days:
+        return {}
+
+    temps_all = [p[1] for p in pairs]
+    if (max(temps_all) - min(temps_all)) < min_temp_spread:
+        return {}
+
+    heating_pairs = [p for p in pairs if p[1] <= 17.0]
+    warm_pairs = [p for p in pairs if p[1] > 17.0]
+    if (
+        len(heating_pairs) >= min_days
+        and (max(p[1] for p in heating_pairs) - min(p[1] for p in heating_pairs)) >= min_temp_spread
+    ):
+        fit_pairs = heating_pairs
+    else:
+        fit_pairs = pairs
+
+    warm_baseload_kwh_day = (
+        round(mean(p[2] for p in warm_pairs), 1) if len(warm_pairs) >= 5 else None
+    )
+
+    n_fit = len(fit_pairs)
+    mx = sum(p[1] for p in fit_pairs) / n_fit
+    my = sum(p[2] for p in fit_pairs) / n_fit
+    sxx = sum((p[1] - mx) ** 2 for p in fit_pairs)
+    syy = sum((p[2] - my) ** 2 for p in fit_pairs)
+    sxy = sum((p[1] - mx) * (p[2] - my) for p in fit_pairs)
+    if sxx <= 0 or syy <= 0:
+        return {}
+    denom = math.sqrt(sxx * syy)
+    if denom <= 0:
+        return {}
+    b = sxy / sxx
+    a = my - b * mx
+    r = sxy / denom
+    r2_pct = round(r * r * 100.0, 1)
+
+    slope_kwh_per_c = round(-b, 2) if b < 0 else None
+    reliable = bool(
+        r < 0 and r2_pct >= 25.0 and slope_kwh_per_c is not None and slope_kwh_per_c > 0
+    )
+    dkk_per_deg_c = (
+        round(slope_kwh_per_c * float(price_dkk_per_kwh), 2)
+        if (
+            reliable
+            and isinstance(price_dkk_per_kwh, (int, float))
+            and not isinstance(price_dkk_per_kwh, bool)
+            and float(price_dkk_per_kwh) > 0
+        )
+        else None
+    )
+    intercept_at_0c = round(a, 1) if reliable else None
+
+    def _pred(t: float) -> float:
+        base = warm_baseload_kwh_day if warm_baseload_kwh_day is not None else 0.0
+        return max(base, a + b * t)
+
+    scatter_pairs = pairs[-max_points:] if max_points > 0 else []
+    fit_line: list[list[float]] = []
+    latest_day: dict[str, Any] | None = None
+    if reliable:
+        ref_pairs = scatter_pairs or pairs
+        t_min_all = min(p[1] for p in ref_pairs)
+        t_max_all = max(p[1] for p in ref_pairs)
+        if warm_baseload_kwh_day is not None and b < 0:
+            t_knee = (warm_baseload_kwh_day - a) / b
+            if t_min_all < t_knee < t_max_all:
+                fit_line = [
+                    [round(t_min_all, 1), round(_pred(t_min_all), 1)],
+                    [round(t_knee, 1), round(warm_baseload_kwh_day, 1)],
+                    [round(t_max_all, 1), round(warm_baseload_kwh_day, 1)],
+                ]
+            else:
+                fit_line = [
+                    [round(t_min_all, 1), round(_pred(t_min_all), 1)],
+                    [round(t_max_all, 1), round(_pred(t_max_all), 1)],
+                ]
+        else:
+            fit_line = [
+                [round(t_min_all, 1), round(_pred(t_min_all), 1)],
+                [round(t_max_all, 1), round(_pred(t_max_all), 1)],
+            ]
+
+        d_last, t_last, kwh_last = pairs[-1]
+        p_last = _pred(t_last)
+        if p_last > 0:
+            latest_day = {
+                "date": d_last,
+                "temp_c": round(t_last, 1),
+                "kwh": round(kwh_last, 1),
+                "expected_kwh": round(p_last, 1),
+                "diff_pct": round((kwh_last - p_last) / p_last * 100.0, 1),
+            }
+
+    return {
+        "days": len(pairs),
+        "heating_days": len(heating_pairs),
+        "r2_pct": r2_pct,
+        "reliable": reliable,
+        "slope_kwh_per_c": slope_kwh_per_c,
+        "dkk_per_deg_c": dkk_per_deg_c,
+        "intercept_at_0c": intercept_at_0c,
+        "warm_baseload_kwh_day": warm_baseload_kwh_day,
+        "fit_line": fit_line,
+        "latest_day": latest_day,
+        "points": [[d, round(t, 1), round(k, 1)] for d, t, k in scatter_pairs],
+    }
 
 
 MONTH_LABELS_DA = (

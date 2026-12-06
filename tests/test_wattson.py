@@ -439,11 +439,19 @@ def test_mapping_hourly_daily_temps_and_detection() -> None:
     assert s["data_granularity"] == "hourly" and s["has_direct_temp"] is True
     assert s["return_temp"]["monthly_2026"]["Nov"] == 32.0
     assert s["latest_reading"]["temp_return"] == 32.0
-    assert s["wattson"]["detected"] == ["daily", "hourly", "monthly", "temperatures", "volume"]
+    assert s["wattson"]["detected"] == [
+        "cooling",
+        "daily",
+        "forward_temp",
+        "hourly",
+        "monthly",
+        "temperatures",
+        "volume",
+    ]
     assert [u["Name"] for u in s["available_units"]] == ["kWh", "m3", "°C"]
     assert s["wattson"]["endpoint"] == "x" and s["wattson"]["energy_unit"] == "kWh"
     caps = effective_capabilities("wattson", s, reminder_enabled=False, auto_sync_enabled=True)
-    assert {"hourly", "daily", "monthly", "temperatures", "volume", "auto_sync"} <= set(caps)
+    assert {"cooling", "forward_temp", "hourly", "daily", "monthly", "temperatures", "volume", "auto_sync"} <= set(caps)
     assert not set(caps) & {"mitid", "billing", "forecast", "reminder"}
 
 
@@ -452,7 +460,7 @@ def test_mapping_only_energy_known_hides_temps_and_volume() -> None:
     assert s["wattson"]["detected"] == ["daily", "hourly", "monthly"]
     assert [u["Name"] for u in s["available_units"]] == ["kWh"]
     caps = effective_capabilities("wattson", s)
-    assert "temperatures" not in caps and "volume" not in caps and "hourly" in caps
+    assert "temperatures" not in caps and "forward_temp" not in caps and "cooling" not in caps and "volume" not in caps and "hourly" in caps
     assert s["hourly_temp"] == [] and s["has_direct_temp"] is False
     assert "ret_temp" not in s["hourly"]
 

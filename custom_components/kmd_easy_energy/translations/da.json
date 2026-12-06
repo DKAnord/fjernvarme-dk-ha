@@ -267,11 +267,29 @@
       "energy": {
         "name": "Energi"
       },
+      "latest_day_energy": {
+        "name": "Energi (seneste døgn)"
+      },
+      "latest_day_expected_energy": {
+        "name": "Forventet energi (seneste døgn)"
+      },
       "volume": {
         "name": "Volumen (fjernvarmevand)"
       },
+      "latest_day_volume": {
+        "name": "Volumen (seneste døgn)"
+      },
+      "latest_day_expected_volume": {
+        "name": "Forventet volumen (seneste døgn)"
+      },
       "return_temperature": {
         "name": "Returtemperatur"
+      },
+      "forward_temperature": {
+        "name": "Fremløbstemperatur"
+      },
+      "expected_return_temperature": {
+        "name": "Forventet returtemperatur"
       },
       "cooling": {
         "name": "Afkøling (ΔT)"

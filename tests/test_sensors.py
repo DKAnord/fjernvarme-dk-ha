@@ -244,3 +244,132 @@ def test_async_setup_entry_prunes_stale_settlement_entity() -> None:
     with patch("homeassistant.helpers.entity_registry.async_get", return_value=fake_reg):
         asyncio.run(async_setup_entry(hass, entry, added.extend))
     fake_reg.async_remove.assert_called_once_with("sensor.kredslob_restbelob_til_fakturering")
+
+
+def test_issue_124_daily_eforsyning_sensors_and_ha_state_classes() -> None:
+    import json
+    from pathlib import Path
+    from homeassistant.components.sensor.const import DEVICE_CLASS_STATE_CLASSES
+    from kmd_easy_energy.sensor import (
+        KMDCoolingSensor,
+        KMDExpectedReturnTempSensor,
+        KMDForwardTempSensor,
+        KMDLatestDayEnergySensor,
+        KMDLatestDayExpectedEnergySensor,
+        KMDLatestDayExpectedVolumeSensor,
+        KMDLatestDayVolumeSensor,
+    )
+
+    root = Path(__file__).resolve().parents[1] / "custom_components/kmd_easy_energy"
+    strings = json.loads((root / "strings.json").read_text())
+    da = json.loads((root / "translations/da.json").read_text())
+    en = json.loads((root / "translations/en.json").read_text())
+    assert set(strings["entity"]["sensor"]) == set(da["entity"]["sensor"]) == set(en["entity"]["sensor"])
+
+    coord = _coord(
+        {
+            "latest_reading": {
+                "date": "2026-11-03",
+                "temp_return": 33.0,
+                "temp_forward": 69.5,
+                "temp_expected_return": 37.0,
+                "cooling": 36.5,
+                "kwh": 20.0,
+                "m3": 0.4,
+                "expected_kwh": 25.0,
+                "expected_m3": 0.5,
+            },
+            "return_temp": {
+                "annual": {"2026": 31.2},
+                "forward_annual": {"2026": 70.1},
+                "expected_annual": {"2026": 36.8},
+            },
+            "cooling": {"latest": 36.5, "latest_date": "2026-11-03", "annual": {"2026": 38.9}},
+            "forward_temp_source": "meter",
+            "expected_return_auto": True,
+            "expected_return_temp": 36.8,
+            "weather": {"daily_temp": {"2026-11-03": 4.5}},
+            "daily_hdd": {"2026-11-03": 12.5},
+            "daily_m3": {"total": 1.8, "days": {"1": 0.6, "2": 0.8, "3": 0.4}},
+        }
+    )
+    entry = SimpleNamespace(entry_id="ef1", title="Solrød")
+
+    fwd = KMDForwardTempSensor(coord, entry)
+    assert fwd.unique_id == "ef1_forward_temp"
+    assert fwd.translation_key == "forward_temperature"
+    assert fwd.device_class == SensorDeviceClass.TEMPERATURE
+    assert fwd.state_class == SensorStateClass.MEASUREMENT
+    assert fwd.native_value == 69.5
+    assert fwd.extra_state_attributes == {"latest_date": "2026-11-03", "annual": {"2026": 70.1}, "source": "meter"}
+
+    exp_ret = KMDExpectedReturnTempSensor(coord, entry)
+    assert exp_ret.unique_id == "ef1_expected_return_temp"
+    assert exp_ret.translation_key == "expected_return_temperature"
+    assert exp_ret.device_class == SensorDeviceClass.TEMPERATURE
+    assert exp_ret.state_class == SensorStateClass.MEASUREMENT
+    assert exp_ret.native_value == 37.0
+    assert exp_ret.extra_state_attributes["auto"] is True
+
+    cool = KMDCoolingSensor(coord, entry)
+    assert cool.native_value == 36.5
+    assert cool.device_class == SensorDeviceClass.TEMPERATURE
+    assert cool.state_class == SensorStateClass.MEASUREMENT
+
+    day_e = KMDLatestDayEnergySensor(coord, entry)
+    assert day_e.unique_id == "ef1_latest_day_energy"
+    assert day_e.translation_key == "latest_day_energy"
+    assert day_e.device_class is None
+    assert day_e.state_class == SensorStateClass.MEASUREMENT
+    assert day_e.native_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+    assert day_e.native_value == 20.0
+    assert day_e.extra_state_attributes == {
+        "date": "2026-11-03",
+        "outdoor_temp_c": 4.5,
+        "hdd": 12.5,
+        "expected_kwh": 25.0,
+    }
+
+    day_v = KMDLatestDayVolumeSensor(coord, entry)
+    assert day_v.unique_id == "ef1_latest_day_volume"
+    assert day_v.translation_key == "latest_day_volume"
+    assert day_v.device_class is None
+    assert day_v.state_class == SensorStateClass.MEASUREMENT
+    assert day_v.native_unit_of_measurement == UnitOfVolume.CUBIC_METERS
+    assert day_v.native_value == 0.4
+    assert day_v.extra_state_attributes == {"date": "2026-11-03", "expected_m3": 0.5}
+
+    exp_e = KMDLatestDayExpectedEnergySensor(coord, entry)
+    assert exp_e.unique_id == "ef1_latest_day_expected_energy"
+    assert exp_e.translation_key == "latest_day_expected_energy"
+    assert exp_e.device_class is None
+    assert exp_e.state_class == SensorStateClass.MEASUREMENT
+    assert exp_e.native_value == 25.0
+    assert exp_e.extra_state_attributes == {
+        "date": "2026-11-03",
+        "actual_kwh": 20.0,
+        "diff_kwh": -5.0,
+        "diff_pct": -20.0,
+    }
+
+    exp_v = KMDLatestDayExpectedVolumeSensor(coord, entry)
+    assert exp_v.unique_id == "ef1_latest_day_expected_volume"
+    assert exp_v.translation_key == "latest_day_expected_volume"
+    assert exp_v.device_class is None
+    assert exp_v.state_class == SensorStateClass.MEASUREMENT
+    assert exp_v.native_value == 0.5
+    assert exp_v.extra_state_attributes == {
+        "date": "2026-11-03",
+        "actual_m3": 0.4,
+        "diff_m3": -0.1,
+        "diff_pct": -20.0,
+    }
+
+    # Verify HA device_class/state_class validity and overview attributes/unrecorded keys
+    for s in (fwd, exp_ret, cool, day_e, day_v, exp_e, exp_v):
+        if s.device_class is not None:
+            assert s.state_class in DEVICE_CLASS_STATE_CLASSES[s.device_class]
+    ov = KMDOverviewSensor(coord, entry)
+    assert ov.extra_state_attributes["latest_reading"]["temp_forward"] == 69.5
+    assert ov.extra_state_attributes["daily_m3"]["total"] == 1.8
+    assert {"daily_m3", "daily_expected_kwh_history", "daily_expected_m3_history"} <= KMDOverviewSensor._unrecorded_attributes

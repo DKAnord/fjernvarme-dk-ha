@@ -9,6 +9,7 @@ from kmd_easy_energy.insights import (
     STATUS_BONUS,
     STATUS_NEUTRAL,
     STATUS_PENALTY,
+    analyze_temp_consumption_correlation,
     cumulative_statistic_rows,
     detect_abnormal_consumption,
     forecast_annual,
@@ -115,3 +116,77 @@ def test_abnormal_consumption_hdd_adjusted() -> None:
     thin = detect_abnormal_consumption({target: 30.0}, {}, target)
     assert thin["abnormal"] is False
     assert thin["reason"] == "insufficient_history"
+
+
+def test_analyze_temp_consumption_correlation() -> None:
+    today = date(2026, 12, 6)
+    # 1. Clean winter linear relation: kwh = 60 - 2.5 * temp (slope = 2.5 kWh/°C)
+    daily_kwh = {}
+    daily_temp = {}
+    for i in range(1, 21):
+        d = today - timedelta(days=21 - i)
+        t = -2.0 + (i * 0.6)  # -1.4 .. 10.0 °C
+        daily_temp[d.isoformat()] = round(t, 1)
+        daily_kwh[d] = round(60.0 - 2.5 * t, 1)
+    # Add partial day and today (both must be excluded)
+    partial_d = today - timedelta(days=1)
+    daily_kwh[today] = 999.0
+    daily_temp[today.isoformat()] = 5.0
+
+    res = analyze_temp_consumption_correlation(
+        daily_kwh,
+        daily_temp,
+        today=today,
+        partial_day_iso=partial_d.isoformat(),
+        price_dkk_per_kwh=0.80,
+    )
+    assert res["days"] == 19
+    assert res["reliable"] is True
+    assert res["r2_pct"] > 99.0
+    assert res["slope_kwh_per_c"] == 2.5
+    assert res["dkk_per_deg_c"] == 2.0
+    assert res["intercept_at_0c"] == 60.0
+    assert len(res["fit_line"]) == 2
+    assert len(res["points"]) == 19
+    assert res["latest_day"]["date"] == (today - timedelta(days=2)).isoformat()
+
+    # 2. Mixed heating + warm summer days -> piecewise knee + warm_baseload_kwh_day
+    mixed_kwh = {}
+    mixed_temp = {}
+    for i in range(15):
+        d = date(2026, 10, 1) + timedelta(days=i)
+        t = 1.0 + i * 0.8
+        mixed_temp[d.isoformat()] = t
+        mixed_kwh[d] = 40.0 - 2.0 * t
+    for i in range(7):
+        d = date(2026, 8, 1) + timedelta(days=i)
+        mixed_temp[d.isoformat()] = 19.0 + i * 0.5
+        mixed_kwh[d] = 8.0
+    mixed_res = analyze_temp_consumption_correlation(
+        mixed_kwh, mixed_temp, today=today
+    )
+    assert mixed_res["reliable"] is True
+    assert mixed_res["warm_baseload_kwh_day"] == 8.0
+    assert mixed_res["slope_kwh_per_c"] == 2.0
+    assert len(mixed_res["fit_line"]) == 3
+    assert mixed_res["fit_line"][1] == [16.0, 8.0]
+
+    # 3. Too few days or narrow temperature spread -> {}
+    assert analyze_temp_consumption_correlation(
+        {date(2026, 11, d): 20.0 for d in range(1, 8)},
+        {f"2026-11-{d:02d}": float(d) for d in range(1, 8)},
+        today=today,
+    ) == {}
+    assert analyze_temp_consumption_correlation(
+        {date(2026, 11, d): 20.0 + d for d in range(1, 15)},
+        {f"2026-11-{d:02d}": 5.0 + (d % 2) * 0.5 for d in range(1, 15)},
+        today=today,
+    ) == {}
+
+    # 4. Positive correlation (higher consumption when warmer) -> reliable=False
+    pos_kwh = {date(2026, 11, d): 10.0 + d * 2.0 for d in range(1, 15)}
+    pos_temp = {f"2026-11-{d:02d}": float(d) for d in range(1, 15)}
+    pos_res = analyze_temp_consumption_correlation(pos_kwh, pos_temp, today=today)
+    assert pos_res["reliable"] is False
+    assert pos_res["slope_kwh_per_c"] is None
+    assert pos_res["fit_line"] == []

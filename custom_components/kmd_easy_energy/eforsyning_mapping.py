@@ -154,6 +154,65 @@ def _apply_server_monthly_temps(
                     if vals:
                         rt.setdefault(ann_key, {})[ys] = round(sum(vals) / len(vals), 1)
 
+    cool_dict = dict(state.get("cooling") or {})
+    cool_changed = False
+    for y in (today.year - 1, today.year):
+        ys = str(y)
+        m_yr = m_all.get(ys) or {}
+        a_yr = a_all.get(ys) or {}
+        src_c = m_yr.get("cooling")
+        src_f = m_yr.get("forward") or {}
+        src_r = m_yr.get("return") or {}
+        mon_key = f"monthly_{ys}"
+        dst_c = dict(cool_dict.get(mon_key) or {})
+        if isinstance(src_c, dict):
+            for mk, val in src_c.items():
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+                    dst_c[mk] = round(float(val), 1)
+        for mk, f_val in src_f.items():
+            r_val = src_r.get(mk)
+            if (
+                mk not in dst_c
+                and isinstance(f_val, (int, float))
+                and not isinstance(f_val, bool)
+                and isinstance(r_val, (int, float))
+                and not isinstance(r_val, bool)
+                and f_val > r_val > 0
+            ):
+                dst_c[mk] = round(float(f_val) - float(r_val), 1)
+        if dst_c:
+            cool_dict[mon_key] = dst_c
+            cool_changed = True
+        a_c = a_yr.get("cooling")
+        a_f = a_yr.get("forward")
+        a_r = a_yr.get("return")
+        ann_c: float | None = None
+        if isinstance(a_c, (int, float)) and not isinstance(a_c, bool) and a_c > 0:
+            ann_c = round(float(a_c), 1)
+        elif (
+            isinstance(a_f, (int, float))
+            and not isinstance(a_f, bool)
+            and isinstance(a_r, (int, float))
+            and not isinstance(a_r, bool)
+            and a_f > a_r > 0
+        ):
+            ann_c = round(float(a_f) - float(a_r), 1)
+        elif dst_c:
+            ann_dict = cool_dict.get("annual")
+            if not isinstance(ann_dict, dict) or ys not in ann_dict:
+                vals = [
+                    float(v)
+                    for v in dst_c.values()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+                ]
+                if vals:
+                    ann_c = round(sum(vals) / len(vals), 1)
+        if ann_c is not None:
+            cool_dict.setdefault("annual", {})[ys] = ann_c
+            cool_changed = True
+    if cool_changed:
+        state["cooling"] = cool_dict
+
 
 def apply_eforsyning_data(
     state: dict[str, Any], fetched: dict[str, Any], today: date
@@ -223,6 +282,10 @@ def apply_daily_readings(
 
     kwh = merged("daily_kwh_history", _spread(rows, "kwh"))
     m3 = merged("daily_m3_history", _spread(rows, "m3"))
+    exp_kwh = merged("daily_expected_kwh_history", _spread(rows, "expected_kwh"))
+    exp_m3 = merged("daily_expected_m3_history", _spread(rows, "expected_m3"))
+    has_pos_exp_kwh = any(v > 0 for v in exp_kwh.values())
+    has_pos_exp_m3 = any(v > 0 for v in exp_m3.values())
     temps: dict[str, float] = {
         k: float(v) for k, v in (state.get("daily_return_temp") or {}).items()
         if isinstance(v, (int, float))
@@ -235,6 +298,11 @@ def apply_daily_readings(
         k: float(v) for k, v in (state.get("daily_expected_return_temp") or {}).items()
         if isinstance(v, (int, float))
     }
+    cool: dict[str, float] = {
+        k: float(v)
+        for k, v in (state.get("daily_cooling") or {}).items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < float(v) < 150
+    }
     for row in rows:
         if row.get("temp_return") is not None and row["temp_return"] > 0:
             temps[row["date"]] = round(float(row["temp_return"]), 2)
@@ -242,12 +310,35 @@ def apply_daily_readings(
             fwd[row["date"]] = round(float(row["temp_forward"]), 2)
         if row.get("temp_expected_return") is not None and row["temp_expected_return"] > 0:
             exp_ret[row["date"]] = round(float(row["temp_expected_return"]), 2)
+        raw_c = row.get("cooling")
+        if isinstance(raw_c, (int, float)) and not isinstance(raw_c, bool) and 0 < float(raw_c) < 150:
+            cool[row["date"]] = round(float(raw_c), 2)
+        else:
+            rf = row.get("temp_forward")
+            rr = row.get("temp_return")
+            if (
+                isinstance(rf, (int, float))
+                and not isinstance(rf, bool)
+                and isinstance(rr, (int, float))
+                and not isinstance(rr, bool)
+                and 0 < float(rr) < float(rf) < 150
+            ):
+                cool[row["date"]] = round(float(rf) - float(rr), 2)
     temps = {k: v for k, v in sorted(temps.items()) if cutoff <= k < today_s}
     fwd = {k: v for k, v in sorted(fwd.items()) if cutoff <= k < today_s}
     exp_ret = {k: v for k, v in sorted(exp_ret.items()) if cutoff <= k < today_s}
+    cool = {k: v for k, v in sorted(cool.items()) if cutoff <= k < today_s}
 
     state["daily_kwh_history"] = kwh
     state["daily_m3_history"] = m3
+    if has_pos_exp_kwh:
+        state["daily_expected_kwh_history"] = exp_kwh
+    else:
+        state.pop("daily_expected_kwh_history", None)
+    if has_pos_exp_m3:
+        state["daily_expected_m3_history"] = exp_m3
+    else:
+        state.pop("daily_expected_m3_history", None)
     state["daily_return_temp"] = temps
     state["daily_forward_temp"] = fwd
     state["daily_expected_return_temp"] = exp_ret
@@ -259,7 +350,7 @@ def apply_daily_readings(
     if days:
         vals = list(days.values())
         latest = max(k for k in kwh if k.startswith(prefix))
-        state["daily"] = {
+        daily_obj: dict[str, Any] = {
             "month": f"{M_FULL[mo - 1]} {yr}",
             "days": days,
             "total": round(sum(vals), 2),
@@ -269,10 +360,38 @@ def apply_daily_readings(
             "latest_date": latest,
             "latest_complete": True,
         }
+        if has_pos_exp_kwh:
+            exp_days = {
+                str(int(k[8:10])): _num(v)
+                for k, v in exp_kwh.items()
+                if k.startswith(prefix) and v > 0
+            }
+            if exp_days:
+                daily_obj["expected_days"] = exp_days
+        state["daily"] = daily_obj
     else:
         state["daily"] = {"month": f"{M_FULL[mo - 1]} {yr}", "days": {}, "total": None}
-    m3_month = [v for k, v in m3.items() if k.startswith(prefix)]
-    state["daily_m3"] = {"total": round(sum(m3_month), 3) if m3_month else None}
+    m3_days = {
+        str(int(k[8:10])): round(v, 3)
+        for k, v in m3.items()
+        if k.startswith(prefix)
+    }
+    daily_m3_obj: dict[str, Any] = {
+        "month": f"{M_FULL[mo - 1]} {yr}",
+        "total": round(sum(m3_days.values()), 3) if m3_days else None,
+    }
+    if m3_days:
+        daily_m3_obj["days"] = m3_days
+        daily_m3_obj["latest_date"] = max(k for k in m3 if k.startswith(prefix))
+    if has_pos_exp_m3:
+        exp_m3_days = {
+            str(int(k[8:10])): round(v, 3)
+            for k, v in exp_m3.items()
+            if k.startswith(prefix) and v > 0
+        }
+        if exp_m3_days:
+            daily_m3_obj["expected_days"] = exp_m3_days
+    state["daily_m3"] = daily_m3_obj
 
     # Monthly / annual from daily history (only years we can actually cover).
     first_day = min(kwh) if kwh else None
@@ -342,9 +461,59 @@ def apply_daily_readings(
         rt["forward_annual"] = fwd_annual
     if exp_annual:
         rt["expected_annual"] = exp_annual
+    rt_daily_ret = {
+        str(int(k[8:10])): round(v, 1) for k, v in temps.items() if k.startswith(prefix)
+    }
+    rt_daily_fwd = {
+        str(int(k[8:10])): round(v, 1) for k, v in fwd.items() if k.startswith(prefix)
+    }
+    rt_daily_exp = {
+        str(int(k[8:10])): round(v, 1) for k, v in exp_ret.items() if k.startswith(prefix)
+    }
+    if rt_daily_ret:
+        rt["daily_return"] = rt_daily_ret
+    if rt_daily_fwd:
+        rt["daily_forward"] = rt_daily_fwd
+    if rt_daily_exp:
+        rt["daily_expected"] = rt_daily_exp
     state["return_temp"] = rt
-    if temps:
-        last_day = max(temps)
+
+    if cool:
+        state["daily_cooling"] = cool
+        cool_weights = m3 if m3 else kwh
+        cool_state: dict[str, Any] = {}
+        cool_annual: dict[str, float] = {}
+        for y in (yr - 1, yr):
+            ys = str(y)
+            cydays = [d for d in cool if d.startswith(f"{ys}-")]
+            cavg = _weighted_temp(cydays, cool, cool_weights)
+            if cavg is not None:
+                cool_annual[ys] = cavg
+            cmonths: dict[str, float] = {}
+            for m in range(1, 13):
+                cmdays = [d for d in cydays if int(d[5:7]) == m]
+                cmavg = _weighted_temp(cmdays, cool, cool_weights)
+                if cmavg is not None:
+                    cmonths[M_KEYS[m - 1]] = cmavg
+            if cmonths:
+                cool_state[f"monthly_{ys}"] = cmonths
+        if cool_annual:
+            cool_state["annual"] = cool_annual
+        last_cool_day = max(cool)
+        cool_state["latest"] = round(cool[last_cool_day], 1)
+        cool_state["latest_date"] = last_cool_day
+        cool_daily_days = {
+            str(int(k[8:10])): round(v, 1)
+            for k, v in cool.items()
+            if k.startswith(prefix)
+        }
+        if cool_daily_days:
+            cool_state["daily_days"] = cool_daily_days
+        state["cooling"] = cool_state
+
+    all_days = set(kwh) | set(m3) | set(temps) | set(fwd) | set(exp_ret) | set(cool)
+    if all_days:
+        last_day = max(all_days)
         latest_entry: dict[str, Any] = {
             "date": last_day,
             "temp_return": temps.get(last_day),
@@ -354,6 +523,12 @@ def apply_daily_readings(
         }
         if last_day in exp_ret:
             latest_entry["temp_expected_return"] = exp_ret[last_day]
+        if last_day in cool:
+            latest_entry["cooling"] = round(cool[last_day], 1)
+        if has_pos_exp_kwh and last_day in exp_kwh and exp_kwh[last_day] > 0:
+            latest_entry["expected_kwh"] = exp_kwh[last_day]
+        if has_pos_exp_m3 and last_day in exp_m3 and exp_m3[last_day] > 0:
+            latest_entry["expected_m3"] = exp_m3[last_day]
         state["latest_reading"] = latest_entry
     else:
         state["latest_reading"] = {}

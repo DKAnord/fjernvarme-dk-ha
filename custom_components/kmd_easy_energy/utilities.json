@@ -2448,14 +2448,14 @@
       "name": "Solrød Fjernvarme",
       "city": "Solrød Strand",
       "portal_url": "https://eforsyning.dk/sfv-amba/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "Forbrugernummer + webpinkode",
       "backend": "eforsyning",
       "eforsyning_supplier_id": "BCB17A4F-2D5E-45F6-A1F3-86B6EE25A024",
       "latitude": 55.533,
       "longitude": 12.222,
-      "notes": "E|Forsyning (afventer 1. test). forsyningid og AppServerUri bekræftet offentligt via GetVaerkSettings. Login med forbrugernummer + webpinkode fra regningen; daglige aflæsninger.",
+      "notes": "E|Forsyning (bekræftet live, issue #125 — kWh, m³, °C). forsyningid og AppServerUri bekræftet via GetVaerkSettings. Login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger.",
       "tariffs": [
         {
           "year": 2026,
@@ -3783,13 +3783,13 @@
       "name": "Verdo Varme (Herning)",
       "city": "Herning",
       "portal_url": "https://selvbetjening.verdo.dk/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "MitID eller e-mail/adgangskode (Verdo Selvbetjening)",
       "backend": "verdo",
       "latitude": 56.139,
       "longitude": 8.974,
-      "notes": "Verdo Selvbetjening (selvbetjening.verdo.dk — MitID eller e-mail/adgangskode; leverer time-/døgn-/månedsforbrug i kWh og m³ samt afkøling ΔT i °C). Herning afregner både pr. kWh og pr. m³ (indirekte afkølingsincitament; minimumskrav 25 °C). Afventer 1. live-test i integrationen.",
+      "notes": "Verdo Selvbetjening (bekræftet live med både e-mail + adgangskode og MitID i issues #123/#126 — leverer time-/døgn-/månedsforbrug i kWh og m³ samt afkøling ΔT i °C). Herning afregner både pr. kWh og pr. m³ (indirekte afkølingsincitament; minimumskrav 25 °C).",
       "tariffs": [
         {
           "year": 2026,
@@ -3814,5 +3814,5 @@
       ]
     }
   ],
-  "last_updated": "2026-12-04"
+  "last_updated": "2026-12-06"
 }

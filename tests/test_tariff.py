@@ -3017,6 +3017,8 @@ def test_bundled_verdo_randers_and_herning_tariffs() -> None:
     herning = by_id["verdo-herning"]
     assert randers["backend"] == "verdo"
     assert herning["backend"] == "verdo"
+    assert herning["status"] == "confirmed"
+    assert herning["tier"] == "confirmed"
     assert randers["portal_url"] == "https://selvbetjening.verdo.dk/"
     assert herning["portal_url"] == "https://selvbetjening.verdo.dk/"
 
@@ -3306,3 +3308,31 @@ def test_struer_energi_confirmed_and_glostrup_forsyning_2026_custom_matching() -
     assert g_custom.utility_id == "glostrup-forsyning"
     assert g_custom.price_dkk_per_kwh == 0.4338
     assert g_custom.suggested_fixed_fee_dkk_per_year == 1053.5
+
+
+def test_solrod_fjernvarme_confirmed_and_2026_tariff() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+    solrod = by_id["solrod-fjernvarme"]
+    assert solrod["status"] == "confirmed"
+    assert solrod["tier"] == "confirmed"
+    assert solrod["backend"] == "eforsyning"
+    assert solrod["portal_url"] == "https://eforsyning.dk/sfv-amba/"
+
+    matched = match_utility_for_entry(
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/sfv-amba/"},
+        utilities,
+    )
+    assert matched is not None and matched["id"] == "solrod-fjernvarme"
+
+    s_26 = resolve_tariff(
+        _entry(data={"utility_id": "solrod-fjernvarme"}),
+        today=date(2026, 12, 6),
+        utilities=utilities,
+    )
+    assert s_26.utility_id == "solrod-fjernvarme"
+    assert s_26.price_dkk_per_kwh == 0.78641
+    assert s_26.fixed_fee_dkk_per_m2_year == 41.7125
+    assert s_26.suggested_fixed_fee_dkk_per_year == 229.98

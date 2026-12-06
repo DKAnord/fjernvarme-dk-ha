@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.7.8";
+  const VER = "1.8.0";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -143,12 +143,13 @@
     { id: "vejle-fjernvarme", name: "Vejle Fjernvarme", city: "Vejle", url: "https://www.vejlefjernvarme.dk/eforsyning/", status: "confirmed", backend: "eforsyning" },
     { id: "hinnerup-fjernvarme", name: "Hinnerup Fjernvarme", city: "Hinnerup", url: "https://eforsyning.dk/hinnerupfjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "logten-skodstrup-fjernvarmevaerk", name: "Løgten-Skødstrup Fjernvarmeværk A.m.b.a", city: "Løgten / Skødstrup", url: "https://eforsyning.dk/loegtenvarme/", status: "confirmed", backend: "eforsyning" },
+    { id: "solrod-fjernvarme", name: "Solrød Fjernvarme", city: "Solrød Strand", url: "https://eforsyning.dk/sfv-amba/", status: "confirmed", backend: "eforsyning" },
     { id: "hjorring-varmeforsyning", name: "Hjørring Varmeforsyning", city: "Hjørring", url: "https://eforsyning.dk/hjvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "aalborg-forsyning", name: "Aalborg Forsyning", city: "Aalborg", url: "https://aalborgforsyning.dk/services/forbrug/watts-on/", status: "confirmed", backend: "wattson" },
     { id: "fjernvarme-fyn", name: "Fjernvarme Fyn", city: "Odense / Fyn", url: "https://www.fjernvarmefyn.dk/spar-paa-energien/overblik/watts-on-app/", status: "confirmed", backend: "wattson" },
     { id: "hillerod-forsyning", name: "Hillerød Forsyning", city: "Hillerød", url: "https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme", status: "confirmed", backend: "wattson" },
     { id: "verdo-randers", name: "Verdo Varme (Randers)", city: "Randers", url: "https://selvbetjening.verdo.dk/", status: "pending_test", backend: "verdo" },
-    { id: "verdo-herning", name: "Verdo Varme (Herning)", city: "Herning", url: "https://selvbetjening.verdo.dk/", status: "pending_test", backend: "verdo" },
+    { id: "verdo-herning", name: "Verdo Varme (Herning)", city: "Herning", url: "https://selvbetjening.verdo.dk/", status: "confirmed", backend: "verdo" },
   ];
 
   const I18N = {

@@ -1217,16 +1217,35 @@ const vdPwSynced = render({
 const vdPwSyncedHtml = vdPwSynced.shadowRoot.innerHTML;
 assert.ok(vdPwSyncedHtml.includes("Data fra Verdo Selvbetjening"), "Verdo password synced shows data source note");
 assert.ok(!vdPwSyncedHtml.includes("MitID"), "Verdo password mode hides all MitID wording");
+assert.ok(vdPwSyncedHtml.includes("✅ Bekræftet"), "verdo-herning shows confirmed badge");
+assert.strictEqual(vdPwSynced.shadowRoot.getElementById("fbGithubBtn"), null, "confirmed verdo-herning hides pending feedback bar");
+vdPwSynced.shadowRoot.getElementById("syncBtn").listeners.click();
+assert.deepStrictEqual(calls.pop(), ["kmd_easy_energy", "sync", { entry_id: "e_vd" }], "Verdo password syncBtn calls sync");
+
+const vdRandersPwSynced = render({
+  backend: "verdo",
+  utility: "Verdo Varme (Randers)",
+  utility_id: "verdo-randers",
+  entry_id: "e_vd_r",
+  portal_url: "https://selvbetjening.verdo.dk/",
+  data_source: "Verdo Selvbetjening",
+  capabilities: ["auto_sync", "cooling", "cost", "daily", "hourly", "monthly", "volume"],
+  annual: { "2026": 8200 },
+  monthly: { "2026": { Jan: 1400, Nov: 900 } },
+  daily: { month: "Nov 2026", total: 900, days: { "1": 30, "2": 32 } },
+  hourly: { kwh: Array(24).fill(1.5), days_averaged: 7 },
+  cooling: { latest: 33.4, latest_date: "2026-11-30", annual: { "2026": 33.4 }, monthly_2026: { Nov: 33.4 }, low_limit: 25, penalty_type: "cooling" },
+  return_temp: {},
+  cost_estimate: { effective_price_dkk_per_kwh: 0.5963, ytd_dkk: 4890, current_month_dkk: 537 },
+}, []);
 let openedPwUrl = "";
 global.window.open = (u) => { openedPwUrl = u; };
 try {
-  vdPwSynced.shadowRoot.getElementById("fbGithubBtn").listeners.click();
+  vdRandersPwSynced.shadowRoot.getElementById("fbGithubBtn").listeners.click();
   assert.ok(decodeURIComponent(openedPwUrl).includes("Verdo Selvbetjening (E-mail + adgangskode)"), "Verdo password feedback report shows password auth method");
 } finally {
   global.window.open = origWindowOpen;
 }
-vdPwSynced.shadowRoot.getElementById("syncBtn").listeners.click();
-assert.deepStrictEqual(calls.pop(), ["kmd_easy_energy", "sync", { entry_id: "e_vd" }], "Verdo password syncBtn calls sync");
 
 // 33) Issue #124: E|Forsyning daily visuals, cooling KPI alongside return temp, expected curves, and daily temp correlation (DA & EN)
 const ef124Attrs = {

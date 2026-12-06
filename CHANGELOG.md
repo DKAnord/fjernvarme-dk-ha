@@ -2,7 +2,7 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.8.0] - 2026-12-06
 
 ### Tilføjet (E|Forsyning, nye daglige sensorer, kort-grafer & udetemp-korrelation — [issue #124](https://github.com/DKAnord/fjernvarme-dk-ha/issues/124))
 - **Nye daglige sensorer med langtidsstatistik (`state_class: measurement`):**
@@ -18,6 +18,15 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 - **Daglig udetemperatur-korrelation & varmesignatur-graf:**
   - `insights.py` beregner nu daglig lineær varmesignatur (`kWh` vs. døgnmiddel-udetemperatur over seneste 120 komplette dage, inkl. stykvis baseload-knæk ved varme dage `>17 °C`, `kWh/°C`-hældning, `kr./°C`, `R²` og seneste døgn mod temperaturforventning).
   - Vises i den nye scatter-graf **🌡️ Forbrug vs. Udetemperatur** med trendlinje samt i det opgraderede **Indsigter**-kort (skjules helt ved `<10` parrede dage eller `<3 °C` temperaturspænd).
+
+### Bekræftet live
+- **Verdo Varme (Herning) bekræftet live ([issue #123](https://github.com/DKAnord/fjernvarme-dk-ha/issues/123) `@fiing` & [issue #126](https://github.com/DKAnord/fjernvarme-dk-ha/issues/126) `@pcv14`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** (`verdo-herning`, `https://selvbetjening.verdo.dk/`, verificeret live med både **e-mail + adgangskode** og **MitID**, `kWh`/`m³`/`°C` samt officielle 2026/2027-takster).
+- **Solrød Fjernvarme bekræftet live ([issue #125](https://github.com/DKAnord/fjernvarme-dk-ha/issues/125), tak til `@MerlinSmiles`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`solrod-fjernvarme`, `https://eforsyning.dk/sfv-amba/`, verificeret live med `kWh`/`m³`/`°C` og officielle 2026-takster — nu **69** live-bekræftede værker ud af **92** forudfyldte værker).
+
+### Rettet (Verdo Selvbetjening — [issue #127](https://github.com/DKAnord/fjernvarme-dk-ha/issues/127), tak til `@kim-nielsen`)
+- **Bevarelse af foregående års (`2025`) månedsgrafer på tværs af synkroniseringer:** `apply_verdo_data()` bevarer nu cached `monthly_2025` (forbrug og afkøling) samt `annual["2025"]` ved efterfølgende inkrementelle synkroniseringer (`first_sync=False`), i stedet for at `apply_daily_readings()` overskrev dem til tomt, fordi foregående år ligger uden for det rullende døgnvindue.
+- **Manglende 2026-månedsbjælker (fx jan–sep) & automatisk engangs-genindlæsning:** `VerdoClient.fetch()` og `apply_verdo_data()` filtrerer nu tomme `0,0`-døgnpladsholdere fra (også bagudrettet i eksisterende caches), når portalen har positive månedstal, falder pr. måned/døgn tilbage til `m³ × ΔT × 1,163` ved blandede historikker, og udløser automatisk én fuld genindlæsning ved næste synkronisering for berørte caches (`history_v2`).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.0`.
 
 ## [1.7.8] - 2026-12-05
 

@@ -2,12 +2,14 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.8.1] - 2026-12-07
 
 ### Tilføjet & Rettet
 - **Hillerød Forsyning / Watts On (`HeatingUtilisationService` + energivægtede temperaturer — [issue #36](https://github.com/DKAnord/fjernvarme-dk-ha/issues/36), tak til `@MichaelDepner`):**
   - Når `consumption/recent` mangler målte temperaturer (`TI`/`TO`), henter `WattsOnClient` nu automatisk daglige poster fra `heating/api/v1/devices/{device_id}/utilisations` (`AIT`, `AOT`, `AEOT`, `V`) med blød fejlhåndtering, så frem-/returtemperatur, afkøling (`ΔT`) og værkets dynamiske forventede returtemperatur vises automatisk.
   - Tilføjet tilvalgsbaseret `"temp_weighting": "energy"` i takstlaget (`tariff.py` / `utilities.json` / `eforsyning_mapping.py` / `wattson_mapping.py` / `coordinator.py`), aktiveret for **Hillerød Forsyning**, så temperatur- og forventningsgennemsnit energivægtes efter `kWh` i stedet for `m³` i overensstemmelse med takstbladet (øvrige værker bevarer uændret `m³`-vægtning).
+- **Bevar beregnede bonus-/strafgrænser efter synkronisering (`coordinator.py`):** Rettelse i `async_sync_kmd` og `_async_finish_backend_sync`, så `_base_meta()` ikke overskriver `_enrich_derived()`'s dynamiske/værkspecifikke `bonus_temp` og `penalty_temp` med standardværdierne `30.0` / `40.0` lige efter synkronisering.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.1`.
 
 ### Bekræftet live
 - **Frederiksberg Forsyning bekræftet live ([issue #96](https://github.com/DKAnord/fjernvarme-dk-ha/issues/96), tak til `@dabstar`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** (`frederiksberg-forsyning`, Webtools 3, verificeret live på `v1.6.0`).

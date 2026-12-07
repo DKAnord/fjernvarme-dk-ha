@@ -914,11 +914,11 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert frb["portal_url"] == "https://webtools.frb-forsyning.dk/"
     assert (
         _format_utility_label(frb)
-        == "🧪 Frederiksberg Forsyning (Frederiksberg) — Webtools (afventer 1. test)"
+        == "✅ Frederiksberg Forsyning (Frederiksberg) — Webtools (bekræftet live)"
     )
     assert (
         _format_utility_label(by_id["verdo-randers"])
-        == "🧪 Verdo Varme (Randers) (Randers) — Verdo Selvbetjening (MitID eller e-mail/kode)"
+        == "✅ Verdo Varme (Randers) (Randers) — Verdo Selvbetjening (bekræftet live)"
     )
     assert by_id["hillerod-forsyning"]["status"] == "confirmed"
     assert by_id["hillerod-forsyning"]["tier"] == "confirmed"

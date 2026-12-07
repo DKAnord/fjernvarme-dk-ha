@@ -374,13 +374,13 @@
         "https://www.frb-forsyning.dk/selvbetjening/",
         "https://frb-forsyning.dk/selvbetjening"
       ],
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "Brugernavn og adgangskode (Webtools)",
       "backend": "webtools",
       "latitude": 55.679,
       "longitude": 12.534,
-      "notes": "KMD EnergyKey / Webtools 3 (webtools.frb-forsyning.dk — brugernavn og adgangskode uden MitID; leverer dags-/timeforbrug, budget og afkøling). Afventer 1. live-test i integrationen.",
+      "notes": "KMD EnergyKey / Webtools 3 (webtools.frb-forsyning.dk — brugernavn og adgangskode uden MitID; leverer dags-/timeforbrug, budget og afkøling). Bekræftet live i issue #96 af @dabstar på v1.6.0.",
       "tariffs": [
         {
           "year": 2026,
@@ -3695,7 +3695,7 @@
       "backend": "wattson",
       "latitude": 55.927,
       "longitude": 12.3,
-      "notes": "Watts On. Bekræftet live i issue #34 af @MichaelDepner. Par først varmemåleren i Watts On-appen med kundenummer + målernummer. Takstblad 2026: 670,00 kr./MWh inkl. moms (0,67 kr./kWh; 2027: 750,00 kr./MWh = 0,75 kr./kWh) og 1 %/°C dynamisk afkølingstarif (kun tillæg, ingen bonus) afhængig af fremløbstemperatur (47 °C ved <=58 °C fremløb til 37 °C ved >=68 °C fremløb).",
+      "notes": "Watts On. Bekræftet live i issue #34/#36 af @MichaelDepner (henter temperaturer og dynamisk forventet retur fra HeatingUtilisationService /utilisations). Par først varmemåleren i Watts On-appen med kundenummer + målernummer. Takstblad 2026: 670,00 kr./MWh inkl. moms (0,67 kr./kWh; 2027: 750,00 kr./MWh = 0,75 kr./kWh) og 1 %/°C energivægtet (kWh) dynamisk afkølingstarif (kun tillæg, ingen bonus) afhængig af fremløbstemperatur (47 °C ved <=58 °C fremløb til 37 °C ved >=68 °C fremløb).",
       "tariffs": [
         {
           "year": 2026,
@@ -3706,6 +3706,7 @@
           "motivation_bonus": false,
           "bonus_temp": 0.0,
           "penalty_temp": 40.0,
+          "temp_weighting": "energy",
           "expected_return_by_forward_temp": [
             [
               58.0,
@@ -3717,7 +3718,7 @@
             ]
           ],
           "source": "https://hfors.dk/selvbetjening/priser-takster-2026",
-          "source_note": "Takstblad 2026 (https://hfors.dk/files/media/document/Hiller%C3%B8d%20varme%20-%20takstblad%202026.pdf): Forbrugsbidrag 670,00 kr./MWh inkl. moms (536,00 ekskl.) = 0,67 kr./kWh. Afkølingstarif: +1 % pr. °C manglende afkøling (kun tillæg, ingen bonus) ift. dynamisk krav efter fremløbstemperatur: 47 °C ved <=58 °C fremløb, faldende med 1 °C/°C til 37 °C ved >=68 °C fremløb (40 °C ved 65 °C som fallback)."
+          "source_note": "Takstblad 2026 (https://hfors.dk/files/media/document/Hiller%C3%B8d%20varme%20-%20takstblad%202026.pdf): Forbrugsbidrag 670,00 kr./MWh inkl. moms (536,00 ekskl.) = 0,67 kr./kWh. Afkølingstarif: +1 % pr. °C manglende afkøling (kun tillæg, ingen bonus) beregnet ud fra energivægtet årsgennemsnit ift. dynamisk krav efter fremløbstemperatur: 47 °C ved <=58 °C fremløb, faldende med 1 °C/°C til 37 °C ved >=68 °C fremløb (40 °C ved 65 °C som fallback)."
         },
         {
           "year": 2027,
@@ -3728,6 +3729,7 @@
           "motivation_bonus": false,
           "bonus_temp": 0.0,
           "penalty_temp": 40.0,
+          "temp_weighting": "energy",
           "expected_return_by_forward_temp": [
             [
               58.0,
@@ -3748,13 +3750,13 @@
       "name": "Verdo Varme (Randers)",
       "city": "Randers",
       "portal_url": "https://selvbetjening.verdo.dk/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "MitID eller e-mail/adgangskode (Verdo Selvbetjening)",
       "backend": "verdo",
       "latitude": 56.461,
       "longitude": 10.036,
-      "notes": "Verdo Selvbetjening (selvbetjening.verdo.dk — MitID eller e-mail/adgangskode; leverer time-/døgn-/månedsforbrug i kWh og m³ samt afkøling ΔT i °C). Krav om min. 25 °C årsafkøling (+1 % tillæg pr. manglende grad). Afventer 1. live-test i integrationen.",
+      "notes": "Verdo Selvbetjening (bekræftet live med både MitID og e-mail + adgangskode i issue #127 af @kim-nielsen på v1.8.0 — leverer time-/døgn-/månedsforbrug i kWh og m³ samt afkøling ΔT i °C). Krav om min. 25 °C årsafkøling (+1 % tillæg pr. manglende grad).",
       "tariffs": [
         {
           "year": 2026,

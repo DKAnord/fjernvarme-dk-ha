@@ -34,6 +34,7 @@ from .api.wattson_client import (
     WattsOnNotFound,
     WattsOnRateLimited,
     parse_heat_items,
+    parse_heat_utilisations,
 )
 from .api.webtools_client import (
     WebtoolsClient,
@@ -1637,7 +1638,10 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @staticmethod
     def _forward_temp_series_from_state(
-        state: dict[str, Any], year: int
+        state: dict[str, Any],
+        year: int,
+        *,
+        temp_weight_by: str = "volume",
     ) -> tuple[float | None, dict[str, float]]:
         """Annual and monthly weighted supply temperatures from cache or Watts On intervals."""
         from .insights import MONTH_LABELS_DA
@@ -1682,7 +1686,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         daily_m3 = state.get("daily_m3_history") or {}
         daily_kwh = state.get("daily_kwh_history") or {}
-        weights = daily_m3 if daily_m3 else daily_kwh
+        weights = (
+            (daily_kwh if daily_kwh else daily_m3)
+            if temp_weight_by == "energy"
+            else (daily_m3 if daily_m3 else daily_kwh)
+        )
 
         def _wavg(days: list[str]) -> float | None:
             num = den = 0.0
@@ -1723,8 +1731,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         from dataclasses import asdict
 
         today = copenhagen_today()
+        temp_weighting = resolve_tariff(self.entry, today=today).temp_weighting
         ef_expected_rt = self._expected_return_temp_from_state(state, today.year)
-        meter_fwd_annual, meter_fwd_monthly = self._forward_temp_series_from_state(state, today.year)
+        meter_fwd_annual, meter_fwd_monthly = self._forward_temp_series_from_state(
+            state, today.year, temp_weight_by=temp_weighting
+        )
         if meter_fwd_annual is not None or meter_fwd_monthly:
             rt_dict = dict(state.get("return_temp") or {})
             if meter_fwd_annual is not None:
@@ -1918,7 +1929,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if derived_cool:
                 derived_cool = dict(sorted(derived_cool.items()))
                 state["daily_cooling"] = derived_cool
-                w_map = state.get("daily_m3_history") or state.get("daily_kwh_history") or {}
+                w_map = (
+                    (state.get("daily_kwh_history") or state.get("daily_m3_history") or {})
+                    if temp_weighting == "energy"
+                    else (state.get("daily_m3_history") or state.get("daily_kwh_history") or {})
+                )
 
                 def _cool_wavg(c_days: list[str]) -> float | None:
                     num = den = 0.0
@@ -3390,7 +3405,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state["last_sync"] = self.last_sync.isoformat(timespec="seconds")
         self._initial_setup_complete = True
         state["initial_setup_complete"] = True
-        state.update(self._base_meta())
+        meta = self._base_meta()
+        if state.get("bonus_temp") is not None:
+            meta.pop("bonus_temp", None)
+            meta.pop("penalty_temp", None)
+        state.update(meta)
         await self._async_save_cache(state)
         self._reminder_sig = None
         self.async_set_updated_data(state)
@@ -3456,7 +3475,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state["last_sync"] = self.last_sync.isoformat(timespec="seconds")
         self._initial_setup_complete = True
         state["initial_setup_complete"] = True
-        state.update(self._base_meta())
+        meta = self._base_meta()
+        if state.get("bonus_temp") is not None:
+            meta.pop("bonus_temp", None)
+            meta.pop("penalty_temp", None)
+        state.update(meta)
         await self._async_save_cache(state)
         self._reminder_sig = None
         self.async_set_updated_data(state)
@@ -3528,6 +3551,47 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             used, items, probe = await client.async_heat_consumptions(
                 device_id, start, endpoint or None
             )
+            parsed = parse_heat_items(
+                items,
+                unit_hint=device_meta.get("unit"),
+                unit_override=str(self._opt(CONF_WATTS_ENERGY_UNIT, "auto") or "auto"),
+            )
+            has_hourly_temps = parsed.has_temps or any(
+                isinstance(v, list) and len(v) > 3 and v[3] is not None
+                for v in stored.values()
+            )
+            utilisations: list[dict[str, Any]] = []
+            if not has_hourly_temps:
+                cached_rt_days = [
+                    k for k in (state.get("daily_return_temp") or {})
+                    if isinstance(k, str) and len(k) >= 10
+                ]
+                if cached_rt_days:
+                    last_rt = dt_mod.date.fromisoformat(max(cached_rt_days)[:10])
+                    util_start = dt_util.start_of_local_day(
+                        datetime(last_rt.year, last_rt.month, last_rt.day, tzinfo=DK_TZ)
+                        - timedelta(days=14)
+                    )
+                else:
+                    util_start = dt_util.start_of_local_day(
+                        datetime(today.year, today.month, today.day, tzinfo=DK_TZ)
+                        - timedelta(days=365)
+                    )
+                try:
+                    raw_utils = await client.async_heat_utilisations(device_id, util_start)
+                except WattsOnNotFound:
+                    util_status = "not_found"
+                except (WattsOnRateLimited, WattsOnError) as err:
+                    util_status = "error"
+                    _LOGGER.debug(
+                        "Optional Watts On utilisations fetch skipped: %s",
+                        type(err).__name__,
+                    )
+                else:
+                    utilisations = parse_heat_utilisations(raw_utils)
+                    util_status = "ok" if utilisations else "empty"
+            else:
+                util_status = "skipped_hourly_temps"
         except WattsOnAuthError as err:
             # No reauth/repair (same calm policy as the other backends): the
             # card shows the message; the user picks "Genkonfigurer".
@@ -3544,11 +3608,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise RuntimeError(str(err)[:160] or "Watts On-fejl") from err
         finally:
             client.discard()
-        parsed = parse_heat_items(
-            items,
-            unit_hint=device_meta.get("unit"),
-            unit_override=str(self._opt(CONF_WATTS_ENERGY_UNIT, "auto") or "auto"),
-        )
+        temp_weighting = resolve_tariff(self.entry, today=today).temp_weighting
         before = set(entity_capabilities(self.backend, self._detected_capabilities_for(state)))
         apply_wattson_data(
             state,
@@ -3560,7 +3620,10 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "device": device_meta,
                 "requests_last_sync": client.requests,
                 "fetched_from": start.isoformat(),
+                "utilisations_status": util_status,
             },
+            utilisations=utilisations,
+            temp_weight_by=temp_weighting,
         )
         await self._async_finish_backend_sync(state, today)
         self._schedule_reload_if_capabilities_grew(state, before)

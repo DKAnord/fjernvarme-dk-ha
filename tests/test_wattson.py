@@ -32,6 +32,7 @@ from kmd_easy_energy.api.wattson_client import (
     code_from_redirect,
     new_login,
     parse_heat_items,
+    parse_heat_utilisations,
     parse_redirect,
 )
 from kmd_easy_energy.capabilities import effective_capabilities, entity_capabilities
@@ -693,6 +694,205 @@ def test_sensors_follow_detected_capabilities(tmp_path: Path) -> None:
     coord.data = {"wattson": {"detected": ["daily", "monthly", "volume", "temperatures"]}}
     names = {type(s).__name__ for s in sensors_for(coord, entry)}
     assert {"KMDVolumeSensor", "KMDReturnTempSensor"} <= names and "KMDBalanceSensor" not in names
+
+
+def test_parse_heat_utilisations_cph_midpoint_dedup_and_bounds() -> None:
+    raw = [
+        # Summer CEST (22:00Z -> 22:00Z) -> 2026-07-15 local day
+        {"SD": "2026-07-14T22:00:00Z", "ED": "2026-07-15T22:00:00Z", "AIT": 60.0, "AOT": 35.0, "AEOT": 45.0, "V": 25.0, "S": 0.1},
+        # Winter CET (23:00Z -> 23:00Z) -> 2026-11-04 local day; later duplicate overwrites earlier
+        {"SD": "2026-11-03T23:00:00Z", "ED": "2026-11-04T23:00:00Z", "AIT": 63.0, "AOT": 31.0, "AEOT": 42.0, "V": 32.0},
+        {"SD": "2026-11-03T23:00:00Z", "ED": "2026-11-04T23:00:00Z", "AIT": 64.1, "AOT": 31.7, "AEOT": 40.9, "V": 32.09, "S": 0.28},
+        # Out-of-range / zeros -> skipped completely
+        {"SD": "2026-11-04T23:00:00Z", "ED": "2026-11-05T23:00:00Z", "AIT": 0, "AOT": -1, "AEOT": 0, "V": 250},
+        # Missing SD -> skipped
+        {"AIT": 65.0, "AOT": 32.0},
+    ]
+    parsed = parse_heat_utilisations(raw)
+    assert [r["date"] for r in parsed] == ["2026-07-15", "2026-11-04"]
+    assert parsed[0] == {
+        "date": "2026-07-15",
+        "temp_forward": 60.0,
+        "temp_return": 35.0,
+        "temp_expected_return": 45.0,
+        "cooling": 25.0,
+    }
+    assert parsed[1] == {
+        "date": "2026-11-04",
+        "temp_forward": 64.1,
+        "temp_return": 31.7,
+        "temp_expected_return": 40.9,
+        "cooling": 32.09,
+    }
+
+
+@pytest.mark.asyncio
+async def test_async_heat_utilisations_endpoint_and_params() -> None:
+    sample = [{"SD": "2026-11-03T23:00:00Z", "ED": "2026-11-04T23:00:00Z", "AIT": 64.1, "AOT": 31.7, "AEOT": 40.9, "V": 32.09}]
+    session = fx.FakeSession({f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/utilisations": sample})
+    client = WattsOnClient(session, fx.REFRESH_1)
+    rows = await client.async_heat_utilisations(fx.HEAT_DEVICE, datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert len(rows) == 1
+    call = [c for c in session.calls if "utilisations" in c["url"]][0]
+    assert call["url"].endswith(f"/heating/api/v1/devices/{fx.HEAT_DEVICE}/utilisations")
+    assert call["params"] == {"fromDate": "2026-01-01T00:00:00Z"}
+
+
+def test_apply_wattson_data_energy_vs_volume_weighting() -> None:
+    # Two complete local days (2026-11-04 and 2026-11-05) with equal m³ but 5:1 kWh ratio
+    items = []
+    for day_start, en_hr, vol_hr, tr_hr in (
+        (datetime(2026, 11, 3, 23, 0, tzinfo=timezone.utc), 10.0, 0.1, 30.0),
+        (datetime(2026, 11, 4, 23, 0, tzinfo=timezone.utc), 2.0, 0.1, 42.0),
+    ):
+        for h in range(24):
+            sd = day_start + timedelta(hours=h)
+            items.append({
+                "SD": sd.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "ED": (sd + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "En": en_hr,
+                "Vol": vol_hr,
+                "TI": 65.0,
+                "TO": tr_hr,
+                "MQ": "measured",
+            })
+    parsed = parse_heat_items(items, unit_hint="kWh")
+    st_vol = apply_wattson_data({}, parsed, TODAY, temp_weight_by="volume")
+    st_kwh = apply_wattson_data({}, parsed, TODAY, temp_weight_by="energy")
+    # Volume weighted: equal m³ -> (30 + 42) / 2 = 36.0 °C
+    assert st_vol["return_temp"]["annual"]["2026"] == 36.0
+    # Energy weighted: (30*240 + 42*48) / 288 = 32.0 °C
+    assert st_kwh["return_temp"]["annual"]["2026"] == 32.0
+
+
+def _hillerod_zero_temp_items() -> list[dict]:
+    """2 complete local days (Nov 4 & Nov 5) with MWh energy, m³, and TI/TO/CD = 0."""
+    items = []
+    # Nov 4: 240 kWh (0.010 MWh/h) with 2.4 m³; Nov 5: 48 kWh (0.002 MWh/h) with 2.4 m³
+    for day_start, mwh_hr in (
+        (datetime(2026, 11, 3, 23, 0, tzinfo=timezone.utc), 0.010),
+        (datetime(2026, 11, 4, 23, 0, tzinfo=timezone.utc), 0.002),
+    ):
+        for h in range(24):
+            sd = day_start + timedelta(hours=h)
+            items.append({
+                "SD": sd.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "ED": (sd + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "En": mwh_hr,
+                "Vol": 0.1,
+                "Fl": 0,
+                "TI": 0,
+                "TO": 0,
+                "CD": 0,
+                "MQ": "measured",
+            })
+    return items
+
+
+@pytest.mark.asyncio
+async def test_hillerod_wattson_sync_fetches_utilisations_and_energy_weights(tmp_path: Path) -> None:
+    from kmd_easy_energy.diagnostics import async_get_config_entry_diagnostics
+
+    util_rows = [
+        {"SD": "2026-11-03T23:00:00Z", "ED": "2026-11-04T23:00:00Z", "AIT": 65.0, "AOT": 30.0, "AEOT": 40.0, "V": 35.0, "S": 0.25},
+        {"SD": "2026-11-04T23:00:00Z", "ED": "2026-11-05T23:00:00Z", "AIT": 59.0, "AOT": 42.0, "AEOT": 46.0, "V": 17.0, "S": 0.30},
+    ]
+    detail = {
+        "id": "loc-1",
+        "devices": [{"deviceId": fx.HEAT_DEVICE, "utilityType": "DistrictHeating", "unit": "MWh"}],
+    }
+    session = fx.FakeSession({
+        "/locations/loc-1": detail,
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/consumption/recent": _hillerod_zero_temp_items(),
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/utilisations": util_rows,
+    })
+    coord, hass, entry, store = _w_coord(
+        tmp_path,
+        FakeStore({}),
+        utility="Hillerød Forsyning",
+        utility_id="hillerod-forsyning",
+        portal_url="https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme",
+    )
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=session), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord.async_sync_wattson()
+
+    saved = store.data
+    assert saved["daily_forward_temp"] == {"2026-11-04": 65.0, "2026-11-05": 59.0}
+    assert saved["daily_return_temp"] == {"2026-11-04": 30.0, "2026-11-05": 42.0}
+    assert saved["daily_expected_return_temp"] == {"2026-11-04": 40.0, "2026-11-05": 46.0}
+    assert saved["daily_cooling"] == {"2026-11-04": 35.0, "2026-11-05": 17.0}
+    # Energy-weighted (240 kWh vs 48 kWh -> 5:1):
+    # return = (30*240 + 42*48)/288 = 32.0; expected = (40*240 + 46*48)/288 = 41.0
+    assert saved["return_temp"]["annual"]["2026"] == 32.0
+    assert saved["return_temp"]["expected_annual"]["2026"] == 41.0
+    assert saved["expected_return_auto"] is True
+    assert saved["bonus_temp"] == 0.0
+    assert saved["penalty_temp"] == 41.0
+    assert saved["motivation_status"] == "neutral"  # 32.0 <= 41.0, no bonus
+    assert saved["motivation_dkk_per_kwh"] == 0.0
+    assert {"temperatures", "forward_temp", "expected_return", "cooling"} <= set(saved["wattson"]["detected"])
+    assert {"Name": "°C"} in saved["available_units"]
+    assert saved["wattson"]["utilisations_days"] == 2
+    assert saved["wattson"]["utilisations_status"] == "ok"
+    hass.config_entries.async_schedule_reload.assert_called_once_with("entry-1")
+
+    # Also verify penalty branch when energy-weighted return exceeds AEOT
+    session_pen = fx.FakeSession({
+        "/locations/loc-1": detail,
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/consumption/recent": _hillerod_zero_temp_items(),
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/utilisations": [
+            {"SD": "2026-11-03T23:00:00Z", "ED": "2026-11-04T23:00:00Z", "AIT": 65.0, "AOT": 43.0, "AEOT": 40.0, "V": 22.0},
+            {"SD": "2026-11-04T23:00:00Z", "ED": "2026-11-05T23:00:00Z", "AIT": 59.0, "AOT": 43.0, "AEOT": 46.0, "V": 16.0},
+        ],
+    })
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=session_pen), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord.async_sync_wattson()
+    assert store.data["motivation_status"] == "penalty"  # 43.0 > 41.0
+    assert store.data["motivation_dkk_per_kwh"] == round(0.67 * 0.01 * 2.0, 5)
+
+    # Diagnostics expose non-PII utilisations metadata
+    entry.domain = "kmd_easy_energy"
+    entry.version = 1
+    coord.data = store.data
+    hass.data = {"kmd_easy_energy": {entry.entry_id: coord}}
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["coordinator"]["wattson"]["utilisations_days"] == 2
+    assert diag["coordinator"]["wattson"]["utilisations_status"] == "ok"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "expected_label"), [(404, "not_found"), (500, "error")])
+async def test_wattson_utilisations_soft_failure_on_404_and_500(
+    tmp_path: Path, status: int, expected_label: str
+) -> None:
+    detail = {
+        "id": "loc-1",
+        "devices": [{"deviceId": fx.HEAT_DEVICE, "utilityType": "DistrictHeating", "unit": "MWh"}],
+    }
+    session = fx.FakeSession({
+        "/locations/loc-1": detail,
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/consumption/recent": _hillerod_zero_temp_items(),
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/utilisations": (status, {}),
+    })
+    coord, _, _, store = _w_coord(
+        tmp_path,
+        FakeStore({}),
+        utility="Hillerød Forsyning",
+        utility_id="hillerod-forsyning",
+        portal_url="https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme",
+    )
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=session), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord.async_sync_wattson()
+
+    assert store.data["daily_kwh_history"]
+    assert store.data["wattson"]["utilisations_days"] == 0
+    assert store.data["wattson"]["utilisations_status"] == expected_label
 
 
 # ---------------------------------------------------------------- config flow

@@ -1172,11 +1172,23 @@ assert.ok(vdMitidSyncedHtml.includes('data-section="hourly"'), "Verdo renders ho
 assert.ok(vdMitidSyncedHtml.includes("Data fra Verdo Selvbetjening"), "Verdo MitID shows data source note");
 assert.ok(!vdMitidSyncedHtml.includes('data-section="return-temp"'), "Verdo never renders return-temp chart");
 assert.ok(!vdMitidSyncedHtml.includes("🌡️ Returtemperatur"), "Verdo never renders Returtemperatur heading");
+assert.ok(!vdMitidSyncedHtml.includes('id="fbGithubBtn"'), "Confirmed Verdo Randers hides pending feedback button");
+const vdMitidPending = render({
+  backend: "verdo",
+  utility: "Verdo Test",
+  utility_id: "verdo-pending-test",
+  utility_status: "pending_test",
+  entry_id: "e_vd_pending",
+  portal_url: "https://selvbetjening.verdo.dk/",
+  data_source: "Verdo Selvbetjening",
+  capabilities: ["cooling", "cost", "daily", "hourly", "mitid", "monthly", "reminder", "volume"],
+  annual: { "2026": 8200 },
+}, []);
 const origWindowOpen = global.window.open;
 let openedUrl = "";
 global.window.open = (u) => { openedUrl = u; };
 try {
-  vdMitidSynced.shadowRoot.getElementById("fbGithubBtn").listeners.click();
+  vdMitidPending.shadowRoot.getElementById("fbGithubBtn").listeners.click();
   assert.ok(decodeURIComponent(openedUrl).includes("Verdo Selvbetjening (MitID)"), "Verdo MitID feedback report shows MitID auth method");
 } finally {
   global.window.open = origWindowOpen;
@@ -1238,10 +1250,24 @@ const vdRandersPwSynced = render({
   return_temp: {},
   cost_estimate: { effective_price_dkk_per_kwh: 0.5963, ytd_dkk: 4890, current_month_dkk: 537 },
 }, []);
+assert.ok(vdRandersPwSynced.shadowRoot.innerHTML.includes("✅ Bekræftet"), "verdo-randers shows confirmed badge");
+assert.strictEqual(vdRandersPwSynced.shadowRoot.getElementById("fbGithubBtn"), null, "confirmed verdo-randers hides pending feedback bar");
+
+const vdPwPending = render({
+  backend: "verdo",
+  utility: "Verdo Test",
+  utility_id: "verdo-pending-pw",
+  utility_status: "pending_test",
+  entry_id: "e_vd_pw_pending",
+  portal_url: "https://selvbetjening.verdo.dk/",
+  data_source: "Verdo Selvbetjening",
+  capabilities: ["auto_sync", "cooling", "cost", "daily", "hourly", "monthly", "volume"],
+  annual: { "2026": 8200 },
+}, []);
 let openedPwUrl = "";
 global.window.open = (u) => { openedPwUrl = u; };
 try {
-  vdRandersPwSynced.shadowRoot.getElementById("fbGithubBtn").listeners.click();
+  vdPwPending.shadowRoot.getElementById("fbGithubBtn").listeners.click();
   assert.ok(decodeURIComponent(openedPwUrl).includes("Verdo Selvbetjening (E-mail + adgangskode)"), "Verdo password feedback report shows password auth method");
 } finally {
   global.window.open = origWindowOpen;

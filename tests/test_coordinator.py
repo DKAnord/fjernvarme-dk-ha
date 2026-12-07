@@ -845,15 +845,15 @@ async def test_hillerod_coordinator_dynamic_forward_temp_from_cache_and_manual_o
     )
 
     state = await coord._async_update_data()
-    # Weighted annual forward temp: (70*20 + 55*10) / 30 = 65.0 °C -> expected 40.0 °C
-    assert state["forward_temp"] == 65.0
+    # Energy-weighted annual forward temp (Hillerød tariff uses kWh): (70*1000 + 55*200) / 1200 = 67.5 °C -> expected 37.5 °C
+    assert state["forward_temp"] == 67.5
     assert state["forward_temp_source"] == "meter"
-    assert state["expected_return_temp"] == 40.0
+    assert state["expected_return_temp"] == 37.5
     assert state["expected_return_auto"] is True
     assert state["bonus_temp"] == 0.0
-    assert state["penalty_temp"] == 40.0
-    assert state["motivation_status"] == "neutral"  # 38.0 <= 40.0, no bonus
-    assert state["motivation_dkk_per_kwh"] == 0.0
+    assert state["penalty_temp"] == 37.5
+    assert state["motivation_status"] == "penalty"  # 38.0 > 37.5, +0.5 °C
+    assert state["motivation_dkk_per_kwh"] == 0.00335
     assert state["return_temp"]["forward_monthly_2026"] == {"Jan": 70.0, "Jul": 55.0}
     assert state["return_temp"]["expected_monthly_2026"] == {"Jan": 37.0, "Jul": 47.0}
 

@@ -263,7 +263,11 @@ def apply_eforsyning_data(
 
 
 def apply_daily_readings(
-    state: dict[str, Any], rows: list[dict[str, Any]], today: date
+    state: dict[str, Any],
+    rows: list[dict[str, Any]],
+    today: date,
+    *,
+    temp_weight_by: str = "volume",
 ) -> dict[str, Any]:
     """Merge normalised daily rows into ``state`` (shared by daily backends).
 
@@ -412,21 +416,24 @@ def apply_daily_readings(
                 annual[y] = round(sum(v for k, v in kwh.items() if k.startswith(f"{y}-")))
     state["annual"] = annual
 
-    # Return temperature: m³-weighted averages per month and per year.
+    # Return temperature: m³- or kWh-weighted averages per month and per year.
     rt: dict[str, Any] = {"annual": {}}
     exp_annual: dict[str, float] = {}
     fwd_annual: dict[str, float] = {}
-    fwd_weights = m3 if m3 else kwh
+    use_energy_weight = temp_weight_by == "energy"
+    rt_weights = (kwh if kwh else m3) if use_energy_weight else m3
+    fwd_weights = (kwh if kwh else m3) if use_energy_weight else (m3 if m3 else kwh)
+    cool_weights = (kwh if kwh else m3) if use_energy_weight else (m3 if m3 else kwh)
     for y in (yr - 1, yr):
         ys = str(y)
         ydays = [d for d in temps if d.startswith(f"{ys}-")]
-        avg = _weighted_temp(ydays, temps, m3)
+        avg = _weighted_temp(ydays, temps, rt_weights)
         if avg is not None:
             rt["annual"][ys] = avg
         months: dict[str, float] = {}
         for m in range(1, 13):
             mdays = [d for d in ydays if int(d[5:7]) == m]
-            mavg = _weighted_temp(mdays, temps, m3)
+            mavg = _weighted_temp(mdays, temps, rt_weights)
             if mavg is not None:
                 months[M_KEYS[m - 1]] = mavg
         if months:
@@ -446,13 +453,13 @@ def apply_daily_readings(
             rt[f"forward_monthly_{ys}"] = fmonths
 
         eydays = [d for d in exp_ret if d.startswith(f"{ys}-")]
-        eavg = _weighted_temp(eydays, exp_ret, m3)
+        eavg = _weighted_temp(eydays, exp_ret, rt_weights)
         if eavg is not None:
             exp_annual[ys] = eavg
         emonths: dict[str, float] = {}
         for m in range(1, 13):
             emdays = [d for d in eydays if int(d[5:7]) == m]
-            emavg = _weighted_temp(emdays, exp_ret, m3)
+            emavg = _weighted_temp(emdays, exp_ret, rt_weights)
             if emavg is not None:
                 emonths[M_KEYS[m - 1]] = emavg
         if emonths:
@@ -480,7 +487,6 @@ def apply_daily_readings(
 
     if cool:
         state["daily_cooling"] = cool
-        cool_weights = m3 if m3 else kwh
         cool_state: dict[str, Any] = {}
         cool_annual: dict[str, float] = {}
         for y in (yr - 1, yr):

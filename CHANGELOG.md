@@ -2,6 +2,17 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet & Rettet
+- **Hillerød Forsyning / Watts On (`HeatingUtilisationService` + energivægtede temperaturer — [issue #36](https://github.com/DKAnord/fjernvarme-dk-ha/issues/36), tak til `@MichaelDepner`):**
+  - Når `consumption/recent` mangler målte temperaturer (`TI`/`TO`), henter `WattsOnClient` nu automatisk daglige poster fra `heating/api/v1/devices/{device_id}/utilisations` (`AIT`, `AOT`, `AEOT`, `V`) med blød fejlhåndtering, så frem-/returtemperatur, afkøling (`ΔT`) og værkets dynamiske forventede returtemperatur vises automatisk.
+  - Tilføjet tilvalgsbaseret `"temp_weighting": "energy"` i takstlaget (`tariff.py` / `utilities.json` / `eforsyning_mapping.py` / `wattson_mapping.py` / `coordinator.py`), aktiveret for **Hillerød Forsyning**, så temperatur- og forventningsgennemsnit energivægtes efter `kWh` i stedet for `m³` i overensstemmelse med takstbladet (øvrige værker bevarer uændret `m³`-vægtning).
+
+### Bekræftet live
+- **Frederiksberg Forsyning bekræftet live ([issue #96](https://github.com/DKAnord/fjernvarme-dk-ha/issues/96), tak til `@dabstar`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** (`frederiksberg-forsyning`, Webtools 3, verificeret live på `v1.6.0`).
+- **Verdo Varme (Randers) bekræftet live ([issue #127](https://github.com/DKAnord/fjernvarme-dk-ha/issues/127) & [issue #67](https://github.com/DKAnord/fjernvarme-dk-ha/issues/67), tak til `@kim-nielsen`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** (`verdo-randers`, Verdo Selvbetjening med både MitID og e-mail/adgangskode på `v1.8.0` — nu **71** live-bekræftede værker ud af **92** forudfyldte værker).
+
 ## [1.8.0] - 2026-12-06
 
 ### Tilføjet (E|Forsyning, nye daglige sensorer, kort-grafer & udetemp-korrelation — [issue #124](https://github.com/DKAnord/fjernvarme-dk-ha/issues/124))

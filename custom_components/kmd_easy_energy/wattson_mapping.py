@@ -15,8 +15,11 @@ from zoneinfo import ZoneInfo
 
 from .capabilities import (
     CAP_COOLING,
+    CAP_EXPECTED_RETURN,
     CAP_FORWARD_TEMP,
     _has_cooling,
+    _has_return_temp,
+    has_expected_return,
     has_forward_temp,
 )
 from .eforsyning_mapping import M_KEYS, apply_daily_readings
@@ -50,6 +53,9 @@ def apply_wattson_data(
     parsed: Any,
     today: date,
     meta: dict[str, Any] | None = None,
+    *,
+    utilisations: list[dict[str, Any]] | None = None,
+    temp_weight_by: str = "volume",
 ) -> dict[str, Any]:
     """Merge one Watts On fetch (a ``HeatParse``) into ``state`` and return it."""
     meta = dict(meta or {})
@@ -78,10 +84,11 @@ def apply_wattson_data(
             d["kwh"] = (d["kwh"] or 0.0) + kwh
         if m3 is not None:
             d["m3"] = (d["m3"] or 0.0) + m3
+        temp_w = kwh if temp_weight_by == "energy" else m3
         if tr is not None:
-            d["tr"].append((tr, m3))
+            d["tr"].append((tr, temp_w))
         if tf is not None:
-            d["tf"].append((tf, m3))
+            d["tf"].append((tf, temp_w))
     today_s = today.isoformat()
     rows: list[dict[str, Any]] = []
     for day, agg in sorted(days.items()):
@@ -97,7 +104,40 @@ def apply_wattson_data(
                 "temp_forward": _weighted(agg["tf"]),
             }
         )
-    apply_daily_readings(state, rows, today)
+    if utilisations:
+        cutoff_day = (today - timedelta(days=KEEP_DAYS)).isoformat()
+        util_by_day = {
+            str(u["date"]): u
+            for u in utilisations
+            if isinstance(u, dict) and u.get("date") and cutoff_day <= str(u["date"]) < today_s
+        }
+        for row in rows:
+            u = util_by_day.pop(row["date"], None)
+            if not u:
+                continue
+            if row.get("temp_return") is None and u.get("temp_return") is not None:
+                row["temp_return"] = u["temp_return"]
+            if row.get("temp_forward") is None and u.get("temp_forward") is not None:
+                row["temp_forward"] = u["temp_forward"]
+            if u.get("temp_expected_return") is not None:
+                row["temp_expected_return"] = u["temp_expected_return"]
+            if u.get("cooling") is not None:
+                row["cooling"] = u["cooling"]
+        for day, u in sorted(util_by_day.items()):
+            rows.append(
+                {
+                    "date": day,
+                    "days": 1,
+                    "kwh": None,
+                    "m3": None,
+                    "temp_return": u.get("temp_return"),
+                    "temp_forward": u.get("temp_forward"),
+                    "temp_expected_return": u.get("temp_expected_return"),
+                    "cooling": u.get("cooling"),
+                }
+            )
+        rows.sort(key=lambda r: r["date"])
+    apply_daily_readings(state, rows, today, temp_weight_by=temp_weight_by)
 
     # 3. Hourly series (only when the data really is hourly).
     interval = parsed.interval_hours or meta.get("interval_hours")
@@ -138,10 +178,12 @@ def apply_wattson_data(
         detected.add("hourly")
     if any(v[1] is not None for v in store.values()):
         detected.add("volume")
-    if any(v[3] is not None for v in store.values()):
+    if any(v[3] is not None for v in store.values()) or _has_return_temp(state):
         detected.add("temperatures")
     if has_forward_temp(state):
         detected.add(CAP_FORWARD_TEMP)
+    if has_expected_return(state):
+        detected.add(CAP_EXPECTED_RETURN)
     if _has_cooling(state):
         detected.add(CAP_COOLING)
     wattson_units: list[dict[str, str]] = []
@@ -149,7 +191,7 @@ def apply_wattson_data(
         wattson_units.append({"Name": "kWh"})
     if "volume" in detected:
         wattson_units.append({"Name": "m3"})
-    if "temperatures" in detected:
+    if "temperatures" in detected or CAP_FORWARD_TEMP in detected or CAP_COOLING in detected:
         wattson_units.append({"Name": "°C"})
     state["available_units"] = wattson_units
     state["wattson"] = {
@@ -162,6 +204,7 @@ def apply_wattson_data(
         "assumptions": getattr(parsed, "assumptions", []),
         "intervals_last_fetch": len(parsed.intervals),
         "stored_intervals": len(store),
+        "utilisations_days": len(utilisations or []),
         "detected": sorted(detected),
     }
     return state

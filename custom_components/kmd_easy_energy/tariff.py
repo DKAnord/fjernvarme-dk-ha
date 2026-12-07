@@ -70,6 +70,7 @@ class ResolvedTariff:
     suggested_fixed_fee_dkk_per_year: float | None = None
     aconto_dkk_per_year: float | None = None
     fixed_fees_complete: bool = False
+    temp_weighting: str = "volume"
 
 
 def _parse_forward_curve(raw: Any) -> list[list[float]] | None:
@@ -469,6 +470,8 @@ def resolve_tariff(
     aconto_dkk_per_year = (
         round(opt_aconto, 2) if (opt_aconto is not None and opt_aconto > 0) else None
     )
+    raw_weight = str((published or {}).get("temp_weighting") or "volume").strip().lower()
+    temp_weighting = "energy" if raw_weight == "energy" else "volume"
 
     return ResolvedTariff(
         price_dkk_per_kwh=price,
@@ -498,4 +501,5 @@ def resolve_tariff(
         suggested_fixed_fee_dkk_per_year=suggested_fixed_fee_year,
         aconto_dkk_per_year=aconto_dkk_per_year,
         fixed_fees_complete=fixed_fees_complete,
+        temp_weighting=temp_weighting,
     )

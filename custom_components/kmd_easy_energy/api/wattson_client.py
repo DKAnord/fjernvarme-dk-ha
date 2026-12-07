@@ -50,8 +50,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
+from zoneinfo import ZoneInfo
 
 import aiohttp
+
+_CPH_TZ = ZoneInfo("Europe/Copenhagen")
 
 # --- Public identifiers of the Watts On app registration (Azure AD B2C). ---
 # Taken from Novafos-V2 (verified there against the live service for water).
@@ -84,6 +87,7 @@ HEAT_ENDPOINT_CANDIDATES: tuple[str, ...] = (
     "districtheating/api/consumptions/{device_id}",
     "heat/api/consumptions/{device_id}",
 )
+HEAT_UTILISATIONS_ENDPOINT = "heating/api/v1/devices/{device_id}/utilisations"
 
 _TIMEOUT = aiohttp.ClientTimeout(total=45)
 
@@ -463,6 +467,17 @@ class WattsOnClient:
             return template, as_list(data, "consumptions"), probe
         raise WattsOnNotFound("no heat consumption endpoint answered")
 
+    async def async_heat_utilisations(
+        self,
+        device_id: str,
+        start: datetime,
+    ) -> list[dict[str, Any]]:
+        """Daily rolling temperature/utilisation records from ``start`` (?fromDate=)."""
+        stamp = start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        path = HEAT_UTILISATIONS_ENDPOINT.replace("{device_id}", device_id)
+        data = await self.get(path, {"fromDate": stamp})
+        return as_list(data, "utilisations")
+
 
 # ---------------------------------------------------------------------------
 # Parsing heat intervals (Aalborg: SD/ED/En/Vol/TI/TO/MQ verified; other shapes still use the same key lists)
@@ -710,3 +725,42 @@ def parse_heat_items(
     if raw:
         out.interval_hours = statistics.median(r["hours"] for r in raw)
     return out
+
+
+def parse_heat_utilisations(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Parse ``HeatingUtilisationService`` daily records (AIT/AOT/AEOT/V)."""
+    by_day: dict[str, dict[str, Any]] = {}
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        start = _parse_dt(ci_get(item, *START_KEYS))
+        if start is None:
+            continue
+        end = _parse_dt(ci_get(item, *END_KEYS))
+        ref = start + (end - start) / 2 if (end and end > start) else start
+        day = ref.astimezone(_CPH_TZ).date().isoformat()
+        temp_forward = _temp(ci_get(item, "ait", "avgInletTemp", *FWD_KEYS))
+        temp_return = _temp(ci_get(item, "aot", "avgOutletTemp", *RET_KEYS))
+        temp_expected_return = _temp(
+            ci_get(
+                item,
+                "aeot",
+                "avgExpectedOutletTemp",
+                "expectedOutletTemperature",
+                "expectedReturnTemperature",
+            )
+        )
+        cooling = _temp(ci_get(item, "v", "utilisationValue", "cooling", "cd"))
+        if all(
+            v is None
+            for v in (temp_forward, temp_return, temp_expected_return, cooling)
+        ):
+            continue
+        by_day[day] = {
+            "date": day,
+            "temp_forward": temp_forward,
+            "temp_return": temp_return,
+            "temp_expected_return": temp_expected_return,
+            "cooling": cooling,
+        }
+    return [by_day[d] for d in sorted(by_day)]

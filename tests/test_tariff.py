@@ -3336,3 +3336,23 @@ def test_solrod_fjernvarme_confirmed_and_2026_tariff() -> None:
     assert s_26.price_dkk_per_kwh == 0.78641
     assert s_26.fixed_fee_dkk_per_m2_year == 41.7125
     assert s_26.suggested_fixed_fee_dkk_per_year == 229.98
+
+
+def test_hillerod_energy_weighting_and_confirmed_status_for_frb_and_randers() -> None:
+    from kmd_easy_energy.tariff import load_utilities
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    h_26 = resolve_tariff(_entry(data={"utility_id": "hillerod-forsyning"}), today=date(2026, 12, 1), utilities=utilities)
+    h_27 = resolve_tariff(_entry(data={"utility_id": "hillerod-forsyning"}), today=date(2027, 1, 15), utilities=utilities)
+    assert h_26.temp_weighting == "energy"
+    assert h_27.temp_weighting == "energy"
+
+    for default_uid in ("aalborg-forsyning", "kredslob"):
+        res = resolve_tariff(_entry(data={"utility_id": default_uid}), today=date(2026, 12, 1), utilities=utilities)
+        assert res.temp_weighting == "volume"
+
+    for uid in ("frederiksberg-forsyning", "verdo-randers"):
+        assert by_id[uid]["status"] == "confirmed"
+        assert by_id[uid]["tier"] == "confirmed"

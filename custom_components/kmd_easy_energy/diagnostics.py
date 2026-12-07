@@ -167,6 +167,8 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
                 "detected",
                 "intervals_last_fetch",
                 "stored_intervals",
+                "utilisations_days",
+                "utilisations_status",
                 "requests_last_sync",
             )
         }

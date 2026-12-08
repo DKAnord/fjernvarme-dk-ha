@@ -2,6 +2,14 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.8.2] - 2026-12-08
+
+### Tilføjet & Bekræftet
+- **Ans Kraftvarmeværk tilføjet og bekræftet live + 2026/2027-takster ([issue #129](https://github.com/DKAnord/fjernvarme-dk-ha/issues/129), tak til `@kbubandt`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`ans-kraftvarmevaerk`, `forsyningId: 8449FD1D-7122-4922-A78C-2D6FB9E39226`, `https://eforsyning.dk/ans/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026/27-takster inkl. moms (`1,1935 kr./kWh` / `1.193,50 kr./MWh`, trappeinddelt BBR-arealbidrag dokumenteret til indtastning i ⚙️ samt incitamentstarif efter Viborg-modellen `-1 %/°C` bonus / `+2 %/°C` tillæg via `Forv_Retur`).
+- **Ringsted Forsyning tilføjet og bekræftet live + 2026/2027-takster ([issue #131](https://github.com/DKAnord/fjernvarme-dk-ha/issues/131), tak til `@Jensen40`):** Tilføjet som dedikeret ✅ **Bekræftet** KMD Min Forsyning 2-værk (`ringsted-forsyning`, `plant=612&utility=0` / `utility 0612000`, `https://ringstedforsyning.dk/min-forsyning`, automatisk opgradering fra `custom` via både portal-URL og KMD `utility`-kode — nu **73** live-bekræftede værker og **94/94** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026- og 2027-takster inkl. moms (`0,57 kr./kWh` / `23,75 kr./m²/år` i 2026; `0,61875 kr./kWh` / `25,00 kr./m²/år` fra `2027-01-01`; årligt målerbidrag `658,83 kr./år`).
+- **Hornslet Fjernvarme A.m.b.a. genbekræftet på `v1.8.1` ([issue #130](https://github.com/DKAnord/fjernvarme-dk-ha/issues/130), tak til `@simonruds-sandcraft`):** Allerede aktiv og live-bekræftet som `hornslet-fjernvarme` med officielle 2026-takster (`0,94 kr./kWh`, `4,70 kr./m²/år`, `887,50 kr./år`).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.2`.
+
 ## [1.8.1] - 2026-12-07
 
 ### Tilføjet & Rettet

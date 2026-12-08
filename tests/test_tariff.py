@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 92
+    assert len(utilities) == 94
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 92
-    assert len({u["id"] for u in utilities}) == 92
+    assert len(with_tariffs) == len(utilities) == 94
+    assert len({u["id"] for u in utilities}) == 94
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 18, "eforsyning": 67, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {"kmd": 19, "eforsyning": 68, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3356,3 +3356,71 @@ def test_hillerod_energy_weighting_and_confirmed_status_for_frb_and_randers() ->
     for uid in ("frederiksberg-forsyning", "verdo-randers"):
         assert by_id[uid]["status"] == "confirmed"
         assert by_id[uid]["tier"] == "confirmed"
+
+
+def test_ans_kraftvarmevaerk_and_ringsted_forsyning_confirmed_tariffs_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    ans = by_id["ans-kraftvarmevaerk"]
+    assert ans["status"] == "confirmed"
+    assert ans["tier"] == "confirmed"
+    assert ans["eforsyning_supplier_id"] == "8449FD1D-7122-4922-A78C-2D6FB9E39226"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "8449fd1d-7122-4922-a78c-2d6fb9e39226"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/ans/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "ans-kraftvarmevaerk", custom_entry
+
+    a_26 = resolve_tariff(
+        _entry(data={"utility_id": "ans-kraftvarmevaerk"}),
+        today=date(2026, 12, 8),
+        utilities=utilities,
+    )
+    assert a_26.utility_id == "ans-kraftvarmevaerk"
+    assert a_26.price_dkk_per_kwh == 1.1935
+    assert a_26.motivation_bonus is True
+    assert a_26.motivation_bonus_pct_per_k == 1.0
+    assert a_26.motivation_penalty_pct_per_k == 2.0
+    assert a_26.motivation_max_pct == 25.0
+    assert a_26.fixed_fee_dkk_per_m2_year is None
+
+    ringsted = by_id["ringsted-forsyning"]
+    assert ringsted["status"] == "confirmed"
+    assert ringsted["tier"] == "confirmed"
+    assert ringsted["kmd_utility_code"] == "0612000"
+
+    for portal in (
+        "https://ringstedforsyning.dk/selvbetjening",
+        "https://minforsyning-2.kmd.dk/Login?plant=612&utility=0",
+        "https://easy-energy-identity.kmd.dk/Identity/Account/Sign/Login?ReturnUrl=%2Foidc%2Fauthorize%3Fclient_id%3D1DA5CFAF-F67F-4DA1-A1A6-513A7768F994%26utility%3D0612000%26login_type%3Dmf",
+    ):
+        matched = match_utility_for_entry(
+            {"utility_id": "custom", "portal_url": portal},
+            utilities,
+        )
+        assert matched is not None and matched["id"] == "ringsted-forsyning", portal
+
+    r_26 = resolve_tariff(
+        _entry(data={"utility_id": "ringsted-forsyning"}),
+        today=date(2026, 12, 8),
+        utilities=utilities,
+    )
+    assert r_26.utility_id == "ringsted-forsyning"
+    assert r_26.price_dkk_per_kwh == 0.57
+    assert r_26.fixed_fee_dkk_per_m2_year == 23.75
+    assert r_26.suggested_fixed_fee_dkk_per_year == 658.83
+
+    r_27 = resolve_tariff(
+        _entry(data={"utility_id": "ringsted-forsyning"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert r_27.utility_id == "ringsted-forsyning"
+    assert r_27.price_dkk_per_kwh == 0.61875
+    assert r_27.fixed_fee_dkk_per_m2_year == 25.0
+    assert r_27.suggested_fixed_fee_dkk_per_year == 658.83

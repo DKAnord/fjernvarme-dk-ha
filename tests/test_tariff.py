@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 94
+    assert len(utilities) == 96
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 94
-    assert len({u["id"] for u in utilities}) == 94
+    assert len(with_tariffs) == len(utilities) == 96
+    assert len({u["id"] for u in utilities}) == 96
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 19, "eforsyning": 68, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {"kmd": 19, "eforsyning": 70, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3424,3 +3424,72 @@ def test_ans_kraftvarmevaerk_and_ringsted_forsyning_confirmed_tariffs_and_custom
     assert r_27.price_dkk_per_kwh == 0.61875
     assert r_27.fixed_fee_dkk_per_m2_year == 25.0
     assert r_27.suggested_fixed_fee_dkk_per_year == 658.83
+
+
+def test_ghh_fjernvarme_and_stoholm_fjernvarme_confirmed_tariffs_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    ghh = by_id["ghh-fjernvarme"]
+    assert ghh["status"] == "confirmed"
+    assert ghh["tier"] == "confirmed"
+    assert ghh["eforsyning_supplier_id"] == "BFBF459F-C861-4535-91F2-32C0F3875928"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "bfbf459f-c861-4535-91f2-32c0f3875928"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/ghh/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "ghh-fjernvarme", custom_entry
+
+    for check_date in (date(2026, 12, 9), date(2027, 2, 1)):
+        g = resolve_tariff(
+            _entry(data={"utility_id": "ghh-fjernvarme"}),
+            today=check_date,
+            utilities=utilities,
+        )
+        assert g.utility_id == "ghh-fjernvarme"
+        assert g.price_dkk_per_kwh == 0.545
+        assert g.fixed_fee_dkk_per_m2_year == 35.0
+        assert g.suggested_fixed_fee_dkk_per_year == 2000.0
+        assert g.motivation_bonus is False
+        assert g.motivation_pct_per_k == 1.0
+        assert g.bonus_temp == 0.0
+        assert g.penalty_temp == 40.0
+
+    for fwd, exp_pen in ((50.0, 44.0), (70.0, 37.0), (74.0, 36.0)):
+        g_fwd = resolve_tariff(
+            _entry(data={"utility_id": "ghh-fjernvarme"}),
+            today=date(2026, 12, 9),
+            utilities=utilities,
+            forward_temp=fwd,
+        )
+        assert g_fwd.penalty_temp == exp_pen
+
+    stoholm = by_id["stoholm-fjernvarme"]
+    assert stoholm["status"] == "confirmed"
+    assert stoholm["tier"] == "confirmed"
+    assert stoholm["eforsyning_supplier_id"] == "841D27E7-73E6-4C14-8EB6-D7CC3B79733B"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "841d27e7-73e6-4c14-8eb6-d7cc3b79733b"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/stoholmfjernvarme/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "stoholm-fjernvarme", custom_entry
+
+    s_26 = resolve_tariff(
+        _entry(data={"utility_id": "stoholm-fjernvarme"}),
+        today=date(2026, 12, 9),
+        utilities=utilities,
+    )
+    assert s_26.utility_id == "stoholm-fjernvarme"
+    assert s_26.price_dkk_per_kwh == 0.65625
+    assert s_26.fixed_fee_dkk_per_m2_year == 18.75
+    assert s_26.suggested_fixed_fee_dkk_per_year == 1875.0
+    assert s_26.motivation_bonus is True
+    assert s_26.motivation_dkk_per_kwh_per_k == 0.005
+    assert s_26.bonus_temp == 33.0
+    assert s_26.penalty_temp == 33.0

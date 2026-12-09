@@ -2,6 +2,13 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.8.3] - 2026-12-09
+
+### Tilføjet & Bekræftet
+- **Genner, Hellevad og Hovslund Forenede Kraftvarmeværker a.m.b.a. (GHH Fjernvarme) tilføjet og bekræftet live + 2026/2027-takster ([issue #132](https://github.com/DKAnord/fjernvarme-dk-ha/issues/132), tak til `@praun`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`ghh-fjernvarme`, `forsyningId: BFBF459F-C861-4535-91F2-32C0F3875928`, `https://eforsyning.dk/ghh/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026/27-takster inkl. moms (`0,545 kr./kWh` / `545,00 kr./MWh`, BBR-effektbidrag `35,00 kr./m²/år`, abonnement `2.000,00 kr./år` og motivationstarif `+1 %/°C` kun tillæg over fremløbsafhængigt returtemperatur-loft `50–74 °C → 44–36 °C`).
+- **Stoholm Fjernvarme A.m.b.A. tilføjet og bekræftet live + 2026-takster ([issue #133](https://github.com/DKAnord/fjernvarme-dk-ha/issues/133), tak til `@silasolausenolausen`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`stoholm-fjernvarme`, `forsyningId: 841D27E7-73E6-4C14-8EB6-D7CC3B79733B`, `https://eforsyning.dk/stoholmfjernvarme/`, automatisk opgradering fra `eforsyning-custom` — nu **75** live-bekræftede værker og **96/96** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026-takster inkl. moms (`0,65625 kr./kWh` / `656,25 kr./MWh`, fast afgift `18,75 kr./m²/år`, abonnement `1.875,00 kr./år` og motivationstarif `±5,00 kr./MWh/°C` = `±0,005 kr./kWh/°C` ift. `33 °C` årsgennemsnitlig returtemperatur).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.3`.
+
 ## [1.8.2] - 2026-12-08
 
 ### Tilføjet & Bekræftet

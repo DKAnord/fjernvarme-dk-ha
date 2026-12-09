@@ -566,7 +566,7 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert fh["tier"] == "confirmed"
 
     eforsyning = {u["id"] for u in data["utilities"] if u.get("backend") == "eforsyning"}
-    assert len(eforsyning) == 68
+    assert len(eforsyning) == 70
     assert "hoje-taastrup-fjernvarme" not in by_id
     assert eforsyning >= {
         "soroe-fjernvarme",
@@ -602,6 +602,8 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
         "hinnerup-fjernvarme",
         "logten-skodstrup-fjernvarmevaerk",
         "ans-kraftvarmevaerk",
+        "ghh-fjernvarme",
+        "stoholm-fjernvarme",
         "gladsaxe-fjernvarme",
         "aalestrup-norager-energi",
         "greve-fjernvarme",
@@ -834,6 +836,16 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert ans["tier"] == "confirmed"
     assert ans["eforsyning_supplier_id"] == "8449FD1D-7122-4922-A78C-2D6FB9E39226"
     assert ans["portal_url"] == "https://eforsyning.dk/ans/"
+    ghh = by_id["ghh-fjernvarme"]
+    assert ghh["status"] == "confirmed"
+    assert ghh["tier"] == "confirmed"
+    assert ghh["eforsyning_supplier_id"] == "BFBF459F-C861-4535-91F2-32C0F3875928"
+    assert ghh["portal_url"] == "https://eforsyning.dk/ghh/"
+    stoholm = by_id["stoholm-fjernvarme"]
+    assert stoholm["status"] == "confirmed"
+    assert stoholm["tier"] == "confirmed"
+    assert stoholm["eforsyning_supplier_id"] == "841D27E7-73E6-4C14-8EB6-D7CC3B79733B"
+    assert stoholm["portal_url"] == "https://eforsyning.dk/stoholmfjernvarme/"
     gladsaxe = by_id["gladsaxe-fjernvarme"]
     assert gladsaxe["status"] == "confirmed"
     assert gladsaxe["tier"] == "confirmed"

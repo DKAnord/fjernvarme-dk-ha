@@ -23,7 +23,7 @@ def test_card_uses_event_and_service() -> None:
     assert "start_mitid_sync" not in js
     assert "mitid_otp_code" not in js
     assert "mitid_qr_svg" not in js
-    assert 'VER = "1.8.2"' in js
+    assert 'VER = "1.8.3"' in js
     assert "data-kmd-card-version" in js
     # Must not guess button.<utility_id>_sync as the only path
     assert "button.${activeUtilId" not in js
@@ -149,6 +149,8 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "glostrup-forsyning", name: "Glostrup Forsyning", city: "Glostrup", url: "https://glostrupforsyning.dk/selvbetjening/min-forsyning", status: "confirmed"' in js
     assert 'id: "ringsted-forsyning", name: "Ringsted Forsyning", city: "Ringsted", url: "https://ringstedforsyning.dk/min-forsyning", status: "confirmed"' in js
     assert 'id: "ans-kraftvarmevaerk", name: "Ans Kraftvarmeværk", city: "Ans By", url: "https://eforsyning.dk/ans/", status: "confirmed", backend: "eforsyning"' in js
+    assert 'id: "ghh-fjernvarme", name: "Genner, Hellevad og Hovslund Forenede Kraftvarmeværker a.m.b.a.", city: "Hellevad / Rødekro", url: "https://eforsyning.dk/ghh/", status: "confirmed", backend: "eforsyning"' in js
+    assert 'id: "stoholm-fjernvarme", name: "Stoholm Fjernvarme A.m.b.A.", city: "Stoholm", url: "https://eforsyning.dk/stoholmfjernvarme/", status: "confirmed", backend: "eforsyning"' in js
     assert 'id: "vejle-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "hinnerup-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
     assert 'id: "logten-skodstrup-fjernvarmevaerk"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js

@@ -2458,6 +2458,31 @@
       ]
     },
     {
+      "id": "skorping-varmevaerk",
+      "name": "Skørping Varmeværk a.m.b.a.",
+      "city": "Skørping",
+      "portal_url": "https://eforsyning.dk/skoerpingvarmevaerk/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "D6A03A64-647E-4544-9C1E-1EAE601CDF33",
+      "latitude": 56.836,
+      "longitude": 9.892,
+      "notes": "E|Forsyning (bekræftet live via issue #134 af @bk147 på v1.8.2 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/skoerping/) bekræftet live via eforsyning.dk/skoerpingvarmevaerk/; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblad 2026 (01.01–31.12.2026, inkl. moms): acontopris 750,00 kr./MWh (0,75 kr./kWh), trindelt fast BBR-arealbidrag (30 kr./m² for 0–100 m², 25 kr./m² for 100–400 m², 20 kr./m² for 400–4.000 m², 15 kr./m² over 4.000 m²) og målerabonnement 950,00 kr./år (1,5–2,5 m³/h). Ingen motivationstarif i 2026 (øveår); ny fremløbsafhængig motivationstarif (±1 %/°C uden for neutralzone, maks. ±25 %) træder i kraft 01.01.2027.",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.75,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_year": 950.0,
+          "source": "https://skoerpingvarmevaerk.dk/p/Sk%C3%B8rping%20Varmev%C3%A6rk/Filer/Priser/26-Takstblad-L%C3%B8bende-Betalinger.pdf",
+          "source_note": "Takstblad 2026 (Skørping Varmeværk A.M.B.A., 01.01–31.12.2026, inkl. moms): Forbrugsbidrag (acontopris) 750,00 kr./MWh (0,75 kr./kWh). Trindelt fast BBR-arealbidrag (ikke flad m²-sats — indtast samlet fast bidrag i ⚙️ hvis ønsket): 0–100 m² = 30,00 kr./m²/år, 100–400 m² = 25,00 kr./m²/år, 400–4.000 m² = 20,00 kr./m²/år, over 4.000 m² = 15,00 kr./m²/år. Abonnementsbidrag: 950,00 kr./år for måler 1,5–2,5 m³/h (2.200 kr./år ved 3,0–6,0 m³/h; 3.000 kr./år ved 7,0–15,0 m³/h). Ingen motivationstarif i 2026 (prøveberegning i E|Forsyning); fremløbsafhængig motivationstarif (±1 %/°C uden for 5 °C neutralzone, maks. ±25 %, 58–78 °C fremløb) indføres pr. 01.01.2027 (https://skoerpingvarmevaerk.dk/oekonomi/motivationstarif/saadan-beregnes-motivationstariffen)."
+        }
+      ]
+    },
+    {
       "id": "aalestrup-norager-energi",
       "name": "Aalestrup-Nørager Energi a.m.b.a.",
       "city": "Aalestrup / Nørager",

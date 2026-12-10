@@ -2,6 +2,12 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.8.4] - 2026-12-10
+
+### Tilføjet & Bekræftet
+- **Skørping Varmeværk a.m.b.a. tilføjet og bekræftet live + 2026-takster ([issue #134](https://github.com/DKAnord/fjernvarme-dk-ha/issues/134), tak til `@bk147`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`skorping-varmevaerk`, `forsyningId: D6A03A64-647E-4544-9C1E-1EAE601CDF33`, `https://eforsyning.dk/skoerpingvarmevaerk/`, automatisk opgradering fra `eforsyning-custom` — nu **76** live-bekræftede værker og **97/97** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026-takster inkl. moms (`0,75 kr./kWh` / `750,00 kr./MWh`, målerabonnement `950,00 kr./år` for 1,5–2,5 m³/h, trindelt BBR-arealbidrag `30/25/20/15 kr./m²/år` dokumenteret til valgfrit fast bidrag i ⚙️; 2026 er øveår uden motivationstarif før 2027-ordningen).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.4`.
+
 ## [1.8.3] - 2026-12-09
 
 ### Tilføjet & Bekræftet

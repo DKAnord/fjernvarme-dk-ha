@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 96
+    assert len(utilities) == 97
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 96
-    assert len({u["id"] for u in utilities}) == 96
+    assert len(with_tariffs) == len(utilities) == 97
+    assert len({u["id"] for u in utilities}) == 97
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 19, "eforsyning": 70, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {"kmd": 19, "eforsyning": 71, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3493,3 +3493,34 @@ def test_ghh_fjernvarme_and_stoholm_fjernvarme_confirmed_tariffs_and_custom_matc
     assert s_26.motivation_dkk_per_kwh_per_k == 0.005
     assert s_26.bonus_temp == 33.0
     assert s_26.penalty_temp == 33.0
+
+
+def test_skorping_varmevaerk_confirmed_tariff_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    skorping = by_id["skorping-varmevaerk"]
+    assert skorping["status"] == "confirmed"
+    assert skorping["tier"] == "confirmed"
+    assert skorping["eforsyning_supplier_id"] == "D6A03A64-647E-4544-9C1E-1EAE601CDF33"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "d6a03a64-647e-4544-9c1e-1eae601cdf33"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/skoerpingvarmevaerk/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "skorping-varmevaerk", custom_entry
+
+    sk_26 = resolve_tariff(
+        _entry(data={"utility_id": "skorping-varmevaerk"}),
+        today=date(2026, 12, 10),
+        utilities=utilities,
+    )
+    assert sk_26.utility_id == "skorping-varmevaerk"
+    assert sk_26.price_dkk_per_kwh == 0.75
+    assert sk_26.fixed_fee_dkk_per_m2_year is None
+    assert sk_26.suggested_fixed_fee_dkk_per_year == 950.0
+    assert sk_26.motivation_pct_per_k is None
+    assert sk_26.motivation_dkk_per_kwh_per_k is None

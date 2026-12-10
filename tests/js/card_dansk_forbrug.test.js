@@ -292,7 +292,7 @@ async function run() {
   await flush();
 
   const html3 = card3.shadowRoot.innerHTML;
-  assert.strictEqual(card3._attrs["data-kmd-card-version"], "1.8.3", "sets version attribute");
+  assert.strictEqual(card3._attrs["data-kmd-card-version"], "1.8.4", "sets version attribute");
   assert.strictEqual(wsCalls.length, 2, "issues hour and day WS queries");
   const hourCall = wsCalls.find((c) => c.period === "hour");
   assert.deepStrictEqual(hourCall.units, { energy: "kWh" }, "requests energy statistics normalized to kWh (#88)");

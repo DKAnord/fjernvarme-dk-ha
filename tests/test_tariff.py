@@ -3524,3 +3524,45 @@ def test_skorping_varmevaerk_confirmed_tariff_and_custom_matching() -> None:
     assert sk_26.suggested_fixed_fee_dkk_per_year == 950.0
     assert sk_26.motivation_pct_per_k is None
     assert sk_26.motivation_dkk_per_kwh_per_k is None
+
+
+def test_naestved_fjernvarme_confirmed_2026_2027_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    naestved = by_id["naestved-fjernvarme"]
+    assert naestved["status"] == "confirmed"
+    assert naestved["tier"] == "confirmed"
+    assert naestved["eforsyning_supplier_id"] == "EB786180-789E-47E4-B19B-3281E87109F5"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "eb786180-789e-47e4-b19b-3281e87109f5"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/naestvedfjernvarme/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "naestved-fjernvarme", custom_entry
+
+    n_26 = resolve_tariff(
+        _entry(data={"utility_id": "naestved-fjernvarme"}),
+        today=date(2026, 12, 11),
+        utilities=utilities,
+    )
+    assert n_26.utility_id == "naestved-fjernvarme"
+    assert n_26.price_dkk_per_kwh == 0.69938
+    assert n_26.fixed_fee_dkk_per_m2_year == 27.25
+    assert n_26.suggested_fixed_fee_dkk_per_year == 543.75
+    assert n_26.motivation_pct_per_k == 1.0
+    assert n_26.bonus_temp == 30.0
+    assert n_26.penalty_temp == 45.0
+
+    n_27 = resolve_tariff(
+        _entry(data={"utility_id": "naestved-fjernvarme"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert n_27.utility_id == "naestved-fjernvarme"
+    assert n_27.price_dkk_per_kwh == 0.78713
+    assert n_27.fixed_fee_dkk_per_m2_year == 27.25
+    assert n_27.suggested_fixed_fee_dkk_per_year == 543.75

@@ -2,6 +2,12 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.8.5] - 2026-12-11
+
+### Bekræftet live
+- **Næstved Fjernvarme bekræftet live ([issue #135](https://github.com/DKAnord/fjernvarme-dk-ha/issues/135), tak til `@KristofferEriksenPrivate`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`naestved-fjernvarme`, `forsyningId: EB786180-789E-47E4-B19B-3281E87109F5`, `https://eforsyning.dk/naestvedfjernvarme/`, verificeret live på `v1.8.4` med `kWh`, `m³` og `°C` — nu **77** live-bekræftede værker og **97/97** forudfyldte værker med officielle 2026/2027-takster). Officielle 2026/2027-takster inkl. moms er allerede indbygget (`0,69938 kr./kWh` i 2026 / `0,78713 kr./kWh` fra `2027-01-01`, fast bidrag `27,25 kr./m²/år`, abonnement `543,75 kr./år`, motivationstarif `±1,0 %/°C` under `30 °C` / over `45 °C`).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.5`.
+
 ## [1.8.4] - 2026-12-10
 
 ### Tilføjet & Bekræftet

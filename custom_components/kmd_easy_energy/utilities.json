@@ -3073,14 +3073,14 @@
       "name": "Næstved Fjernvarme",
       "city": "Næstved",
       "portal_url": "https://eforsyning.dk/naestvedfjernvarme/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "Forbrugernummer + webpinkode",
       "backend": "eforsyning",
       "eforsyning_supplier_id": "EB786180-789E-47E4-B19B-3281E87109F5",
       "latitude": 55.23,
       "longitude": 11.761,
-      "notes": "E|Forsyning (afventer 1. test). forsyningid og AppServerUri bekræftet live via GetVaerkSettings. Login med forbrugernummer + webpinkode.",
+      "notes": "E|Forsyning (bekræftet live via issue #135 af @KristofferEriksenPrivate på v1.8.4 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri bekræftet live via GetVaerkSettings. Login med forbrugernummer + webpinkode eller e-mail + adgangskode.",
       "tariffs": [
         {
           "year": 2026,

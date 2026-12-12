@@ -6,11 +6,18 @@ import asyncio
 import logging
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
-from kmd_easy_energy.const import CARD_JS_FILENAME, CARD_RESOURCE_PATH, LEGACY_CARD_RESOURCE_PATH
-from kmd_easy_energy import frontend_card
+import kmd_easy_energy as integration_init
+from kmd_easy_energy import async_remove_entry, frontend_card
+from kmd_easy_energy.const import (
+    CARD_JS_FILENAME,
+    CARD_RESOURCE_PATH,
+    DOMAIN,
+    LEGACY_CARD_RESOURCE_PATH,
+)
 from kmd_easy_energy.frontend_card import (
     async_ensure_lovelace_card_resource,
     async_register_frontend_card_static_path,
@@ -295,3 +302,98 @@ def test_remove_resource_yaml_mode_warns(caplog: pytest.LogCaptureFixture) -> No
     with caplog.at_level(logging.WARNING):
         asyncio.run(async_remove_lovelace_card_resource(hass))
     assert "Remove the card resource" in caplog.text
+
+
+def test_remove_resource_yaml_mode_silent_when_no_match(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from homeassistant.components.lovelace import LOVELACE_DATA
+
+    yaml_other = SimpleNamespace(
+        async_items=lambda: [{"url": "/local/js/other-card.js", "type": "module"}]
+    )
+    hass = SimpleNamespace(data={LOVELACE_DATA: SimpleNamespace(resources=yaml_other)})
+    with caplog.at_level(logging.WARNING, logger="kmd_easy_energy.frontend_card"):
+        asyncio.run(async_remove_lovelace_card_resource(hass))
+    assert not caplog.records
+
+
+def test_remove_resource_handles_delete_error_gracefully(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from homeassistant.components.lovelace import LOVELACE_DATA
+
+    _patch_storage_class(monkeypatch)
+    store = _FakeStorage(
+        [
+            {"id": "bad", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.5"},
+            {"id": "good", "type": "module", "url": "/local/js/kmd-easy-energy-card.js?v=0.2.0"},
+        ]
+    )
+    orig_delete = store.async_delete_item
+
+    async def flaky_delete(item_id: str) -> None:
+        if item_id == "bad":
+            raise RuntimeError("boom")
+        await orig_delete(item_id)
+
+    store.async_delete_item = flaky_delete  # type: ignore[method-assign]
+    hass = SimpleNamespace(data={LOVELACE_DATA: SimpleNamespace(resources=store)})
+    with caplog.at_level(logging.WARNING, logger="kmd_easy_energy.frontend_card"):
+        asyncio.run(async_remove_lovelace_card_resource(hass))
+    assert store.deleted == ["good"]
+    assert any("Could not remove card resource" in rec.message for rec in caplog.records)
+
+
+def test_async_remove_entry_removes_resource_only_when_last_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from homeassistant.components.lovelace import LOVELACE_DATA
+
+    _patch_storage_class(monkeypatch)
+    fake_store = SimpleNamespace(async_remove=AsyncMock())
+    monkeypatch.setattr(integration_init, "store_for", lambda hass, entry_id: fake_store)
+    monkeypatch.setattr(integration_init, "legacy_www_cache_paths", lambda hass, uid: [])
+
+    async def fake_executor(func, *args):
+        return func(*args)
+
+    entry_1 = SimpleNamespace(entry_id="entry-1", data={"utility_id": "kredslob"})
+    entry_2 = SimpleNamespace(entry_id="entry-2", data={"utility_id": "verdo-herning"})
+
+    # Case 1: Another entry remains -> resource stays intact
+    store = _FakeStorage(
+        [{"id": "res-1", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.5"}]
+    )
+    hass = SimpleNamespace(
+        data={LOVELACE_DATA: SimpleNamespace(resources=store)},
+        async_add_executor_job=fake_executor,
+        config_entries=SimpleNamespace(
+            async_entries=lambda domain: [entry_1, entry_2] if domain == DOMAIN else []
+        ),
+    )
+    asyncio.run(async_remove_entry(hass, entry_1))
+    assert fake_store.async_remove.await_count == 1
+    assert store.deleted == []
+    assert len(store.items) == 1
+
+    # Case 2: Last entry already popped by HA core (async_entries returns []) -> resource deleted
+    hass.config_entries = SimpleNamespace(async_entries=lambda domain: [])
+    asyncio.run(async_remove_entry(hass, entry_2))
+    assert fake_store.async_remove.await_count == 2
+    assert store.deleted == ["res-1"]
+    assert store.items == []
+
+    # Case 3: async_entries still contains only the entry being removed -> resource deleted
+    store_3 = _FakeStorage(
+        [{"id": "res-3", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.5"}]
+    )
+    hass.data = {LOVELACE_DATA: SimpleNamespace(resources=store_3)}
+    hass.config_entries = SimpleNamespace(
+        async_entries=lambda domain: [entry_2] if domain == DOMAIN else []
+    )
+    asyncio.run(async_remove_entry(hass, entry_2))
+    assert fake_store.async_remove.await_count == 3
+    assert store_3.deleted == ["res-3"]
+    assert store_3.items == []

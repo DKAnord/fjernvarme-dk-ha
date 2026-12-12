@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet
+- **Fjern Lovelace-kortressource ved afinstallation ([issue #137](https://github.com/DKAnord/fjernvarme-dk-ha/issues/137), [PR #138](https://github.com/DKAnord/fjernvarme-dk-ha/pull/138), tak til `@mm98`):** Når den sidste config entry for integrationen slettes, fjerner `async_remove_entry` nu automatisk integrationens storage-mode Lovelace-ressource (`/kmd_easy_energy/kmd-easy-energy-card.js` og evt. ældre `/local/js/`-opslag), så dashboards ikke efterlades med 404-kald; i YAML-tilstand logges en advarsel om manuel fjernelse.
+
 ## [1.8.5] - 2026-12-11
 
 ### Bekræftet live

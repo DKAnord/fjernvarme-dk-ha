@@ -164,7 +164,8 @@ async def async_remove_lovelace_card_resource(hass: HomeAssistant) -> None:
     except ImportError:
         return
 
-    lovelace = hass.data.get(LOVELACE_DATA)
+    hass_data = getattr(hass, "data", None)
+    lovelace = hass_data.get(LOVELACE_DATA) if isinstance(hass_data, dict) else None
     resources = getattr(lovelace, "resources", None)
     if resources is None:
         return
@@ -180,7 +181,11 @@ async def async_remove_lovelace_card_resource(hass: HomeAssistant) -> None:
             )
         return
 
-    await resources.async_get_info()
+    try:
+        await resources.async_get_info()
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Could not load Lovelace resources during cleanup: %s", err)
+        return
     for item in list(resources.async_items() or []):
         url = str(item.get("url") or "")
         item_id = str(item.get("id") or "")

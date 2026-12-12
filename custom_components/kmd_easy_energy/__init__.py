@@ -522,8 +522,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     paths = legacy_www_cache_paths(hass, entry.data.get(CONF_UTILITY_ID))
     await hass.async_add_executor_job(delete_legacy_www_cache, paths)
     # The card resource is shared by all entries; only the last one takes it.
-    if not any(
-        other.entry_id != entry.entry_id
-        for other in hass.config_entries.async_entries(DOMAIN)
-    ):
+    config_entries = getattr(hass, "config_entries", None)
+    entries = config_entries.async_entries(DOMAIN) if config_entries is not None else ()
+    if not any(getattr(other, "entry_id", None) != entry.entry_id for other in entries):
         await async_remove_lovelace_card_resource(hass)

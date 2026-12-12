@@ -48,6 +48,7 @@ from .coordinator import KMDEasyEnergyCoordinator
 from .frontend_card import (
     async_ensure_lovelace_card_resource,
     async_register_frontend_card_static_path,
+    async_remove_lovelace_card_resource,
     integration_version,
 )
 from .outdoor_temp import migrate_location
@@ -515,8 +516,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Clean private storage and leftover public www/ cache files."""
+    """Clean private storage, leftover public www/ cache files and the card resource."""
     store = store_for(hass, entry.entry_id)
     await store.async_remove()
     paths = legacy_www_cache_paths(hass, entry.data.get(CONF_UTILITY_ID))
     await hass.async_add_executor_job(delete_legacy_www_cache, paths)
+    # The card resource is shared by all entries; only the last one takes it.
+    if not any(
+        other.entry_id != entry.entry_id
+        for other in hass.config_entries.async_entries(DOMAIN)
+    ):
+        await async_remove_lovelace_card_resource(hass)

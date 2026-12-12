@@ -148,3 +148,46 @@ async def async_ensure_lovelace_card_resource(
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Could not remove duplicate card resource %s: %s", item.get("url"), err)
     return target
+
+
+async def async_remove_lovelace_card_resource(hass: HomeAssistant) -> None:
+    """Remove the card resource created by ``async_ensure_lovelace_card_resource``.
+
+    Called when the last config entry is removed. Once the integration is gone,
+    nothing serves the static path any more, so a resource left behind makes
+    every frontend load request a file that answers 404.
+    YAML mode cannot be changed here; a warning tells the user to remove it.
+    """
+    try:
+        from homeassistant.components.lovelace import LOVELACE_DATA
+        from homeassistant.components.lovelace.resources import ResourceStorageCollection
+    except ImportError:
+        return
+
+    lovelace = hass.data.get(LOVELACE_DATA)
+    resources = getattr(lovelace, "resources", None)
+    if resources is None:
+        return
+
+    if not isinstance(resources, ResourceStorageCollection):
+        urls = [str(item.get("url") or "") for item in (resources.async_items() or [])]
+        ours = [url for url in urls if is_our_card_resource_url(url)]
+        if ours:
+            _LOGGER.warning(
+                "Lovelace is in YAML mode. Remove the card resource %s by hand; "
+                "it is no longer served now that the integration is removed.",
+                ", ".join(ours),
+            )
+        return
+
+    await resources.async_get_info()
+    for item in list(resources.async_items() or []):
+        url = str(item.get("url") or "")
+        item_id = str(item.get("id") or "")
+        if not item_id or not is_our_card_resource_url(url):
+            continue
+        try:
+            await resources.async_delete_item(item_id)
+            _LOGGER.info("Removed Lovelace card resource %s", url)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not remove card resource %s: %s", url, err)

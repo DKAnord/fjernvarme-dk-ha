@@ -14,6 +14,7 @@ from kmd_easy_energy import frontend_card
 from kmd_easy_energy.frontend_card import (
     async_ensure_lovelace_card_resource,
     async_register_frontend_card_static_path,
+    async_remove_lovelace_card_resource,
     card_resource_url,
     integration_version,
     is_our_card_resource_url,
@@ -259,3 +260,38 @@ def test_register_frontend_card_static_path_is_idempotent() -> None:
 
     hass_no_http = SimpleNamespace(data={})
     assert asyncio.run(async_register_frontend_card_static_path(hass_no_http)) is False
+
+
+def test_remove_resource_skips_when_lovelace_missing() -> None:
+    hass = SimpleNamespace(data={})
+    asyncio.run(async_remove_lovelace_card_resource(hass))
+
+
+def test_remove_resource_deletes_ours_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    from homeassistant.components.lovelace import LOVELACE_DATA
+
+    _patch_storage_class(monkeypatch)
+    store = _FakeStorage(
+        [
+            {"id": "a", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.5"},
+            {"id": "b", "type": "module", "url": "/hacsfiles/other-card/other-card.js"},
+            {"id": "c", "type": "module", "url": "/local/js/kmd-easy-energy-card.js?v=0.2.0"},
+        ]
+    )
+    hass = SimpleNamespace(data={LOVELACE_DATA: SimpleNamespace(resources=store)})
+    asyncio.run(async_remove_lovelace_card_resource(hass))
+    assert store.deleted == ["a", "c"]
+    assert [item["id"] for item in store.items] == ["b"]
+
+
+def test_remove_resource_yaml_mode_warns(caplog: pytest.LogCaptureFixture) -> None:
+    from homeassistant.components.lovelace import LOVELACE_DATA
+
+    class _Yaml:
+        def async_items(self) -> list[dict]:
+            return [{"url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.5"}]
+
+    hass = SimpleNamespace(data={LOVELACE_DATA: SimpleNamespace(resources=_Yaml())})
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(async_remove_lovelace_card_resource(hass))
+    assert "Remove the card resource" in caplog.text

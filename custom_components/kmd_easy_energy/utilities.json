@@ -144,7 +144,7 @@
       "backend": "kmd",
       "latitude": 56.492,
       "longitude": 8.594,
-      "notes": "KMD Min Forsyning 2 (OIDC discovery bekræftet live mod mf 0460000). Bekræftet live via issue #121 af @kraen med lokalt MitID (Pure-HA SRP + OIDC PKCE) og kWh/m³-måling (direct_temp_unit: false).",
+      "notes": "KMD Min Forsyning 2 (OIDC discovery bekræftet live mod mf 0460000). Bekræftet live via issues #121 (@kraen) og #139 (@Frozengato) med lokalt MitID (Pure-HA SRP + OIDC PKCE) og kWh/m³-måling (direct_temp_unit: false).",
       "tariffs": [
         {
           "year": 2026,
@@ -1995,7 +1995,7 @@
       "eforsyning_supplier_id": "70972368-A45E-4D20-B24F-06FD41B22863",
       "latitude": 55.477,
       "longitude": 9.14,
-      "notes": "E|Forsyning (bekræftet live via issue #93 af @jolesen92 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/vejen/) bekræftet live via GetVaerkSettings; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblad 2026 (gældende fra 01.01.2026, inkl. moms): forbrugsbidrag 675,00 kr./MWh (0,675 kr./kWh; Skodborgtillæg +200,00 kr./MWh = 0,875 kr./kWh i 30 år for nye kunder i Skodborg kan overstyres under ⚙️), effektbidrag privat 15,00 kr./m²/år og måleromkostninger 625,00 kr./måler/år. Returtemperaturbidrag: ±1,5 %/°C af forbrugsbidraget ift. fremløbsafhængigt 7,5 °C neutralbånd (f.eks. 30,9–38,4 °C ved 65 °C fremløb; bruger automatisk Forv_Retur fra E|Forsyning når tilgængelig).",
+      "notes": "E|Forsyning (bekræftet live via issues #93 (@jolesen92) og #136 (@mm98) — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/vejen/) bekræftet live via GetVaerkSettings; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblad 2026 (gældende fra 01.01.2026, inkl. moms): forbrugsbidrag 675,00 kr./MWh (0,675 kr./kWh; Skodborgtillæg +200,00 kr./MWh = 0,875 kr./kWh i 30 år for nye kunder i Skodborg kan overstyres under ⚙️), effektbidrag privat 15,00 kr./m²/år og måleromkostninger 625,00 kr./måler/år. Returtemperaturbidrag: ±1,5 %/°C af forbrugsbidraget ift. fremløbsafhængigt 7,5 °C neutralbånd (f.eks. 30,9–38,4 °C ved 65 °C fremløb; bruger automatisk Forv_Retur fra E|Forsyning når tilgængelig).",
       "tariffs": [
         {
           "year": 2026,

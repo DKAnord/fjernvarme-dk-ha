@@ -2,10 +2,15 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.8.6] - 2026-12-12
 
 ### Rettet
 - **Fjern Lovelace-kortressource ved afinstallation ([issue #137](https://github.com/DKAnord/fjernvarme-dk-ha/issues/137), [PR #138](https://github.com/DKAnord/fjernvarme-dk-ha/pull/138), tak til `@mm98`):** Når den sidste config entry for integrationen slettes, fjerner `async_remove_entry` nu automatisk integrationens storage-mode Lovelace-ressource (`/kmd_easy_energy/kmd-easy-energy-card.js` og evt. ældre `/local/js/`-opslag), så dashboards ikke efterlades med 404-kald; i YAML-tilstand logges en advarsel om manuel fjernelse.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.6`.
+
+### Genbekræftet live
+- **Varmega a.m.b.a. genbekræftet på `v1.8.5` ([issue #136](https://github.com/DKAnord/fjernvarme-dk-ha/issues/136), tak til `@mm98`):** Allerede aktiv og live-bekræftet som E|Forsyning-værk (`varmega`, `https://eforsyning.dk/varmega/`, `kWh`/`m³`/`°C`) med officielle 2026-takster (`0,675 kr./kWh`, `15,00 kr./m²/år`, `625,00 kr./år`).
+- **Struer Energi genbekræftet på `v1.8.5` ([issue #139](https://github.com/DKAnord/fjernvarme-dk-ha/issues/139), tak til `@Frozengato`):** Allerede aktiv og live-bekræftet som KMD Min Forsyning 2-værk (`struer-energi`, `https://struerenergi.dk/selvbetjening/`, lokalt MitID) med officielle 2026-takster (`0,725 kr./kWh`, `10,25 kr./m²/år`, `975,00 kr./år`).
 
 ## [1.8.5] - 2026-12-11
 

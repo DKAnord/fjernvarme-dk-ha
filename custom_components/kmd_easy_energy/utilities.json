@@ -3801,7 +3801,7 @@
       "backend": "wattson",
       "latitude": 57.048,
       "longitude": 9.921,
-      "notes": "Watts On. Verificeret live i v0.3.2 (PR #9): heating/api/v1/devices/{device_id}/consumption/recent?newerThan=, felter En (kWh), Vol (m³) og TI/TO. Login med Watts On-konto; par først varmemåleren i appen (kundenummer + selvvalgt måleradgangskode fra Mit Aalborg Forsyning).",
+      "notes": "Watts On. Verificeret live i v0.3.2 (PR #9): heating/api/v1/devices/{device_id}/consumption/recent?newerThan= samt HeatingUtilisationService /utilisations (AIT/AOT/AEOT). Login med Watts On-konto; par først varmemåleren i appen (kundenummer + selvvalgt måleradgangskode fra Mit Aalborg Forsyning). Varmeudnyttelsestakst (Tillæg til Bilag 2): ±2 %/°C ift. fremløbsafhængig forventet returtemperatur (53–84 °C → 39–30 °C).",
       "tariffs": [
         {
           "year": 2026,
@@ -3809,10 +3809,179 @@
           "price_dkk_per_kwh": 0.95625,
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 14.0,
+          "fixed_fee_dkk_per_year": 1220.0,
           "motivation_pct_per_k": 2.0,
+          "motivation_bonus": true,
+          "expected_return_by_forward_temp": [
+            [
+              53.0,
+              39.0
+            ],
+            [
+              56.0,
+              39.0
+            ],
+            [
+              57.0,
+              38.0
+            ],
+            [
+              60.0,
+              38.0
+            ],
+            [
+              61.0,
+              37.0
+            ],
+            [
+              64.0,
+              37.0
+            ],
+            [
+              65.0,
+              36.0
+            ],
+            [
+              68.0,
+              36.0
+            ],
+            [
+              69.0,
+              35.0
+            ],
+            [
+              72.0,
+              35.0
+            ],
+            [
+              73.0,
+              34.0
+            ],
+            [
+              75.0,
+              34.0
+            ],
+            [
+              76.0,
+              33.0
+            ],
+            [
+              78.0,
+              33.0
+            ],
+            [
+              79.0,
+              32.0
+            ],
+            [
+              80.0,
+              32.0
+            ],
+            [
+              81.0,
+              31.0
+            ],
+            [
+              83.0,
+              31.0
+            ],
+            [
+              84.0,
+              30.0
+            ]
+          ],
           "source": "https://aalborgforsyning.dk/media/ehpkujbv/takster_varme_erhverv_052026.pdf",
-          "source_note": "Gældende fra 2026-01-01 (Aalborg Varme A/S, takstblad opdateret 28-05-2026). Energi: 0,765 kr./kWh ekskl. moms / 0,95625 kr./kWh inkl. moms. Fast effektbidrag: 11,20 kr./m²/år ekskl. moms / 14,00 kr./m²/år inkl. moms (0,1 kW = 1 m²; særskilt kraftvarmetillæg i bl.a. Sulsted og Ellidshøj/Ferslev). Målerabonnement: 488,00 ekskl. / 610,00 kr./år inkl. moms (<= 50 m²) og 976,00 ekskl. / 1.220,00 kr./år inkl. moms (> 50 m²). Varmeudnyttelsestakst: ±2 %/°C ved afvigelse fra fremløbsafhængig forventet returtemperatur.",
-          "fixed_fee_dkk_per_year": 1220.0
+          "source_note": "Gældende fra 2026-01-01 (Aalborg Varme A/S, takstblad opdateret 28-05-2026 + Tillæg til Bilag 2 Varmeudnyttelsestakst). Energi: 0,765 kr./kWh ekskl. moms / 0,95625 kr./kWh inkl. moms. Fast effektbidrag: 11,20 kr./m²/år ekskl. moms / 14,00 kr./m²/år inkl. moms (0,1 kW = 1 m²; særskilt kraftvarmetillæg i bl.a. Sulsted og Ellidshøj/Ferslev). Målerabonnement: 488,00 ekskl. / 610,00 kr./år inkl. moms (<= 50 m²) og 976,00 ekskl. / 1.220,00 kr./år inkl. moms (> 50 m²). Varmeudnyttelsestakst: ±2 %/°C ved afvigelse fra fremløbsafhængig forventet returtemperatur (53–56 °C → 39 °C, 57–60 °C → 38 °C, 61–64 °C → 37 °C, 65–68 °C → 36 °C, 69–72 °C → 35 °C, 73–75 °C → 34 °C, 76–78 °C → 33 °C, 79–80 °C → 32 °C, 81–83 °C → 31 °C, >=84 °C → 30 °C)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.95625,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 14.0,
+          "fixed_fee_dkk_per_year": 1220.0,
+          "motivation_pct_per_k": 2.0,
+          "motivation_bonus": true,
+          "expected_return_by_forward_temp": [
+            [
+              53.0,
+              39.0
+            ],
+            [
+              56.0,
+              39.0
+            ],
+            [
+              57.0,
+              38.0
+            ],
+            [
+              60.0,
+              38.0
+            ],
+            [
+              61.0,
+              37.0
+            ],
+            [
+              64.0,
+              37.0
+            ],
+            [
+              65.0,
+              36.0
+            ],
+            [
+              68.0,
+              36.0
+            ],
+            [
+              69.0,
+              35.0
+            ],
+            [
+              72.0,
+              35.0
+            ],
+            [
+              73.0,
+              34.0
+            ],
+            [
+              75.0,
+              34.0
+            ],
+            [
+              76.0,
+              33.0
+            ],
+            [
+              78.0,
+              33.0
+            ],
+            [
+              79.0,
+              32.0
+            ],
+            [
+              80.0,
+              32.0
+            ],
+            [
+              81.0,
+              31.0
+            ],
+            [
+              83.0,
+              31.0
+            ],
+            [
+              84.0,
+              30.0
+            ]
+          ],
+          "source": "https://aalborgforsyning.dk/",
+          "source_note": "Aalborg Forsyning fastholder uændret fjernvarmepris i 2027 (0,95625 kr./kWh inkl. moms, fast effektbidrag 14,00 kr./m²/år, målerabonnement 1.220,00 kr./år >50 m² og ±2 %/°C varmeudnyttelsestakst efter Tillæg til Bilag 2)."
         }
       ]
     },

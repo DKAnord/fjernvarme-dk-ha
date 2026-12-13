@@ -750,7 +750,20 @@ def parse_heat_utilisations(items: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "expectedReturnTemperature",
             )
         )
-        cooling = _temp(ci_get(item, "v", "utilisationValue", "cooling", "cd"))
+        raw_cooling = _temp(ci_get(item, "v", "utilisationValue", "cooling", "cd"))
+        cooling: float | None = None
+        if (
+            temp_forward is not None
+            and temp_return is not None
+            and temp_forward > temp_return
+        ):
+            diff = round(temp_forward - temp_return, 2)
+            if raw_cooling is not None and abs(raw_cooling - diff) <= 5.0:
+                cooling = raw_cooling
+            else:
+                cooling = diff
+        elif raw_cooling is not None:
+            cooling = raw_cooling
         if all(
             v is None
             for v in (temp_forward, temp_return, temp_expected_return, cooling)

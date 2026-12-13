@@ -177,6 +177,7 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "temp_source",
             "wattson",
             "wattson_hours",
+            "wattson_utilisations",
             "cooling",
             "daily_cooling",
             "webtools",
@@ -284,6 +285,7 @@ class KMDOverviewSensor(KMDBaseSensor):
             "data_granularity": data.get("data_granularity", "hourly"),
             "auto_sync": bool(data.get("auto_sync", False)),
             "auto_sync_hour": data.get("auto_sync_hour"),
+            "auto_sync_interval_hours": data.get("auto_sync_interval_hours"),
             "login_expires_at": data.get("login_expires_at"),
             "capabilities": data.get("capabilities")
             or sorted(self.coordinator.capabilities(data)),
@@ -367,11 +369,10 @@ class KMDVolumeSensor(KMDBaseSensor):
     @property
     def native_value(self) -> float | None:
         data = self.coordinator.data or {}
-        hourly = _sum_complete(data.get("hourly_m3"))
-        if hourly is not None:
-            return hourly
-        # E|Forsyning: month-to-date m³ from daily readings (None = unknown).
-        return (data.get("daily_m3") or {}).get("total")
+        daily_m3 = data.get("daily_m3") or {}
+        if daily_m3.get("total") is not None:
+            return daily_m3["total"]
+        return _sum_complete(data.get("hourly_m3"))
 
 
 class KMDReturnTempSensor(KMDBaseSensor):
@@ -379,6 +380,7 @@ class KMDReturnTempSensor(KMDBaseSensor):
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_device_class = SensorDeviceClass.TEMPERATURE
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
 
     @property
     def unique_id(self) -> str:
@@ -387,18 +389,43 @@ class KMDReturnTempSensor(KMDBaseSensor):
     @property
     def native_value(self) -> float | None:
         data = self.coordinator.data or {}
+        # On Watts On, hourly_temp holds top-of-hour spot readings (which spike
+        # during low/zero-flow night hours); prefer weighted / utilisations temp.
+        if data.get("has_direct_temp") and data.get("backend") != "wattson":
+            series = data.get("hourly_temp") or []
+            complete = [p for p in series if p.get("IsComplete") and p.get("Value") is not None]
+            if complete:
+                return complete[-1].get("Value")
+        latest = (data.get("latest_reading") or {}).get("temp_return")
+        if isinstance(latest, (int, float)) and not isinstance(latest, bool) and latest > 0:
+            return round(float(latest), 1)
+        rt_ann = (data.get("return_temp") or {}).get("annual") or {}
+        yr_s = str(dt_util.now().year)
+        ann_val = rt_ann.get(yr_s)
+        if isinstance(ann_val, (int, float)) and not isinstance(ann_val, bool) and ann_val > 0:
+            return round(float(ann_val), 1)
         if data.get("has_direct_temp"):
             series = data.get("hourly_temp") or []
             complete = [p for p in series if p.get("IsComplete") and p.get("Value") is not None]
             if complete:
                 return complete[-1].get("Value")
-        # Daily-reading backends (E|Forsyning): latest daily return temperature.
-        latest = (data.get("latest_reading") or {}).get("temp_return")
-        if isinstance(latest, (int, float)) and latest > 0:
-            return latest
-        rt_ann = (data.get("return_temp") or {}).get("annual") or {}
-        yr_s = str(dt_util.now().year)
-        return rt_ann.get(yr_s)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        latest = data.get("latest_reading") or {}
+        rt = data.get("return_temp") or {}
+        attrs: dict[str, Any] = {
+            "latest_date": latest.get("date"),
+            "annual": rt.get("annual") or {},
+        }
+        series = data.get("hourly_temp") or []
+        complete = [p for p in series if p.get("IsComplete") and p.get("Value") is not None]
+        if complete:
+            attrs["latest_hourly_temp"] = complete[-1].get("Value")
+            attrs["latest_hourly_at"] = complete[-1].get("DateFrom")
+        return attrs
 
 
 class KMDCoolingSensor(KMDBaseSensor):

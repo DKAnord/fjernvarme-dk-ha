@@ -146,8 +146,18 @@ WATTS_ENERGY_UNITS = ("auto", "kWh", "MWh", "GJ")
 # Automatic sync (only for backends that need no MitID: E|Forsyning, Watts On, Webtools).
 CONF_AUTO_SYNC = "auto_sync"
 CONF_AUTO_SYNC_HOUR = "auto_sync_hour"
+CONF_AUTO_SYNC_INTERVAL_HOURS = "auto_sync_interval_hours"
+AUTO_SYNC_INTERVAL_HOURS = (1, 2, 3, 6, 12, 24)
 DEFAULT_AUTO_SYNC = True
 DEFAULT_AUTO_SYNC_HOUR = 6
+DEFAULT_AUTO_SYNC_INTERVAL_HOURS = 24
+DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND = {
+    BACKEND_KMD: 24,
+    BACKEND_EFORSYNING: 24,
+    BACKEND_WATTSON: 1,
+    BACKEND_WEBTOOLS: 24,
+    BACKEND_VERDO: 24,
+}
 # Weekend reminder default per backend (E|Forsyning / Watts On / Webtools sync themselves daily).
 DEFAULT_SYNC_REMINDER_BY_BACKEND = {
     BACKEND_KMD: True,

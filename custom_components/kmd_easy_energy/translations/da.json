@@ -237,8 +237,9 @@
           "aconto_dkk_per_year": "Årlig aconto inkl. moms (kr./år, valgfri, 0 = fra E|Forsyning / skjul)",
           "normal_hdd_year": "Normalår-graddage HDD17 (0 = skøn 3100)",
           "sync_reminder": "Blød påmindelse i weekenden (vises lør/søn, hvis der ikke er synkroniseret tors–lør)",
-          "auto_sync": "Automatisk daglig synkronisering (E|Forsyning / Watts On / Webtools / Verdo kodeord)",
-          "auto_sync_hour": "Tidspunkt for automatisk synkronisering (time 0–23)",
+          "auto_sync": "Automatisk synkronisering (E|Forsyning / Watts On / Webtools / Verdo kodeord)",
+          "auto_sync_interval_hours": "Synkroniseringsinterval (Watts On standard: hver time)",
+          "auto_sync_hour": "Starttime for automatisk synkronisering (time 0–23)",
           "wattson_energy_unit": "Watts On: energienhed (auto = målerens oplysning/skøn)",
           "wattson_endpoint": "Watts On: avanceret endpoint-skabelon (tom = automatisk, f.eks. heating/api/consumptions/DEVICE_ID)",
           "kmd_supply": "Kundeforhold / varmemåler (KMD)"

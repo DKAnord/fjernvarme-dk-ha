@@ -583,6 +583,15 @@ async def test_wattson_second_sync_is_incremental_and_skips_discovery(tmp_path: 
     heat = [c for c in session.calls if "consumption" in c["url"]]
     assert len(heat) == 1  # known endpoint, no probing
     assert heat[0]["params"]["newerThan"] < "2026-11-04"  # two days before newest stored hour
+    assert store.data["wattson"]["requests_last_sync"] == 3  # token + consumption + once-daily utilisations check
+    # Aalborg forward curve (70 °C -> 35 °C) adds expected_return capability once, then subsequent
+    # automatic hourly syncs the same day skip /utilisations (2 requests, no reload).
+    hass.config_entries.async_schedule_reload.reset_mock()
+    session2 = fx.FakeSession()
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=session2), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord.async_sync_wattson(automatic=True)
     assert store.data["wattson"]["requests_last_sync"] == 2  # token + one data call
     hass.config_entries.async_schedule_reload.assert_not_called()
 
@@ -952,7 +961,13 @@ async def test_flow_wattson_pasted_redirect_creates_entry() -> None:
     assert data["wattson_device_id"] == fx.HEAT_DEVICE and data["wattson_user_id"] == fx.USER_ID
     assert data["wattson_refresh_expires_at"]
     assert not any("password" in k or "mitid" in k for k in data)
-    assert res["options"] == {"auto_sync": True, "auto_sync_hour": 6, "sync_reminder": False, "wattson_energy_unit": "auto"}
+    assert res["options"] == {
+        "auto_sync": True,
+        "auto_sync_hour": 6,
+        "auto_sync_interval_hours": 1,
+        "sync_reminder": False,
+        "wattson_energy_unit": "auto",
+    }
     uid = flow.async_set_unique_id.await_args.args[0]
     assert uid.startswith("wattson:") and fx.USER_ID not in uid
     exchange = [c for c in session.calls if c["method"] == "POST"][0]["data"]
@@ -1234,3 +1249,148 @@ def test_no_token_logging_in_wattson_code() -> None:
     for rel in ("api/wattson_client.py", "wattson_mapping.py"):
         text = (ROOT / "custom_components/kmd_easy_energy" / rel).read_text()
         assert "_LOGGER" not in text and "print(" not in text
+
+
+@pytest.mark.asyncio
+async def test_aalborg_wattson_sync_fetches_utilisations_and_matches_watts_app(tmp_path: Path) -> None:
+    """Aalborg meter with biased top-of-hour TI/TO (43.9 °C night spot) uses /utilisations (69/36/35)."""
+    from kmd_easy_energy.sensor import (
+        KMDCoolingSensor,
+        KMDExpectedReturnTempSensor,
+        KMDForwardTempSensor,
+        KMDReturnTempSensor,
+    )
+
+    items = fx.heat_items(2, ft=72.5, rt=40.1)
+    # Simulate an idle early-morning spot hour at 43.9 °C on today's partial fetch
+    items.append(
+        {
+            "sd": "2026-11-06T02:00:00Z",
+            "ed": "2026-11-06T03:00:00Z",
+            "en": 1.0,
+            "vol": 0.01,
+            "ft": 71.0,
+            "rt": 43.9,
+            "mq": "Measured",
+        }
+    )
+    # V=1.0 simulates a non-ΔT utilisationValue (+1 °C above expected) to verify our ΔT guard -> 33.0 °C
+    util_rows = [
+        {"SD": "2026-11-03T23:00:00Z", "ED": "2026-11-04T23:00:00Z", "AIT": 69.0, "AOT": 36.0, "AEOT": 35.0, "V": 1.0},
+        {"SD": "2026-11-04T23:00:00Z", "ED": "2026-11-05T23:00:00Z", "AIT": 69.0, "AOT": 36.0, "AEOT": 35.0, "V": 1.0},
+    ]
+    session = fx.FakeSession(
+        {
+            f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/consumption/recent": items,
+            f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/utilisations": util_rows,
+        }
+    )
+    coord, _, entry, store = _w_coord(tmp_path, FakeStore({}))
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=session), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord.async_sync_wattson()
+
+    coord.data = store.data
+    assert store.data["wattson"]["utilisations_status"] == "ok"
+    assert store.data["wattson"]["utilisations_days"] == 2
+    assert store.data["return_temp"]["annual"]["2026"] == 36.0
+    assert store.data["return_temp"]["forward_annual"]["2026"] == 69.0
+    assert store.data["return_temp"]["expected_annual"]["2026"] == 35.0
+    assert store.data["bonus_temp"] == 35.0
+    assert store.data["penalty_temp"] == 35.0
+    assert store.data["cooling"]["latest"] == 33.0
+    assert store.data["cost_estimate"]["current_return_temp"] == 36.0
+
+    ret_sensor = KMDReturnTempSensor(coord, entry)
+    fwd_sensor = KMDForwardTempSensor(coord, entry)
+    exp_sensor = KMDExpectedReturnTempSensor(coord, entry)
+    cool_sensor = KMDCoolingSensor(coord, entry)
+    assert ret_sensor.native_value == 36.0
+    assert ret_sensor.extra_state_attributes["latest_hourly_temp"] == 43.9
+    assert fwd_sensor.native_value == 69.0
+    assert exp_sensor.native_value == 35.0
+    assert cool_sensor.native_value == 33.0
+
+
+def test_wattson_intraday_partial_today_and_volume_sensor_current_month() -> None:
+    """Today's partial hours update MTD/YTD kWh & m³, and KMDVolumeSensor only counts current month."""
+    from kmd_easy_energy.sensor import KMDEnergySensor, KMDOverviewSensor, KMDVolumeSensor
+
+    # 2 full days in October (48 h × 0.1 m³ = 4.8 m³), 2 full days in November (4, 5 Nov = 4.8 m³, 96 kWh),
+    # plus 9 hours of today (6 Nov 00:00–09:00 CET = 18 kWh, 0.9 m³).
+    oct_items = fx.heat_items(2, end=datetime(2026, 10, 31, 23, 0, tzinfo=timezone.utc), en=2.0, vol=0.1)
+    nov_complete = fx.heat_items(2, end=datetime(2026, 11, 5, 23, 0, tzinfo=timezone.utc), en=2.0, vol=0.1)
+    nov_today = fx.heat_items(1, end=datetime(2026, 11, 6, 8, 0, tzinfo=timezone.utc), en=2.0, vol=0.1)[-9:]
+    jan_anchor = fx.heat_items(1, end=datetime(2026, 1, 2, 23, 0, tzinfo=timezone.utc), en=2.0, vol=0.1)
+
+    parsed = parse_heat_items(jan_anchor + oct_items + nov_complete + nov_today, unit_hint="kWh")
+    with patch("kmd_easy_energy.wattson_mapping.datetime") as dt_mock:
+        dt_mock.now.return_value = datetime(2026, 11, 6, 10, 15, tzinfo=timezone.utc)
+        dt_mock.fromisoformat = datetime.fromisoformat
+        dt_mock.side_effect = lambda *a, **k: datetime(*a, **k)
+        state = apply_wattson_data({}, parsed, TODAY, {"endpoint": "x"})
+
+    # Complete days (4 & 5 Nov) = 96 kWh + partial today (6 Nov, 9 h) = 18 kWh -> 114 kWh MTD
+    assert state["daily"]["days"] == {"4": 48, "5": 48, "6": 18}
+    assert state["daily"]["total"] == 114
+    assert state["daily"]["gennemsnit"] == 48.0  # complete days only
+    assert state["daily"]["latest_date"] == "2026-11-06"
+    assert state["daily"]["latest_complete"] is False
+    assert state["monthly"]["2026"]["Nov"] == 114
+    assert state["annual"]["2026"] == 48 + 96 + 114  # Jan (48) + Oct (96) + Nov MTD (114)
+    assert state["latest_reading"]["date"] == "2026-11-05"
+    assert state["latest_reading"]["kwh"] == 48.0
+    # Volume sensor reports November MTD (4.8 + 0.9 = 5.7 m³), NOT Jan+Oct+Nov (12.9 m³)
+    assert state["daily_m3"]["total"] == pytest.approx(5.7)
+    coord = SimpleNamespace(data=state, last_sync=None, sync_reminder=lambda: {})
+    entry = SimpleNamespace(entry_id="e1", title="Aalborg Forsyning")
+    assert KMDVolumeSensor(coord, entry).native_value == pytest.approx(5.7)
+    assert KMDEnergySensor(coord, entry).native_value == 114
+    assert KMDOverviewSensor(coord, entry).native_value == 258
+
+
+@pytest.mark.asyncio
+async def test_wattson_hourly_auto_sync_schedule_and_options_flow(tmp_path: Path) -> None:
+    from kmd_easy_energy.config_flow import KMDEasyEnergyOptionsFlow
+    from kmd_easy_energy.tariff import load_utilities, resolve_tariff
+
+    coord, _, entry, _ = _w_coord(tmp_path)
+    assert coord.auto_sync_interval_hours == 1
+    with patch("kmd_easy_energy.coordinator.async_track_time_change") as track, patch(
+        "kmd_easy_energy.coordinator.async_call_later"
+    ) as later:
+        coord.last_sync = datetime.now(timezone.utc) - timedelta(hours=2)
+        unsub = coord.async_start_auto_sync()
+        assert track.call_args.kwargs["hour"] == list(range(24))
+        assert track.call_args.kwargs["minute"] == 17
+        # 2 hours > 85-minute stale threshold for 1h interval -> schedules catch-up sync
+        assert later.call_count == 1 and later.call_args.args[1] == 120
+        unsub()
+
+    entry.options = {"auto_sync": True, "auto_sync_hour": 6, "auto_sync_interval_hours": 3}
+    with patch("kmd_easy_energy.coordinator.async_track_time_change") as track, patch(
+        "kmd_easy_energy.coordinator.async_call_later"
+    ):
+        unsub = coord.async_start_auto_sync()
+        assert track.call_args.kwargs["hour"] == [0, 3, 6, 9, 12, 15, 18, 21]
+        unsub()
+
+    opt_flow = KMDEasyEnergyOptionsFlow()
+    opt_flow.hass = MagicMock()
+    opt_flow.hass.services.async_services.return_value = {"notify": {}}
+    with patch.object(KMDEasyEnergyOptionsFlow, "config_entry", new=entry, create=True):
+        form = await opt_flow.async_step_init()
+        assert "auto_sync_interval_hours" in [str(k) for k in form["data_schema"].schema]
+        saved_opt = await opt_flow.async_step_init(
+            {"portal_url": entry.data["portal_url"], "auto_sync_interval_hours": "2"}
+        )
+    assert saved_opt["data"]["auto_sync_interval_hours"] == 2
+
+    # Aalborg Bilag 2 forward-temperature curve for 2026 and 2027
+    utils = load_utilities()
+    t26 = resolve_tariff(entry, today=date(2026, 12, 13), utilities=utils, forward_temp=69.6)
+    t27 = resolve_tariff(entry, today=date(2027, 1, 15), utilities=utils, forward_temp=66.0)
+    assert t26.bonus_temp == 35.0 and t26.penalty_temp == 35.0
+    assert t27.bonus_temp == 36.0 and t27.penalty_temp == 36.0 and t27.price_dkk_per_kwh == 0.95625
+

@@ -237,8 +237,9 @@
           "aconto_dkk_per_year": "Annual advance payment / aconto incl. VAT (DKK/year, optional, 0 = from E|Forsyning / hide)",
           "normal_hdd_year": "Normal-year HDD17 (0 = 3100 estimate)",
           "sync_reminder": "Soft weekend reminder (shown Sat/Sun if not synced Thu–Sat)",
-          "auto_sync": "Automatic daily sync (E|Forsyning / Watts On / Webtools / Verdo password)",
-          "auto_sync_hour": "Automatic sync time (hour 0–23)",
+          "auto_sync": "Automatic sync (E|Forsyning / Watts On / Webtools / Verdo password)",
+          "auto_sync_interval_hours": "Automatic sync interval (Watts On default: every hour)",
+          "auto_sync_hour": "Automatic sync anchor hour (0–23)",
           "wattson_energy_unit": "Watts On: energy unit (auto = meter metadata/heuristic)",
           "wattson_endpoint": "Watts On: advanced endpoint template (empty = automatic, e.g. heating/api/consumptions/DEVICE_ID)",
           "kmd_supply": "Customer relationship / heat meter (KMD)"

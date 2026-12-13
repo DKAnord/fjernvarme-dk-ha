@@ -52,6 +52,7 @@ from .api.verdo_client import (
 from .api.kmd_mitid_auth import KMDMitIDAuthenticator
 from .const import (
     AUTO_SYNC_BACKENDS,
+    AUTO_SYNC_INTERVAL_HOURS,
     BACKEND_EFORSYNING,
     BACKEND_KMD,
     BACKEND_VERDO,
@@ -61,6 +62,7 @@ from .const import (
     CONF_ACONTO_DKK_PER_YEAR,
     CONF_AUTO_SYNC,
     CONF_AUTO_SYNC_HOUR,
+    CONF_AUTO_SYNC_INTERVAL_HOURS,
     CONF_BACKEND,
     CONF_BONUS_TEMP,
     CONF_FORWARD_TEMP,
@@ -100,6 +102,8 @@ from .const import (
     CONF_WT_USERNAME,
     DEFAULT_AUTO_SYNC,
     DEFAULT_AUTO_SYNC_HOUR,
+    DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND,
+    DEFAULT_AUTO_SYNC_INTERVAL_HOURS,
     DEFAULT_SYNC_REMINDER,
     DEFAULT_SYNC_REMINDER_BY_BACKEND,
     DEFAULT_WT_ITEM_CATEGORY,
@@ -410,6 +414,9 @@ _CONSUMPTION_CACHE_KEYS = (
     "kmd_cooling",
     "cooling",
     "daily_cooling",
+    "wattson",
+    "wattson_hours",
+    "wattson_utilisations",
     "webtools",
     "webtools_hours",
 )
@@ -1077,7 +1084,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # Class-level defaults (also used by tests that bypass __init__).
     backend: str = BACKEND_KMD
-    started_auto_sync_signature: tuple[bool, int] | None = None
+    started_auto_sync_signature: tuple[bool, int, int] | None = None
     _integration_version: str | None = None
     _AUTO_SYNC_RETRY_DELAY: int = 900  # 15 minutes
     _auto_retry_unsub: Callable[[], None] | None = None
@@ -1117,7 +1124,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sync_task: asyncio.Task[None] | None = None
         backend = str(entry.data.get(CONF_BACKEND) or BACKEND_KMD).strip().lower()
         self.backend: str = backend if backend in BACKENDS else BACKEND_KMD
-        self.started_auto_sync_signature: tuple[bool, int] | None = None
+        self.started_auto_sync_signature: tuple[bool, int, int] | None = None
         self.registered_entity_capabilities: frozenset[str] | None = None
         self._auto_retry_unsub: Callable[[], None] | None = None
 
@@ -1278,8 +1285,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @property
-    def auto_sync_signature(self) -> tuple[bool, int]:
-        return (self.auto_sync_enabled, self.auto_sync_hour)
+    def auto_sync_signature(self) -> tuple[bool, int, int]:
+        return (self.auto_sync_enabled, self.auto_sync_hour, self.auto_sync_interval_hours)
 
     @property
     def auto_sync_hour(self) -> int:
@@ -1288,6 +1295,17 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (TypeError, ValueError):
             hour = DEFAULT_AUTO_SYNC_HOUR
         return min(23, max(0, hour))
+
+    @property
+    def auto_sync_interval_hours(self) -> int:
+        default = DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND.get(
+            self.backend, DEFAULT_AUTO_SYNC_INTERVAL_HOURS
+        )
+        try:
+            interval = int(self._opt(CONF_AUTO_SYNC_INTERVAL_HOURS, default))
+        except (TypeError, ValueError):
+            interval = default
+        return interval if interval in AUTO_SYNC_INTERVAL_HOURS else default
 
     def sync_reminder(self, now: datetime | None = None) -> dict[str, Any]:
         """Current soft-reminder attributes (computed locally, no KMD call)."""
@@ -1516,6 +1534,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "data_source": self.data_source,
             "auto_sync": self.auto_sync_enabled,
             "auto_sync_hour": self.auto_sync_hour if self.auto_sync_enabled else None,
+            "auto_sync_interval_hours": (
+                self.auto_sync_interval_hours if self.auto_sync_enabled else None
+            ),
             # Watts On: when the stored login (refresh token) expires if no sync
             # renews it (as reported by the token endpoint; None if unknown).
             "login_expires_at": self.entry.data.get(CONF_WATTS_REFRESH_EXPIRES_AT)
@@ -1838,7 +1859,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
         return_temp: float | None = None
-        if state.get("has_direct_temp"):
+        if state.get("has_direct_temp") and self.backend != BACKEND_WATTSON:
             series = state.get("hourly_temp") or []
             complete = [p for p in series if p.get("IsComplete") and p.get("Value") is not None]
             if complete:
@@ -1849,6 +1870,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return_temp = float(latest_rt)
         if return_temp is None and annual_return_temp is not None:
             return_temp = annual_return_temp
+        if return_temp is None and state.get("has_direct_temp"):
+            series = state.get("hourly_temp") or []
+            complete = [p for p in series if p.get("IsComplete") and p.get("Value") is not None]
+            if complete:
+                return_temp = float(complete[-1]["Value"])
 
         motivation_ref_temp = annual_return_temp if annual_return_temp is not None else return_temp
         state["motivation_return_temp"] = (
@@ -3503,7 +3529,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client.user_id = self.entry.data.get(CONF_WATTS_USER_ID) or None
         return client
 
-    async def async_sync_wattson(self) -> None:
+    async def async_sync_wattson(self, *, automatic: bool = False) -> None:
         """One Watts On sync: refresh token -> heat intervals -> map -> statistics.
 
         A rejected refresh token raises KMDLoginError (shown calmly on the
@@ -3515,6 +3541,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise KMDLoginError("Watts On-login mangler — genkonfigurer integrationen")
         state = await self._async_load_cache()
         today = copenhagen_today()
+        today_s = today.isoformat()
+        yesterday_s = (today - dt_mod.timedelta(days=1)).isoformat()
         meta_prev = state.get("wattson") or {}
         client = self._make_wattson_client()
         device_id = str(self.entry.data.get(CONF_WATTS_DEVICE_ID) or "")
@@ -3526,6 +3554,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             start = dt_util.start_of_local_day(dt_util.as_local(newest) - timedelta(days=2))
         else:
             start = dt_util.start_of_local_day(dt_util.now().replace(month=1, day=1))
+        util_fetched_on = meta_prev.get("utilisations_fetched_on")
+        util_fetched_slot = meta_prev.get("utilisations_fetched_slot")
+        now_slot = f"{today_s}:{dt_util.now().hour // 6}"
         try:
             if not device_id or not device_meta:
                 devices = await client.async_devices()
@@ -3560,14 +3591,31 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 isinstance(v, list) and len(v) > 3 and v[3] is not None
                 for v in stored.values()
             )
+            cached_utils = state.get("wattson_utilisations") or {}
+            prev_util_status = meta_prev.get("utilisations_status")
+            skip_util_fetch = automatic and (
+                (isinstance(cached_utils, Mapping) and yesterday_s in cached_utils)
+                or (prev_util_status == "not_found" and util_fetched_on == today_s)
+                or (
+                    util_fetched_slot == now_slot
+                    and prev_util_status in ("ok", "empty", "not_found")
+                )
+            )
             utilisations: list[dict[str, Any]] = []
-            if not has_hourly_temps:
-                cached_rt_days = [
-                    k for k in (state.get("daily_return_temp") or {})
+            if skip_util_fetch:
+                util_status = str(prev_util_status or ("ok" if cached_utils else "cached"))
+            else:
+                cached_u_days = [
+                    k for k in (cached_utils if isinstance(cached_utils, Mapping) else {})
                     if isinstance(k, str) and len(k) >= 10
                 ]
-                if cached_rt_days:
-                    last_rt = dt_mod.date.fromisoformat(max(cached_rt_days)[:10])
+                if not cached_u_days and not has_hourly_temps:
+                    cached_u_days = [
+                        k for k in (state.get("daily_return_temp") or {})
+                        if isinstance(k, str) and len(k) >= 10
+                    ]
+                if cached_u_days:
+                    last_rt = dt_mod.date.fromisoformat(max(cached_u_days)[:10])
                     util_start = dt_util.start_of_local_day(
                         datetime(last_rt.year, last_rt.month, last_rt.day, tzinfo=DK_TZ)
                         - timedelta(days=14)
@@ -3581,6 +3629,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     raw_utils = await client.async_heat_utilisations(device_id, util_start)
                 except WattsOnNotFound:
                     util_status = "not_found"
+                    util_fetched_on = today_s
+                    util_fetched_slot = now_slot
                 except (WattsOnRateLimited, WattsOnError) as err:
                     util_status = "error"
                     _LOGGER.debug(
@@ -3589,9 +3639,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 else:
                     utilisations = parse_heat_utilisations(raw_utils)
-                    util_status = "ok" if utilisations else "empty"
-            else:
-                util_status = "skipped_hourly_temps"
+                    util_status = "ok" if (utilisations or cached_utils) else "empty"
+                    util_fetched_on = today_s
+                    util_fetched_slot = now_slot
         except WattsOnAuthError as err:
             # No reauth/repair (same calm policy as the other backends): the
             # card shows the message; the user picks "Genkonfigurer".
@@ -3621,6 +3671,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "requests_last_sync": client.requests,
                 "fetched_from": start.isoformat(),
                 "utilisations_status": util_status,
+                "utilisations_fetched_on": util_fetched_on,
+                "utilisations_fetched_slot": util_fetched_slot,
             },
             utilisations=utilisations,
             temp_weight_by=temp_weighting,
@@ -3875,7 +3927,10 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             self._push_sync_ui("fetching_data", f"Henter data fra {source}…")
             if self.is_wattson:
-                await self.async_sync_wattson()
+                if automatic:
+                    await self.async_sync_wattson(automatic=True)
+                else:
+                    await self.async_sync_wattson()
             elif self.is_webtools:
                 await self.async_sync_webtools()
             elif self.is_verdo:
@@ -3941,31 +3996,41 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def async_start_auto_sync(self) -> Callable[[], None]:
-        """Daily automatic sync for E|Forsyning / Watts On (no-op for KMD/MitID).
+        """Scheduled automatic sync for E|Forsyning / Watts On / Webtools / Verdo password.
 
-        Runs at the configured hour (Europe/Copenhagen HA time), quickly (~10 s)
-        on a fresh setup with no prior sync, ~15 s after upgrading an existing
+        Runs every ``auto_sync_interval_hours`` (default 1 h on Watts On, 24 h on
+        daily portals) anchored at ``auto_sync_hour:17``, quickly (~10 s) on a
+        fresh setup with no prior sync, ~15 s after upgrading an existing
         E|Forsyning cache lacking billing_summary, or ~2 minutes after start-up
-        when the cached last sync is older than 26 hours.
+        when the cached last sync is stale relative to the configured interval.
         """
         self.started_auto_sync_signature = self.auto_sync_signature
         if not self.auto_sync_enabled:
             return lambda: None
 
         @callback
-        def _daily(_now: datetime) -> None:
+        def _scheduled(_now: datetime) -> None:
             self.hass.async_create_task(self.async_start_sync(automatic=True))
 
+        interval = self.auto_sync_interval_hours
+        if interval >= 24:
+            hour_spec: int | list[int] = self.auto_sync_hour
+            stale_after = timedelta(hours=26)
+        else:
+            anchor = self.auto_sync_hour
+            hour_spec = [h for h in range(24) if (h - anchor) % interval == 0]
+            stale_after = timedelta(minutes=interval * 60 + 25)
+
         unsub_daily = async_track_time_change(
-            self.hass, _daily, hour=self.auto_sync_hour, minute=17, second=0
+            self.hass, _scheduled, hour=hour_spec, minute=17, second=0
         )
         unsub_start: Callable[[], None] | None = None
         if self.last_sync is None:
-            unsub_start = async_call_later(self.hass, 10, _daily)
-        elif (dt_util.utcnow() - self.last_sync) > timedelta(hours=26):
-            unsub_start = async_call_later(self.hass, 120, _daily)
+            unsub_start = async_call_later(self.hass, 10, _scheduled)
+        elif (dt_util.utcnow() - self.last_sync) > stale_after:
+            unsub_start = async_call_later(self.hass, 120, _scheduled)
         elif self.needs_eforsyning_billing_backfill():
-            unsub_start = async_call_later(self.hass, 15, _daily)
+            unsub_start = async_call_later(self.hass, 15, _scheduled)
 
         def _unsub() -> None:
             unsub_daily()

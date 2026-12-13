@@ -1455,9 +1455,19 @@
       }
       // Friendly, non-invasive weekend nudge: a calm info chip next to the
       // Synkroniser button (never red/error styling, no notification).
-      const autoHour = a.auto_sync && a.auto_sync_hour !== null && a.auto_sync_hour !== undefined
-        ? ` · synkroniseres automatisk dagligt ca. kl. ${String(a.auto_sync_hour).padStart(2, "0")}:17`
+      const autoIv = Number(a.auto_sync_interval_hours);
+      const autoHour = a.auto_sync
+        ? (Number.isFinite(autoIv) && autoIv === 1
+          ? " · synkroniseres automatisk hver time (ca. :17)"
+          : (Number.isFinite(autoIv) && autoIv > 1 && autoIv < 24
+            ? ` · synkroniseres automatisk hver ${autoIv}. time (ca. :17)`
+            : (a.auto_sync_hour !== null && a.auto_sync_hour !== undefined
+              ? ` · synkroniseres automatisk dagligt ca. kl. ${String(a.auto_sync_hour).padStart(2, "0")}:17`
+              : "")))
         : "";
+      const autoFreqLabel = Number.isFinite(autoIv) && autoIv === 1
+        ? "hver time"
+        : (Number.isFinite(autoIv) && autoIv > 1 && autoIv < 24 ? `hver ${autoIv}. time` : "hver dag");
       const sourceNote = backend !== "kmd"
         ? `<div class="src-note">ℹ️ Data fra ${esc(dataSource)}${has("hourly") ? "" : " · daglige aflæsninger"}${esc(autoHour)} · eksperimentel</div>`
         : "";
@@ -1485,7 +1495,7 @@
                 ${!isInitialSetup ? `<button class="btn" id="closeSetupBtn">✕ Luk</button>` : ""}
               </div>
             </div>
-            <div class="ob-note">Data fra ${esc(dataSource)}. ${esc(loginHow)} er sat op i Home Assistant (Indstillinger → Enheder &amp; tjenester). Tryk <b>🔄 Hent data nu</b> for synkronisering${autoHour ? "; der hentes også automatisk hver dag" : ""}.</div>
+            <div class="ob-note">Data fra ${esc(dataSource)}. ${esc(loginHow)} er sat op i Home Assistant (Indstillinger → Enheder &amp; tjenester). Tryk <b>🔄 Hent data nu</b> for synkronisering${autoHour ? `; der hentes også automatisk ${esc(autoFreqLabel)}` : ""}.</div>
             ${(hasSyncMsg || this._startingSync) ? `<div class="ob-live ${hasSyncMsg && syncMsg.startsWith("Fejl") ? "red" : ""}">📡 ${esc(hasSyncMsg ? syncMsg : "Henter data…")}</div>` : ""}
             <div class="tb-actions">
               <button class="btn primary" id="efSyncBtn">🔄 Hent data nu</button>

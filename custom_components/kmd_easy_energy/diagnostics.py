@@ -141,6 +141,7 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
         "backend": data.get("backend", "kmd"),
         "data_granularity": data.get("data_granularity", "hourly"),
         "auto_sync": data.get("auto_sync"),
+        "auto_sync_interval_hours": data.get("auto_sync_interval_hours"),
         "daily_kwh_days": _series_len(data.get("daily_kwh_history")),
         "eforsyning": {
             "years": (data.get("eforsyning") or {}).get("years"),
@@ -169,6 +170,7 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
                 "stored_intervals",
                 "utilisations_days",
                 "utilisations_status",
+                "utilisations_fetched_on",
                 "requests_last_sync",
             )
         }

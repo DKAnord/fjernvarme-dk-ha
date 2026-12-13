@@ -66,6 +66,7 @@ from .api.verdo_client import (
 
 from .const import (
     AUTO_SYNC_BACKENDS,
+    AUTO_SYNC_INTERVAL_HOURS,
     BACKEND_EFORSYNING,
     BACKEND_KMD,
     BACKEND_VERDO,
@@ -75,6 +76,7 @@ from .const import (
     CONF_ACONTO_DKK_PER_YEAR,
     CONF_AUTO_SYNC,
     CONF_AUTO_SYNC_HOUR,
+    CONF_AUTO_SYNC_INTERVAL_HOURS,
     CONF_BACKEND,
     CONF_BONUS_TEMP,
     CONF_FORWARD_TEMP,
@@ -125,6 +127,8 @@ from .const import (
     WATTS_ENERGY_UNITS,
     DEFAULT_AUTO_SYNC,
     DEFAULT_AUTO_SYNC_HOUR,
+    DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND,
+    DEFAULT_AUTO_SYNC_INTERVAL_HOURS,
     DEFAULT_SYNC_REMINDER,
     DEFAULT_SYNC_REMINDER_BY_BACKEND,
     DEFAULT_WT_ITEM_CATEGORY,
@@ -1145,6 +1149,9 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             options={
                 CONF_AUTO_SYNC: DEFAULT_AUTO_SYNC,
                 CONF_AUTO_SYNC_HOUR: DEFAULT_AUTO_SYNC_HOUR,
+                CONF_AUTO_SYNC_INTERVAL_HOURS: DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND[
+                    BACKEND_WATTSON
+                ],
                 CONF_SYNC_REMINDER: DEFAULT_SYNC_REMINDER_BY_BACKEND[BACKEND_WATTSON],
                 CONF_WATTS_ENERGY_UNIT: "auto",
             },
@@ -1854,6 +1861,14 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             cleaned, error = _clean_outdoor_options(user_input)
             if error is None:
+                if CONF_AUTO_SYNC_INTERVAL_HOURS in cleaned:
+                    try:
+                        iv = int(cleaned[CONF_AUTO_SYNC_INTERVAL_HOURS])
+                    except (TypeError, ValueError):
+                        iv = DEFAULT_AUTO_SYNC_INTERVAL_HOURS
+                    cleaned[CONF_AUTO_SYNC_INTERVAL_HOURS] = (
+                        iv if iv in AUTO_SYNC_INTERVAL_HOURS else DEFAULT_AUTO_SYNC_INTERVAL_HOURS
+                    )
                 bonus_val = float(cleaned.get(CONF_BONUS_TEMP) or 0.0)
                 penalty_val = float(cleaned.get(CONF_PENALTY_TEMP) or 0.0)
                 if bonus_val > 0 and penalty_val <= 0:
@@ -1975,12 +1990,41 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
             }
         )
         if backend in AUTO_SYNC_BACKENDS or verdo_password_mode:
+            default_iv = DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND.get(
+                backend, DEFAULT_AUTO_SYNC_INTERVAL_HOURS
+            )
+            try:
+                cur_iv = int(opts.get(CONF_AUTO_SYNC_INTERVAL_HOURS, default_iv))
+            except (TypeError, ValueError):
+                cur_iv = default_iv
+            if cur_iv not in AUTO_SYNC_INTERVAL_HOURS:
+                cur_iv = default_iv
+            iv_labels = {
+                1: "Hver time (1 t)",
+                2: "Hver 2. time",
+                3: "Hver 3. time",
+                6: "Hver 6. time",
+                12: "Hver 12. time",
+                24: "1 gang i døgnet (24 t)",
+            }
+            iv_options = [
+                SelectOptionDict(value=str(h), label=iv_labels.get(h, f"{h} t"))
+                for h in AUTO_SYNC_INTERVAL_HOURS
+            ]
             schema = schema.extend(
                 {
                     vol.Optional(
                         CONF_AUTO_SYNC,
                         default=bool(opts.get(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC)),
                     ): bool,
+                    vol.Optional(
+                        CONF_AUTO_SYNC_INTERVAL_HOURS,
+                        default=str(cur_iv),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=iv_options, mode=SelectSelectorMode.DROPDOWN
+                        )
+                    ),
                     vol.Optional(
                         CONF_AUTO_SYNC_HOUR,
                         default=int(opts.get(CONF_AUTO_SYNC_HOUR, DEFAULT_AUTO_SYNC_HOUR)),

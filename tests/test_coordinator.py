@@ -2009,3 +2009,86 @@ def test_enrich_derived_backfills_cooling_daily_m3_and_temp_corr(tmp_path: Path)
     coord.hass.config_entries.async_schedule_reload = MagicMock()
     coord._schedule_reload_if_capabilities_grew(state, {"daily", "monthly"})
     coord.hass.config_entries.async_schedule_reload.assert_called_once_with(coord.entry.entry_id)
+
+
+def test_kmd_hourly_m3_daily_m3_updates_across_syncs_and_month_rollover(tmp_path: Path) -> None:
+    """KMD daily_m3 & KMDVolumeSensor refresh on every sync and roll over cleanly across months."""
+    import datetime as dt
+    from kmd_easy_energy.const import BACKEND_KMD
+    from kmd_easy_energy.sensor import KMDVolumeSensor
+
+    coord, _, entry, _ = make_coordinator(tmp_path)
+
+    def _day_hours(day_iso: str, per_hour: float, count: int = 24) -> list[dict]:
+        return [
+            {
+                "DateFrom": f"{day_iso}T{hr:02d}:00:00+01:00",
+                "Value": per_hour,
+                "IsComplete": True,
+            }
+            for hr in range(count)
+        ]
+
+    # Sync 1 (Dec 5): Dec 3 + Dec 4 complete (2.4 m³)
+    state: dict = {
+        "backend": BACKEND_KMD,
+        "daily": {
+            "month": "December 2026",
+            "days": {"3": 30.0, "4": 30.0},
+            "latest_date": "2026-12-04",
+            "latest_complete": True,
+        },
+        "hourly_m3": _day_hours("2026-12-03", 0.05) + _day_hours("2026-12-04", 0.05),
+    }
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 12, 5)):
+        coord._enrich_derived(state)
+    coord.data = state
+    vol_sensor = KMDVolumeSensor(coord, entry)
+    assert state["daily_m3"]["total"] == pytest.approx(2.4)
+    assert state["daily_m3"]["days"] == {"3": 1.2, "4": 1.2}
+    assert vol_sensor.native_value == pytest.approx(2.4)
+
+    # Sync 2 (Dec 7): Dec 5 + Dec 6 added -> daily_m3 & volume sensor must NOT stay frozen at 2.4
+    state["daily"] = {
+        "month": "December 2026",
+        "days": {"3": 30.0, "4": 30.0, "5": 30.0, "6": 30.0},
+        "latest_date": "2026-12-06",
+        "latest_complete": True,
+    }
+    state["hourly_m3"] = (
+        state["hourly_m3"]
+        + _day_hours("2026-12-05", 0.05)
+        + _day_hours("2026-12-06", 0.05)
+    )
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 12, 7)):
+        coord._enrich_derived(state)
+    assert state["daily_m3"]["total"] == pytest.approx(4.8)
+    assert state["daily_m3"]["days"] == {"3": 1.2, "4": 1.2, "5": 1.2, "6": 1.2}
+    assert vol_sensor.native_value == pytest.approx(4.8)
+
+    # Sync 3 (Jan 1, month rollover before Jan m³ arrives): no phantom December spike
+    state["daily"] = {"month": "Januar 2027", "days": {}, "total": None}
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2027, 1, 1)):
+        coord._enrich_derived(state)
+    assert state["daily_m3"]["month"] == "Januar 2027"
+    assert state["daily_m3"]["total"] is None
+    assert vol_sensor.native_value is None
+
+    # Sync 4 (Jan 3, Jan 1 & Jan 2 arrive): only January m³ counted, not December
+    state["daily"] = {
+        "month": "Januar 2027",
+        "days": {"1": 40.0, "2": 40.0},
+        "latest_date": "2027-01-02",
+        "latest_complete": True,
+    }
+    state["hourly_m3"] = (
+        state["hourly_m3"]
+        + _day_hours("2027-01-01", 0.1)
+        + _day_hours("2027-01-02", 0.1)
+    )
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2027, 1, 3)):
+        coord._enrich_derived(state)
+    assert state["daily_m3"]["month"] == "Januar 2027"
+    assert state["daily_m3"]["days"] == {"1": 2.4, "2": 2.4}
+    assert state["daily_m3"]["total"] == pytest.approx(4.8)
+    assert vol_sensor.native_value == pytest.approx(4.8)

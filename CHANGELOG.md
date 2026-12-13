@@ -2,6 +2,16 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet & Rettet
+- **Watts On / Aalborg Forsyning: timelig auto-sync, `/utilisations`-temperaturer, dagsaktuelt forbrug & Bilag 2-takstkurve ([PR #142](https://github.com/DKAnord/fjernvarme-dk-ha/pull/142), tak til `@WantedLange`):**
+  - **Autoritative `/utilisations`-temperaturer:** Henter nu `HeatingUtilisationService` (`AIT`/`AOT`/`AEOT`) for alle Watts On-varmemålere (også målere med top-of-hour `:00` spot-`TI`/`TO` som Aalborgs Kamstrup Multical 403), cacher resultaterne i `wattson_utilisations`, og skipper redundante kald på baggrundssyncs når gårsdagens døgn er hentet. Indeholder `±5 °C` ΔT-guard på `V` (`utilisationValue`) samt fallback til `AIT − AOT`, og lader `KMDReturnTempSensor` på Watts On vise den vægtede `/utilisations`-returtemperatur (mens seneste spot-måling stadig eksponeres som `latest_hourly_temp` / `latest_hourly_at`).
+  - **Konfigurerbart auto-sync-interval (`1/2/3/6/12/24` t):** Ny indstilling `auto_sync_interval_hours` (standard `1 t` på Watts On, `24 t` på øvrige auto-sync-backends) med fuld dansk/engelsk oversættelse, kort-visning og interval-tilpasset opstarts-indhentning.
+  - **Dagsaktuelt forbrug (intraday) & aktuel måned på `KMDVolumeSensor`:** Inkluderer igangværende delvise døgn (i dag samt evt. ufuldstændig i går lige efter midnat) i MTD/ÅTD-totaler på Watts On uden at forurene fulddags-gennemsnit eller `latest_reading`, og lader `KMDVolumeSensor` følge aktuel måned (`daily_m3["total"]`).
+  - **Aalborg Forsyning 2026/2027-takster & Bilag 2-kurve:** Tilføjet officiel fremløbsafhængig forventet returtemperatur-kurve (`53–84 °C → 39–30 °C`, `±2 %/°C` bonus/tillæg) for 2026 samt 2027-takst (uændret pris).
+  - **Opfølgende hærdning (KMD & Hillerød):** Opdaterer nu `daily_m3` friskt ved hver `_enrich_derived()`-kørsel på KMD-målere med timemålt `m³` og forhindrer falsk 400-dages m³-spike ved månedsskift (`total: None`), samt sikrer én fuld 365-dages `/utilisations`-backfill ved opgradering af eksisterende Watts On-opsætninger uden `wattson_utilisations` (fx Hillerød).
+
 ## [1.8.6] - 2026-12-12
 
 ### Rettet

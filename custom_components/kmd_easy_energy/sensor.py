@@ -370,7 +370,7 @@ class KMDVolumeSensor(KMDBaseSensor):
     def native_value(self) -> float | None:
         data = self.coordinator.data or {}
         daily_m3 = data.get("daily_m3") or {}
-        if daily_m3.get("total") is not None:
+        if "total" in daily_m3:
             return daily_m3["total"]
         return _sum_complete(data.get("hourly_m3"))
 

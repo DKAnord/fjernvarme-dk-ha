@@ -1394,3 +1394,70 @@ async def test_wattson_hourly_auto_sync_schedule_and_options_flow(tmp_path: Path
     assert t26.bonus_temp == 35.0 and t26.penalty_temp == 35.0
     assert t27.bonus_temp == 36.0 and t27.penalty_temp == 36.0 and t27.price_dkk_per_kwh == 0.95625
 
+    # Selector translations exist in strings.json, da.json and en.json for all interval options
+    for rel in ("strings.json", "translations/da.json", "translations/en.json"):
+        tr = json.loads((ROOT / "custom_components/kmd_easy_energy" / rel).read_text(encoding="utf-8"))
+        opts = tr["selector"]["auto_sync_interval_hours"]["options"]
+        assert set(opts) == {"1", "2", "3", "6", "12", "24"}
+
+
+@pytest.mark.asyncio
+async def test_hillerod_upgrade_without_wattson_utilisations_backfills_365_days(tmp_path: Path) -> None:
+    """Existing Hillerød cache (daily_return_temp present, no wattson_utilisations) must backfill 365 days."""
+    pre_upgrade_cache = {
+        "wattson": {
+            "endpoint": HEAT_ENDPOINT_CANDIDATES[0],
+            "device": {"kind": "heat", "type": "DistrictHeating", "unit": "MWh"},
+        },
+        "daily_return_temp": {"2026-02-10": 31.0, "2026-11-05": 42.0},
+        "daily_kwh_history": {"2026-02-10": 100.0, "2026-11-05": 100.0},
+    }
+    util_rows = [
+        {"SD": "2026-02-09T23:00:00Z", "ED": "2026-02-10T23:00:00Z", "AIT": 68.0, "AOT": 31.0, "AEOT": 40.0, "V": 37.0},
+        {"SD": "2026-11-04T23:00:00Z", "ED": "2026-11-05T23:00:00Z", "AIT": 60.0, "AOT": 42.0, "AEOT": 46.0, "V": 18.0},
+    ]
+    session = fx.FakeSession({
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/consumption/recent": _hillerod_zero_temp_items(),
+        f"dk/heating/api/v1/devices/{fx.HEAT_DEVICE}/utilisations": util_rows,
+    })
+    coord, _, _, store = _w_coord(
+        tmp_path,
+        FakeStore(pre_upgrade_cache),
+        utility="Hillerød Forsyning",
+        utility_id="hillerod-forsyning",
+        portal_url="https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme",
+        wattson_device_id=fx.HEAT_DEVICE,
+    )
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=session), patch(
+        "kmd_easy_energy.coordinator.copenhagen_today", return_value=TODAY
+    ):
+        await coord.async_sync_wattson()
+
+    util_calls = [c for c in session.calls if "utilisations" in c["url"]]
+    assert len(util_calls) == 1
+    # Must request full 365-day backfill (~2025-11), NOT just 14 days from 2026-11-05
+    assert util_calls[0]["params"]["fromDate"] < "2026-01-01"
+    assert set(store.data["wattson_utilisations"]) == {"2026-02-10", "2026-11-05"}
+
+
+def test_wattson_volume_sensor_month_rollover_no_spike() -> None:
+    """On the 1st of a new month before new m³ hours arrive, KMDVolumeSensor returns None (not 400-day sum)."""
+    from kmd_easy_energy.sensor import KMDVolumeSensor
+
+    nov_items = fx.heat_items(2, end=datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc), en=2.0, vol=0.1)
+    parsed = parse_heat_items(nov_items, unit_hint="kWh")
+    dec1 = date(2026, 12, 1)
+    with patch("kmd_easy_energy.wattson_mapping.datetime") as dt_mock:
+        dt_mock.now.return_value = datetime(2026, 12, 1, 0, 17, tzinfo=timezone.utc)
+        dt_mock.fromisoformat = datetime.fromisoformat
+        dt_mock.side_effect = lambda *a, **k: datetime(*a, **k)
+        state = apply_wattson_data({}, parsed, dec1, {"endpoint": "x"})
+
+    assert state["daily_m3"]["month"] == "December 2026"
+    assert state["daily_m3"]["total"] is None
+    assert len(state["hourly_m3"]) == 48
+    coord = SimpleNamespace(data=state, last_sync=None, sync_reminder=lambda: {})
+    entry = SimpleNamespace(entry_id="e1", title="Aalborg Forsyning")
+    assert KMDVolumeSensor(coord, entry).native_value is None
+
+

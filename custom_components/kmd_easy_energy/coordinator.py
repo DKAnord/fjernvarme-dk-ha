@@ -2119,19 +2119,53 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 complete_daily_m3_by_iso.setdefault(d_iso, round(d_val, 3))
 
         m3_prefix = daily_month_start.strftime("%Y-%m-")
+        m3_month_label = f"{M_FULL[daily_month_start.month - 1]} {daily_month_start.year}"
         complete_m3_month_days = {
             str(int(d_iso[8:10])): round(val, 3)
             for d_iso, val in sorted(complete_daily_m3_by_iso.items())
             if d_iso.startswith(m3_prefix)
         }
-        if complete_m3_month_days:
-            dm3 = dict(state.get("daily_m3") or {})
+        cur_month_hourly_m3_total = (
+            round(
+                sum(val for d_iso, val in hourly_m3_daily.items() if d_iso.startswith(m3_prefix)),
+                3,
+            )
+            if any(d_iso.startswith(m3_prefix) for d_iso in hourly_m3_daily)
+            else None
+        )
+        dm3 = dict(state.get("daily_m3") or {})
+        is_kmd_hourly_m3 = (
+            self.backend == BACKEND_KMD
+            and bool(hourly_m3_daily)
+            and dm3.get("source") != "kmd_cooling"
+        )
+        if is_kmd_hourly_m3:
+            if complete_m3_month_days or cur_month_hourly_m3_total is not None:
+                new_dm3: dict[str, Any] = {
+                    "month": m3_month_label,
+                    "total": (
+                        cur_month_hourly_m3_total
+                        if cur_month_hourly_m3_total is not None
+                        else round(sum(complete_m3_month_days.values()), 3)
+                    ),
+                    "source": "hourly_m3",
+                }
+                if complete_m3_month_days:
+                    new_dm3["days"] = complete_m3_month_days
+                    new_dm3["latest_date"] = max(
+                        d for d in complete_daily_m3_by_iso if d.startswith(m3_prefix)
+                    )
+                state["daily_m3"] = new_dm3
+            elif dm3.get("month") != m3_month_label:
+                state["daily_m3"] = {
+                    "month": m3_month_label,
+                    "total": None,
+                    "source": "hourly_m3",
+                }
+        elif complete_m3_month_days:
             if not dm3.get("days"):
                 dm3["days"] = complete_m3_month_days
-                dm3.setdefault(
-                    "month",
-                    f"{M_FULL[daily_month_start.month - 1]} {daily_month_start.year}",
-                )
+                dm3.setdefault("month", m3_month_label)
                 dm3.setdefault(
                     "latest_date",
                     max(d for d in complete_daily_m3_by_iso if d.startswith(m3_prefix)),
@@ -3556,7 +3590,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             start = dt_util.start_of_local_day(dt_util.now().replace(month=1, day=1))
         util_fetched_on = meta_prev.get("utilisations_fetched_on")
         util_fetched_slot = meta_prev.get("utilisations_fetched_slot")
-        now_slot = f"{today_s}:{dt_util.now().hour // 6}"
+        now_slot = f"{today_s}:{dt_util.now(DK_TZ).hour // 6}"
         try:
             if not device_id or not device_meta:
                 devices = await client.async_devices()
@@ -3587,10 +3621,6 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 unit_hint=device_meta.get("unit"),
                 unit_override=str(self._opt(CONF_WATTS_ENERGY_UNIT, "auto") or "auto"),
             )
-            has_hourly_temps = parsed.has_temps or any(
-                isinstance(v, list) and len(v) > 3 and v[3] is not None
-                for v in stored.values()
-            )
             cached_utils = state.get("wattson_utilisations") or {}
             prev_util_status = meta_prev.get("utilisations_status")
             skip_util_fetch = automatic and (
@@ -3609,11 +3639,6 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     k for k in (cached_utils if isinstance(cached_utils, Mapping) else {})
                     if isinstance(k, str) and len(k) >= 10
                 ]
-                if not cached_u_days and not has_hourly_temps:
-                    cached_u_days = [
-                        k for k in (state.get("daily_return_temp") or {})
-                        if isinstance(k, str) and len(k) >= 10
-                    ]
                 if cached_u_days:
                     last_rt = dt_mod.date.fromisoformat(max(cached_u_days)[:10])
                     util_start = dt_util.start_of_local_day(

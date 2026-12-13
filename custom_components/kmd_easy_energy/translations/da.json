@@ -365,5 +365,17 @@
         "name": "Synkroniseringspåmindelse"
       }
     }
+  },
+  "selector": {
+    "auto_sync_interval_hours": {
+      "options": {
+        "1": "Hver time (1 t)",
+        "2": "Hver 2. time",
+        "3": "Hver 3. time",
+        "6": "Hver 6. time",
+        "12": "Hver 12. time",
+        "24": "1 gang i døgnet (24 t)"
+      }
+    }
   }
 }

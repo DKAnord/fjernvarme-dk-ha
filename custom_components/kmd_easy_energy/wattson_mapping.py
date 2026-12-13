@@ -273,7 +273,7 @@ def apply_wattson_data(
                     if date.fromisoformat(first_hist_day) <= year_start + timedelta(days=YEAR_START_SLACK_DAYS):
                         base_ann = sum(v for k, v in kwh_hist.items() if k.startswith(f"{p_yr_s}-"))
                         extra_ann = sum(
-                             float(pa["kwh"])
+                            float(pa["kwh"])
                             for pd, pa in partial_days
                             if pd.startswith(f"{p_yr_s}-") and pa.get("kwh") is not None
                         )

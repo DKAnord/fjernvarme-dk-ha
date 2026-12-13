@@ -365,5 +365,17 @@
         "name": "Sync reminder"
       }
     }
+  },
+  "selector": {
+    "auto_sync_interval_hours": {
+      "options": {
+        "1": "Every hour (1 h)",
+        "2": "Every 2 hours",
+        "3": "Every 3 hours",
+        "6": "Every 6 hours",
+        "12": "Every 12 hours",
+        "24": "Once daily (24 h)"
+      }
+    }
   }
 }

@@ -1999,18 +1999,7 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
                 cur_iv = default_iv
             if cur_iv not in AUTO_SYNC_INTERVAL_HOURS:
                 cur_iv = default_iv
-            iv_labels = {
-                1: "Hver time (1 t)",
-                2: "Hver 2. time",
-                3: "Hver 3. time",
-                6: "Hver 6. time",
-                12: "Hver 12. time",
-                24: "1 gang i døgnet (24 t)",
-            }
-            iv_options = [
-                SelectOptionDict(value=str(h), label=iv_labels.get(h, f"{h} t"))
-                for h in AUTO_SYNC_INTERVAL_HOURS
-            ]
+            iv_options = [str(h) for h in AUTO_SYNC_INTERVAL_HOURS]
             schema = schema.extend(
                 {
                     vol.Optional(
@@ -2022,7 +2011,9 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
                         default=str(cur_iv),
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=iv_options, mode=SelectSelectorMode.DROPDOWN
+                            options=iv_options,
+                            translation_key="auto_sync_interval_hours",
+                            mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
                     vol.Optional(

@@ -2,7 +2,7 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.8.7] - 2026-12-13
 
 ### Tilføjet & Rettet
 - **Watts On / Aalborg Forsyning: timelig auto-sync, `/utilisations`-temperaturer, dagsaktuelt forbrug & Bilag 2-takstkurve ([PR #142](https://github.com/DKAnord/fjernvarme-dk-ha/pull/142), tak til `@WantedLange`):**
@@ -11,6 +11,11 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
   - **Dagsaktuelt forbrug (intraday) & aktuel måned på `KMDVolumeSensor`:** Inkluderer igangværende delvise døgn (i dag samt evt. ufuldstændig i går lige efter midnat) i MTD/ÅTD-totaler på Watts On uden at forurene fulddags-gennemsnit eller `latest_reading`, og lader `KMDVolumeSensor` følge aktuel måned (`daily_m3["total"]`).
   - **Aalborg Forsyning 2026/2027-takster & Bilag 2-kurve:** Tilføjet officiel fremløbsafhængig forventet returtemperatur-kurve (`53–84 °C → 39–30 °C`, `±2 %/°C` bonus/tillæg) for 2026 samt 2027-takst (uændret pris).
   - **Opfølgende hærdning (KMD & Hillerød):** Opdaterer nu `daily_m3` friskt ved hver `_enrich_derived()`-kørsel på KMD-målere med timemålt `m³` og forhindrer falsk 400-dages m³-spike ved månedsskift (`total: None`), samt sikrer én fuld 365-dages `/utilisations`-backfill ved opgradering af eksisterende Watts On-opsætninger uden `wattson_utilisations` (fx Hillerød).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7`.
+
+### Tilføjet & Bekræftet
+- **Skårup Fjernvarme tilføjet og bekræftet live + 2026/2027-takster ([issue #140](https://github.com/DKAnord/fjernvarme-dk-ha/issues/140), tak til `@Dude-666`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`skaarup-fjernvarme`, `forsyningId: 96009363-4B95-4D6A-BEB9-AF3B8C6E1C60`, `https://eforsyning.dk/skaarup-fjernvarme/`, automatisk opgradering fra `eforsyning-custom`) med officielle takster for `01.04.2026–31.03.2027` inkl. moms (`0,9525 kr./kWh` / `952,50 kr./MWh`, fast BBR-bidrag `37,50 kr./m²/år`, abonnement `937,50 kr./år` og afkølingsafgift `+1 %/°C` under `25 °C` `ΔT`).
+- **Thorsø Fjernvarmeværk a.m.b.a. tilføjet og bekræftet live + 2026-takster ([issue #141](https://github.com/DKAnord/fjernvarme-dk-ha/issues/141), tak til `@JanSkinnerup`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`thorsoe-fjernvarmevaerk`, `forsyningId: 3BD6914D-1D03-4AEF-B2F9-45EA1281A394`, `https://eforsyning.dk/thorsoefjernvarme/`, automatisk opgradering fra `eforsyning-custom` — nu **79** live-bekræftede værker og **99/99** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026-takster inkl. moms (`0,36865 kr./kWh` / `368,65 kr./MWh`, vandforbrug `2,50 kr./m³`, BBR-effektbidrag `11,75 kr./m²/år`, abonnement `3.882,50 kr./år`).
 
 ## [1.8.6] - 2026-12-12
 

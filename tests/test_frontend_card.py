@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_integration_version_matches_manifest() -> None:
-    assert integration_version() == "1.8.7"
-    assert card_resource_url() == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"
+    assert integration_version() == "1.8.8"
+    assert card_resource_url() == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"
     assert card_resource_url("0.3.0") == "/kmd_easy_energy/kmd-easy-energy-card.js?v=0.3.0"
 
 
@@ -40,8 +40,8 @@ def test_integration_version_matches_manifest() -> None:
     ("url", "ours"),
     [
         ("/kmd_easy_energy/kmd-easy-energy-card.js", True),
-        ("/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7", True),
-        ("http://homeassistant.local:8123/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7", True),
+        ("/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8", True),
+        ("http://homeassistant.local:8123/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8", True),
         ("/local/js/kmd-easy-energy-card.js", True),
         ("/local/js/kmd-easy-energy-card.js?v=0.2.0", True),
         ("/local/js/kmd-easy-energy-card.js?v=1.2.9", True),
@@ -107,8 +107,8 @@ class _FakeStorage:
 
 def test_ensure_resource_skips_when_lovelace_missing() -> None:
     hass = SimpleNamespace(data={})
-    url = asyncio.run(async_ensure_lovelace_card_resource(hass, "1.8.7"))
-    assert url == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"
+    url = asyncio.run(async_ensure_lovelace_card_resource(hass, "1.8.8"))
+    assert url == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"
 
 
 def test_ensure_resource_yaml_mode_warns(caplog: pytest.LogCaptureFixture) -> None:
@@ -156,8 +156,8 @@ def test_ensure_resource_creates_when_missing(monkeypatch: pytest.MonkeyPatch) -
     _patch_storage_class(monkeypatch)
     store = _FakeStorage([])
     hass = SimpleNamespace(data={LOVELACE_DATA: SimpleNamespace(resources=store)})
-    url = asyncio.run(async_ensure_lovelace_card_resource(hass, "1.8.7"))
-    assert url == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"
+    url = asyncio.run(async_ensure_lovelace_card_resource(hass, "1.8.8"))
+    assert url == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"
     assert store.created == [{"res_type": "module", "url": url}]
     assert store.items[0]["url"] == url
     assert store.items[0]["type"] == "module"
@@ -236,8 +236,8 @@ def test_ensure_resource_migrates_legacy_local_path_and_deduplicates(
         ]
     )
     hass = SimpleNamespace(data={LOVELACE_DATA: SimpleNamespace(resources=store)})
-    url = asyncio.run(async_ensure_lovelace_card_resource(hass, "1.8.7"))
-    assert url == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"
+    url = asyncio.run(async_ensure_lovelace_card_resource(hass, "1.8.8"))
+    assert url == "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"
     assert store.updated == [("legacy", {"url": url})]
     assert store.deleted == ["newer"]
     assert store.items == [{"id": "legacy", "type": "module", "url": url}]
@@ -245,10 +245,10 @@ def test_ensure_resource_migrates_legacy_local_path_and_deduplicates(
 
 def test_readme_documents_versioned_resource() -> None:
     readme = (ROOT / "README.md").read_text()
-    assert "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7" in readme
+    assert "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8" in readme
     assert "31 dage" in readme or "31 days" in readme
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## [1.8.7]" in changelog
+    assert "## [1.8.8]" in changelog
     assert CARD_RESOURCE_PATH in changelog or "kmd-easy-energy-card.js?v=" in changelog
 
 
@@ -280,7 +280,7 @@ def test_remove_resource_deletes_ours_only(monkeypatch: pytest.MonkeyPatch) -> N
     _patch_storage_class(monkeypatch)
     store = _FakeStorage(
         [
-            {"id": "a", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"},
+            {"id": "a", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"},
             {"id": "b", "type": "module", "url": "/hacsfiles/other-card/other-card.js"},
             {"id": "c", "type": "module", "url": "/local/js/kmd-easy-energy-card.js?v=0.2.0"},
         ]
@@ -296,7 +296,7 @@ def test_remove_resource_yaml_mode_warns(caplog: pytest.LogCaptureFixture) -> No
 
     class _Yaml:
         def async_items(self) -> list[dict]:
-            return [{"url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"}]
+            return [{"url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"}]
 
     hass = SimpleNamespace(data={LOVELACE_DATA: SimpleNamespace(resources=_Yaml())})
     with caplog.at_level(logging.WARNING):
@@ -327,7 +327,7 @@ def test_remove_resource_handles_delete_error_gracefully(
     _patch_storage_class(monkeypatch)
     store = _FakeStorage(
         [
-            {"id": "bad", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"},
+            {"id": "bad", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"},
             {"id": "good", "type": "module", "url": "/local/js/kmd-easy-energy-card.js?v=0.2.0"},
         ]
     )
@@ -364,7 +364,7 @@ def test_async_remove_entry_removes_resource_only_when_last_entry(
 
     # Case 1: Another entry remains -> resource stays intact
     store = _FakeStorage(
-        [{"id": "res-1", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"}]
+        [{"id": "res-1", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"}]
     )
     hass = SimpleNamespace(
         data={LOVELACE_DATA: SimpleNamespace(resources=store)},
@@ -387,7 +387,7 @@ def test_async_remove_entry_removes_resource_only_when_last_entry(
 
     # Case 3: async_entries still contains only the entry being removed -> resource deleted
     store_3 = _FakeStorage(
-        [{"id": "res-3", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.7"}]
+        [{"id": "res-3", "type": "module", "url": "/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.8"}]
     )
     hass.data = {LOVELACE_DATA: SimpleNamespace(resources=store_3)}
     hass.config_entries = SimpleNamespace(

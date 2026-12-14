@@ -20,6 +20,7 @@ from kmd_easy_energy.api.eforsyning_client import (
     EforsyningError,
     EforsyningLoginError,
     access_token_for,
+    async_fetch_eforsyning_directory,
     async_resolve_supplier_input,
     installation_option_id,
     is_uuid,
@@ -27,6 +28,7 @@ from kmd_easy_energy.api.eforsyning_client import (
     normalize_eforsyning_login,
     parse_billing_summary,
     parse_eforsyning_directory,
+    parse_eforsyning_vaerker_directory,
     parse_monthly_temperatures,
     parse_normtal,
     parse_number,
@@ -59,7 +61,7 @@ async def test_login_sequence_and_password_never_on_the_wire() -> None:
     client = _client(session)
     await client.async_login()
     urls = [c["url"] for c in session.calls]
-    assert urls[0] == f"https://eforsyning.dk/umbraco/dff/dffapi/GetVaerkSettings?forsyningid={fx.SUPPLIER_ID}"
+    assert urls[0] == "https://umbraco.eforsyning.dk/umbraco/dff/dffapi/GetVaerkerMedEforsyningerForTekniker"
     assert urls[1] == f"{fx.APP_SERVER}system/getsecuritytoken/project/app/consumer/{fx.USERNAME}"
     assert urls[2] == f"{fx.APP_SERVER}system/login/project/app/consumer/{fx.USERNAME}/installation/1/id/{ACCESS}"
     assert all(fx.PASSWORD not in json.dumps(c, default=str) for c in session.calls)
@@ -84,10 +86,26 @@ async def test_rejected_login_is_login_error(routes) -> None:
 @pytest.mark.asyncio
 async def test_unknown_supplier_and_http_errors_are_plain_errors() -> None:
     with pytest.raises(EforsyningError) as err:
-        await _client(fx.FakeSession({"GetVaerkSettings": {"AppServerUri": None}})).async_login()
+        await _client(fx.FakeSession({"GetVaerkerMedEforsyningerForTekniker": []})).async_login()
     assert not isinstance(err.value, EforsyningLoginError)
     with pytest.raises(EforsyningError) as err:
-        await _client(fx.FakeSession({"GetVaerkSettings": (500, {})})).async_login()
+        await _client(fx.FakeSession({"GetVaerkerMedEforsyningerForTekniker": (500, {})})).async_login()
+    assert not isinstance(err.value, EforsyningLoginError)
+
+    # HTTP 404 on Umbraco 18 vaerksliste falls back to legacy GetVaerkSettings.
+    legacy_ok = _client(fx.FakeSession({"GetVaerkerMedEforsyningerForTekniker": (404, {})}))
+    await legacy_ok.async_login()
+    assert legacy_ok._api == fx.APP_SERVER
+
+    with pytest.raises(EforsyningError) as err:
+        await _client(
+            fx.FakeSession(
+                {
+                    "GetVaerkerMedEforsyningerForTekniker": (404, {}),
+                    "GetVaerkSettings": {"AppServerUri": None},
+                }
+            )
+        ).async_login()
     assert not isinstance(err.value, EforsyningLoginError)
 
 
@@ -1222,6 +1240,63 @@ async def test_async_resolve_supplier_input_slug_and_errors() -> None:
         await async_resolve_supplier_input(_LookupSession({"eforsyning.dk/empty/": (200, "<html></html>")}), "empty")
 
 
+def test_parse_eforsyning_vaerker_directory_filters_and_normalizes() -> None:
+    payload = [
+        *fx.VAERKSLISTE,
+        {
+            "vaerkNavn": "Albertslund Forsyning",
+            "forsyningId": "cccccccc-dddd-eeee-ffff-111111111111",
+            "eforsyningKey": "11111111-1111-1111-1111-111111111111",
+            "eforsyningFirmanavn": "Albertslund Forsyning",
+            "appServerUri": "https://api.example.invalid/alb/",
+            "siteUrl": "https://eforsyning.dk/albertslund/",
+            "route": "albertslund",
+        },
+        {
+            "vaerkNavn": "Odder Forsyningsselskab I/S",
+            "forsyningId": "dddddddd-eeee-ffff-1111-222222222222",
+            "eforsyningKey": "22222222-2222-2222-2222-222222222222",
+            "eforsyningFirmanavn": "Odder Varmeværk",
+            "appServerUri": "https://api.example.invalid/odder/",
+            "siteUrl": "https://localhost:51144/odderforsyningsselskab-varme/",
+            "route": "odderforsyningsselskab-varme",
+        },
+        {
+            "vaerkNavn": "Spildevand Test",
+            "forsyningId": "eeeeeeee-ffff-1111-2222-333333333333",
+            "eforsyningKey": "33333333-3333-3333-3333-333333333333",
+            "eforsyningFirmanavn": "Spildevand Test",
+            "appServerUri": "https://api.example.invalid/spildevand/",
+            "siteUrl": "https://eforsyning.dk/spildevand/",
+            "route": "spildevand",
+        },
+    ]
+    parsed = parse_eforsyning_vaerker_directory(payload)
+    assert [p["name"] for p in parsed] == ["Odder Varmeværk", "Testværk"]
+    assert parsed[0]["portal_url"] == "https://eforsyning.dk/odderforsyningsselskab-varme/"
+    assert parsed[1]["supplier_id"] == fx.SUPPLIER_ID
+
+
+@pytest.mark.asyncio
+async def test_async_resolve_and_directory_use_umbraco18_vaerksliste() -> None:
+    sess = _LookupSession(
+        {"GetVaerkerMedEforsyningerForTekniker": (200, json.dumps(fx.VAERKSLISTE))}
+    )
+    directory = await async_fetch_eforsyning_directory(sess)
+    assert [d["name"] for d in directory] == ["Testværk"]
+    assert directory[0]["portal_url"] == fx.PORTAL_URL
+
+    by_slug = await async_resolve_supplier_input(sess, "testvaerk")
+    assert len(by_slug) == 1
+    assert by_slug[0]["supplier_id"] == fx.SUPPLIER_ID
+    assert by_slug[0]["app_server_url"] == fx.APP_SERVER
+    assert by_slug[0]["eforsyning_key"] == fx.EFORSYNING_KEY
+
+    by_uuid = await async_resolve_supplier_input(sess, fx.SUPPLIER_ID)
+    assert len(by_uuid) == 1
+    assert by_uuid[0]["app_server_url"] == fx.APP_SERVER
+
+
 @pytest.mark.asyncio
 async def test_flow_eforsyning_directory_and_url_lookup() -> None:
     from kmd_easy_energy.config_flow import DIRECTORY_EFORSYNING_ID, KMDEasyEnergyConfigFlow
@@ -1755,6 +1830,7 @@ async def test_eforsyning_options_save_triggers_missing_billing_backfill(tmp_pat
 def _benchmark_routes(**overrides):
     routes = {
         "GetVaerkSettings": fx.SETTINGS_WITH_SITE,
+        "umbraco/delivery/api/v2/content": fx.DELIVERY_SAMMENLIGN_PAGE,
         "sammenlign-forbrug": fx.SAMMENLIGN_PAGE,
         "getnormtal": fx.NORMTAL,
     }
@@ -1766,7 +1842,10 @@ def test_parse_side_data_flattens_vaerksdata() -> None:
     side = parse_side_data(fx.SAMMENLIGN_PAGE)
     assert side["fofScript"] == fx.FOF_SCRIPT
     assert side["menuTekst"] == "Sammenlign forbrug"
+    delivery = parse_side_data(fx.DELIVERY_SAMMENLIGN_PAGE)
+    assert delivery["fofScript"] == fx.FOF_SCRIPT
     assert parse_side_data({"vaerksdata": [{"Alias": "x", "Value": None}, "junk"]}) == {"x": ""}
+    assert parse_side_data({"total": 0, "items": []}) == {}
     assert parse_side_data(None) == {} and parse_side_data({"vaerksdata": "nope"}) == {}
 
 
@@ -1817,8 +1896,11 @@ async def test_fetch_benchmark_posts_raw_script_and_exposes_normtal(caplog) -> N
     assert bm["realiseret_kwh_per_m2"] == 10.0 and bm["area_m2"] == 148.0
     assert out["readings"]  # the normal sync data is unaffected
 
-    page = [c for c in session.calls if "sammenlign-forbrug" in c["url"]]
-    assert [c["url"] for c in page] == [f"{fx.PORTAL_URL}sammenlign-forbrug"]
+    page = [c for c in session.calls if "umbraco/delivery/api/v2/content" in c["url"]]
+    assert [c["url"] for c in page] == [
+        "https://umbraco.eforsyning.dk/umbraco/delivery/api/v2/content"
+        f"?fetch=children%3A{fx.EFORSYNING_KEY}&filter=contentType%3AsammenlignForbrug&take=2"
+    ]
     assert page[0]["method"] == "GET" and ACCESS not in page[0]["url"]
     assert page[0]["headers"]["Accept"] == "application/json"
 
@@ -1835,8 +1917,8 @@ async def test_fetch_benchmark_posts_raw_script_and_exposes_normtal(caplog) -> N
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"sammenlign-forbrug": (404, {})},
-        {"sammenlign-forbrug": ValueError("html, not json")},
+        {"umbraco/delivery/api/v2/content": (404, {})},
+        {"umbraco/delivery/api/v2/content": ValueError("html, not json")},
         {"getnormtal": (500, {})},
         {"getnormtal": (401, {})},
         {"getnormtal": ValueError("not json")},
@@ -1857,18 +1939,58 @@ async def test_benchmark_errors_never_break_the_sync(overrides, caplog) -> None:
 
 @pytest.mark.asyncio
 async def test_benchmark_absent_when_utility_has_no_script_or_site() -> None:
+    # Umbraco 18 Delivery API v2 returns empty items when utility has no sammenlignForbrug page.
+    session = fx.FakeSession(_benchmark_routes(**{"umbraco/delivery/api/v2/content": {"total": 0, "items": []}}))
+    out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
+    assert out["benchmark"] == {}  # checked: the utility offers none
+    assert not [c for c in session.calls if "getnormtal" in c["url"]]
+
+    # Legacy fallback path when vaerksliste returns 404.
     no_script = {"vaerksdata": [{"Alias": "menuTekst", "Value": "Sammenlign forbrug"}]}
-    session = fx.FakeSession(_benchmark_routes(**{"sammenlign-forbrug": no_script}))
+    session = fx.FakeSession(
+        _benchmark_routes(
+            GetVaerkerMedEforsyningerForTekniker=(404, {}),
+            **{"sammenlign-forbrug": no_script},
+        )
+    )
     out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
     assert out["benchmark"] == {}  # checked: the utility offers none
     assert not [c for c in session.calls if "getnormtal" in c["url"]]
 
     for uri in (None, "http://eforsyning.dk/x/", "https://127.0.0.1/x/"):
         settings = {**fx.SETTINGS, "EforsyningUri": uri}
-        session = fx.FakeSession(_benchmark_routes(GetVaerkSettings=settings))
+        session = fx.FakeSession(
+            _benchmark_routes(
+                GetVaerkerMedEforsyningerForTekniker=(404, {}),
+                GetVaerkSettings=settings,
+            )
+        )
         out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
         assert out["benchmark"] == {}
         assert not [c for c in session.calls if "sammenlign" in c["url"] or "getnormtal" in c["url"]]
+
+
+@pytest.mark.asyncio
+async def test_benchmark_cleans_umbraco_html_markup_in_fof_script() -> None:
+    html_fof = {
+        "total": 1,
+        "items": [
+            {
+                "contentType": "sammenlignForbrug",
+                "properties": {
+                    "fofScript": {
+                        "markup": "<p>[+findEjendomsfaktor;101+]<br>[+findNormtal;-1+]</p><p>{&quot;Normtal&quot;: &quot;[normtal_1]&quot;}</p>",
+                        "blocks": [],
+                    }
+                },
+            }
+        ],
+    }
+    session = fx.FakeSession(_benchmark_routes(**{"umbraco/delivery/api/v2/content": html_fof}))
+    out = await _client(session).async_fetch(date(2026, 11, 5), years_back=0)
+    assert out["benchmark"]["normtal_kwh_per_m2"] == 92.0
+    post = [c for c in session.calls if "getnormtal" in c["url"]]
+    assert post[0]["data"] == b'[+findEjendomsfaktor;101+]\n[+findNormtal;-1+]\n{"Normtal": "[normtal_1]"}'
 
 
 def test_mapping_keeps_benchmark_until_a_fetch_says_otherwise() -> None:
@@ -1962,7 +2084,7 @@ async def test_timeout_wrapped_as_eforsyning_error_and_optional_calls_fail_soft(
         raise TimeoutError()
 
     with pytest.raises(EforsyningError, match="TimeoutError"):
-        await _client(fx.FakeSession({"GetVaerkSettings": _raise_timeout})).async_login()
+        await _client(fx.FakeSession({"GetVaerkerMedEforsyningerForTekniker": _raise_timeout})).async_login()
 
     fake_session = MagicMock()
     fake_session.get = MagicMock(side_effect=TimeoutError())

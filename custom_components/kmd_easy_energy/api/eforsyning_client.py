@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+from html.parser import HTMLParser
 import ipaddress
 import json
 import logging
@@ -62,7 +63,11 @@ import aiohttp
 _LOGGER = logging.getLogger(__name__)
 
 EFORSYNING_BASE_URL = "https://eforsyning.dk/"
+EFORSYNING_UMBRACO_BASE_URL = "https://umbraco.eforsyning.dk/"
 _SETTINGS_PATH = "umbraco/dff/dffapi/GetVaerkSettings?forsyningid="
+_VAERKSLISTE_PATH = "umbraco/dff/dffapi/GetVaerkerMedEforsyningerForTekniker"
+_DELIVERY_CONTENT_PATH = "umbraco/delivery/api/v2/content"
+_BENCHMARK_CONTENT_TYPE = "sammenlignForbrug"
 _TIMEOUT = aiohttp.ClientTimeout(total=45)
 _ID_CHARS = string.digits + string.ascii_uppercase
 # Values above this are treated as a missing decimal comma (seen in the wild).
@@ -257,15 +262,164 @@ def parse_eforsyning_directory(html_text: str) -> list[dict[str, str]]:
     return entries
 
 
-async def async_lookup_vaerk_settings(
+def _umbraco_base_url(base_url: str = EFORSYNING_BASE_URL) -> str:
+    """Map default eforsyning.dk base URL to the Umbraco 18 API host."""
+    raw = str(base_url or EFORSYNING_BASE_URL).strip()
+    norm = raw if raw.endswith("/") else f"{raw}/"
+    if norm.lower() in ("https://eforsyning.dk/", "https://www.eforsyning.dk/"):
+        return EFORSYNING_UMBRACO_BASE_URL
+    return norm
+
+
+def _vaerk_portal_url(row: dict[str, Any]) -> str:
+    """Resolve a safe HTTPS portal URL from a vaerksliste row."""
+    site = normalize_eforsyning_url(str(row.get("siteUrl") or ""))
+    if site:
+        return site
+    route = str(row.get("route") or "").strip().strip("/")
+    if route and route.lower() != "localhost":
+        return normalize_eforsyning_url(route) or ""
+    return ""
+
+
+def _normalize_vaerk_entry(row: dict[str, Any]) -> dict[str, str] | None:
+    """Normalise one GetVaerkerMedEforsyningerForTekniker entry."""
+    if not isinstance(row, dict):
+        return None
+    fid = str(row.get("forsyningId") or "").strip()
+    if not is_uuid(fid):
+        return None
+    app_uri = str(row.get("appServerUri") or "").strip()
+    if not app_uri.startswith("https://"):
+        return None
+    name = str(row.get("eforsyningFirmanavn") or row.get("vaerkNavn") or "").strip()
+    ef_key = str(row.get("eforsyningKey") or "").strip()
+    route = str(row.get("route") or "").strip().strip("/")
+    return {
+        "supplier_id": fid.upper(),
+        "app_server_url": app_uri if app_uri.endswith("/") else f"{app_uri}/",
+        "portal_url": _vaerk_portal_url(row),
+        "name": name,
+        "city": "",
+        "eforsyning_key": ef_key if is_uuid(ef_key) else "",
+        "route": route,
+    }
+
+
+def parse_eforsyning_vaerker_directory(payload: Any) -> list[dict[str, str]]:
+    """Filter district-heating utilities from GetVaerkerMedEforsyningerForTekniker."""
+    if not isinstance(payload, list):
+        return []
+    entries: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    for row in payload:
+        entry = _normalize_vaerk_entry(row)
+        if not entry or not entry["name"] or not entry["portal_url"]:
+            continue
+        low = entry["name"].lower()
+        if "ugyldig licens" in low:
+            continue
+        if entry["route"].lower() in _EXCLUDED_DIRECTORY_SLUGS:
+            continue
+        parsed = urlparse(entry["portal_url"])
+        slug = parsed.path.strip("/").lower()
+        if (parsed.hostname or "").lower() in ("eforsyning.dk", "www.eforsyning.dk") and slug in _EXCLUDED_DIRECTORY_SLUGS:
+            continue
+        if any(kw in low for kw in ("vand", "rens", "spildevand")) and not any(
+            kw in low for kw in ("varme", "fjernvarme", "kraftvarme")
+        ):
+            continue
+        if entry["portal_url"] in seen_urls:
+            continue
+        seen_urls.add(entry["portal_url"])
+        entries.append(
+            {
+                "name": entry["name"],
+                "portal_url": entry["portal_url"],
+                "supplier_id": entry["supplier_id"],
+            }
+        )
+    entries.sort(key=lambda item: item["name"].casefold())
+    return entries
+
+
+def _find_vaerk_by_supplier_id(payload: Any, supplier_id: str) -> dict[str, str] | None:
+    """Find the first matching supplier entry by UUID in vaerksliste payload."""
+    if not isinstance(payload, list):
+        return None
+    target = str(supplier_id or "").strip().upper()
+    if not target:
+        return None
+    for row in payload:
+        entry = _normalize_vaerk_entry(row)
+        if entry and entry["supplier_id"] == target:
+            return entry
+    return None
+
+
+def _match_vaerker_by_url(payload: Any, url: str) -> list[dict[str, str]]:
+    """Match vaerksliste entries by canonical portal URL or eforsyning.dk route slug."""
+    if not isinstance(payload, list):
+        return []
+    target_key = _canonical_url_key(url)
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path_slug = parsed.path.strip("/").lower()
+    target_slug = path_slug if host == "eforsyning.dk" and path_slug and "/" not in path_slug else ""
+
+    matches: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in payload:
+        entry = _normalize_vaerk_entry(row)
+        if not entry or entry["supplier_id"] in seen:
+            continue
+        site_norm = normalize_eforsyning_url(str(row.get("siteUrl") or "")) if isinstance(row, dict) else None
+        matched = False
+        if site_norm and _canonical_url_key(site_norm) == target_key:
+            matched = True
+        elif entry["portal_url"] and _canonical_url_key(entry["portal_url"]) == target_key:
+            matched = True
+        elif target_slug and entry["route"].lower() == target_slug:
+            matched = True
+        if matched:
+            seen.add(entry["supplier_id"])
+            matches.append(entry)
+    return matches
+
+
+async def async_fetch_vaerker_list(
     session: aiohttp.ClientSession,
-    supplier_id: str,
+    base_url: str = EFORSYNING_BASE_URL,
+) -> list[dict[str, Any]]:
+    """Fetch the public Umbraco 18 utility list."""
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "HomeAssistant kmd_easy_energy (E|Forsyning backend)",
+    }
+    url = f"{_umbraco_base_url(base_url)}{_VAERKSLISTE_PATH}"
+    try:
+        async with session.get(url, headers=headers, timeout=_TIMEOUT) as resp:
+            if resp.status >= 400:
+                raise EforsyningError(f"E|Forsyning værksliste: HTTP {resp.status}")
+            try:
+                data = await resp.json(content_type=None)
+            except (ValueError, aiohttp.ContentTypeError) as err:
+                raise EforsyningError("E|Forsyning værksliste: ugyldigt svar") from err
+    except (aiohttp.ClientError, TimeoutError) as err:
+        raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from err
+    if not isinstance(data, list):
+        raise EforsyningError("E|Forsyning værksliste: ugyldigt svar")
+    return data
+
+
+async def _async_lookup_legacy_vaerk_settings(
+    session: aiohttp.ClientSession,
+    fid: str,
     base_url: str = EFORSYNING_BASE_URL,
 ) -> dict[str, str]:
-    """Fetch public GetVaerkSettings metadata for a supplier UUID."""
-    fid = str(supplier_id or "").strip()
-    if not is_uuid(fid):
-        raise EforsyningError("Ugyldigt forsyningid")
+    """Legacy GetVaerkSettings fallback for older Umbraco portals."""
     headers = {
         "Accept": "application/json",
         "User-Agent": "HomeAssistant kmd_easy_energy (E|Forsyning backend)",
@@ -297,6 +451,34 @@ async def async_lookup_vaerk_settings(
     }
 
 
+async def async_lookup_vaerk_settings(
+    session: aiohttp.ClientSession,
+    supplier_id: str,
+    base_url: str = EFORSYNING_BASE_URL,
+) -> dict[str, str]:
+    """Fetch public metadata for a supplier UUID (Umbraco 18 vaerksliste + legacy fallback)."""
+    fid = str(supplier_id or "").strip()
+    if not is_uuid(fid):
+        raise EforsyningError("Ugyldigt forsyningid")
+    try:
+        vaerker = await async_fetch_vaerker_list(session, base_url=base_url)
+    except EforsyningError as err:
+        if "HTTP 404" in str(err):
+            return await _async_lookup_legacy_vaerk_settings(session, fid, base_url=base_url)
+        raise
+    entry = _find_vaerk_by_supplier_id(vaerker, fid)
+    if not entry:
+        raise EforsyningError("E|Forsyning: ukendt forsyningid (ingen AppServerUri)")
+    return {
+        "supplier_id": entry["supplier_id"],
+        "app_server_url": entry["app_server_url"],
+        "portal_url": entry["portal_url"],
+        "name": entry["name"],
+        "city": entry["city"],
+        "eforsyning_key": entry["eforsyning_key"],
+    }
+
+
 async def async_resolve_supplier_input(
     session: aiohttp.ClientSession,
     raw_input: str,
@@ -311,6 +493,26 @@ async def async_resolve_supplier_input(
     url = normalize_eforsyning_url(text)
     if not url:
         raise EforsyningError("Ugyldig E|Forsyning-URL eller forsyningid")
+
+    try:
+        vaerker = await async_fetch_vaerker_list(session, base_url=base_url)
+    except EforsyningError:
+        vaerker = []
+    if vaerker:
+        matched = _match_vaerker_by_url(vaerker, url)
+        if matched:
+            return [
+                {
+                    "supplier_id": m["supplier_id"],
+                    "app_server_url": m["app_server_url"],
+                    "portal_url": m["portal_url"] or url,
+                    "name": m["name"],
+                    "city": m["city"],
+                    "eforsyning_key": m["eforsyning_key"],
+                }
+                for m in matched
+            ]
+
     headers = {"User-Agent": "HomeAssistant kmd_easy_energy (E|Forsyning backend)"}
     try:
         async with session.get(url, headers=headers, timeout=_TIMEOUT) as resp:
@@ -345,6 +547,17 @@ async def async_fetch_eforsyning_directory(
     session: aiohttp.ClientSession, base_url: str = EFORSYNING_BASE_URL
 ) -> list[dict[str, str]]:
     """Fetch and parse the public E|Forsyning utility directory."""
+    try:
+        vaerker = await async_fetch_vaerker_list(session, base_url=base_url)
+    except EforsyningError as err:
+        if "HTTP 404" not in str(err):
+            raise
+    else:
+        directory = parse_eforsyning_vaerker_directory(vaerker)
+        if directory:
+            return directory
+        raise EforsyningError("E|Forsyning værksliste var tom")
+
     headers = {"User-Agent": "HomeAssistant kmd_easy_energy (E|Forsyning backend)"}
     try:
         async with session.get(base_url, headers=headers, timeout=_TIMEOUT) as resp:
@@ -865,16 +1078,63 @@ def parse_billing_summary(result: dict[str, Any] | None) -> dict[str, Any]:
     return summary
 
 
+class _FofScriptHTMLParser(HTMLParser):
+    """Strip Umbraco rich-text HTML wrappers while preserving line breaks."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() == "br":
+            self._parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in ("p", "div"):
+            self._parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        self._parts.append(data)
+
+    def text(self) -> str:
+        return "".join(self._parts).strip()
+
+
+def _clean_fof_script(raw: str) -> str:
+    """Normalise an Umbraco 18 markup or plain-text FOF script."""
+    text = str(raw or "")
+    if "<" not in text and "&" not in text:
+        return text.strip()
+    parser = _FofScriptHTMLParser()
+    parser.feed(text)
+    parser.close()
+    return parser.text()
+
+
 def parse_side_data(payload: Any) -> dict[str, str]:
-    """Flatten an Umbraco page JSON (``vaerksdata`` Alias/Value list) to a dict."""
+    """Flatten an Umbraco page JSON (legacy ``vaerksdata`` or Delivery API v2 ``items``)."""
     out: dict[str, str] = {}
-    items = payload.get("vaerksdata") if isinstance(payload, dict) else None
-    if not isinstance(items, list):
+    if not isinstance(payload, dict):
         return out
-    for item in items:
-        if isinstance(item, dict) and isinstance(item.get("Alias"), str):
-            value = item.get("Value")
-            out[item["Alias"]] = "" if value is None else str(value)
+    items = payload.get("vaerksdata")
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and isinstance(item.get("Alias"), str):
+                value = item.get("Value")
+                out[item["Alias"]] = "" if value is None else str(value)
+        return out
+    delivery_items = payload.get("items")
+    if isinstance(delivery_items, list) and delivery_items:
+        first = delivery_items[0]
+        props = first.get("properties") if isinstance(first, dict) else None
+        if isinstance(props, dict):
+            for key, val in props.items():
+                if isinstance(val, dict) and isinstance(val.get("markup"), str):
+                    out[key] = val["markup"]
+                elif val is None:
+                    out[key] = ""
+                elif isinstance(val, (str, int, float, bool)):
+                    out[key] = str(val)
     return out
 
 
@@ -1049,14 +1309,37 @@ class EforsyningClient:
     # -- login -----------------------------------------------------------
     async def async_get_app_server(self) -> str:
         """Public lookup of the supplier API server (no credentials)."""
-        data = await self._request(
-            "GET", f"{self._base_url}{_SETTINGS_PATH}{self._supplier_id}", what="GetVaerkSettings"
-        )
-        self.vaerk_settings = dict(data or {})
-        uri = str((data or {}).get("AppServerUri") or "").strip()
-        if not uri.startswith("https://"):
+        try:
+            vaerker = await self._request(
+                "GET",
+                f"{_umbraco_base_url(self._base_url)}{_VAERKSLISTE_PATH}",
+                what="GetVaerkerMedEforsyningerForTekniker",
+            )
+        except EforsyningError as err:
+            if "HTTP 404" not in str(err):
+                raise
+            data = await self._request(
+                "GET", f"{self._base_url}{_SETTINGS_PATH}{self._supplier_id}", what="GetVaerkSettings"
+            )
+            self.vaerk_settings = dict(data or {})
+            uri = str((data or {}).get("AppServerUri") or "").strip()
+            if not uri.startswith("https://"):
+                raise EforsyningError("E|Forsyning: ukendt forsyningid (ingen AppServerUri)")
+            self._api = uri if uri.endswith("/") else uri + "/"
+            return self._api
+
+        entry = _find_vaerk_by_supplier_id(vaerker, self._supplier_id)
+        if not entry:
             raise EforsyningError("E|Forsyning: ukendt forsyningid (ingen AppServerUri)")
-        self._api = uri if uri.endswith("/") else uri + "/"
+        self.vaerk_settings = {
+            "AppServerUri": entry["app_server_url"],
+            "EforsyningUri": entry["portal_url"],
+            "ForsyningsNavn": entry["name"],
+            "EforsyningKey": entry["eforsyning_key"],
+            "Route": entry["route"],
+            "ForsyningId": entry["supplier_id"],
+        }
+        self._api = entry["app_server_url"]
         return self._api
 
     async def async_login(self) -> None:
@@ -1199,13 +1482,26 @@ class EforsyningClient:
 
         None when the utility has no such page/script (not an error).
         """
+        ef_key = str(self.vaerk_settings.get("EforsyningKey") or "").strip()
+        if ef_key and is_uuid(ef_key):
+            url = (
+                f"{_umbraco_base_url(self._base_url)}{_DELIVERY_CONTENT_PATH}"
+                f"?fetch=children%3A{quote(ef_key, safe='')}"
+                f"&filter=contentType%3A{_BENCHMARK_CONTENT_TYPE}&take=2"
+            )
+            data = await self._request("GET", url, what=_BENCHMARK_PAGE)
+            script = _clean_fof_script(parse_side_data(data).get("fofScript", ""))
+            if not script or len(script) > _BENCHMARK_SCRIPT_MAX:
+                return None
+            return script
+
         site = normalize_eforsyning_url(str(self.vaerk_settings.get("EforsyningUri") or ""))
         if not site:
             return None
         data = await self._request(
             "GET", f"{site.rstrip('/')}/{_BENCHMARK_PAGE}", what=_BENCHMARK_PAGE
         )
-        script = parse_side_data(data).get("fofScript", "").strip()
+        script = _clean_fof_script(parse_side_data(data).get("fofScript", ""))
         if not script or len(script) > _BENCHMARK_SCRIPT_MAX:
             return None
         return script

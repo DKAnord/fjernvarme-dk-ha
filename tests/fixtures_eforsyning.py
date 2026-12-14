@@ -83,7 +83,40 @@ YEAR_MARKER = {"aarsmaerke": 2026, "aarsmaerke_start": "01-01-2026", "aarsmaerke
 
 
 PORTAL_URL = "https://eforsyning.dk/testvaerk/"
+EFORSYNING_KEY = "62b8c463-3754-4d74-861d-7cfe3886da73"
 SETTINGS_WITH_SITE = {**SETTINGS, "EforsyningUri": PORTAL_URL}
+VAERKSLISTE = [
+    {
+        "vaerkNavn": "Testværk",
+        "vaerkNodeId": 1001,
+        "vaerkKey": "11111111-2222-3333-4444-555555555555",
+        "forsyningId": SUPPLIER_ID.lower(),
+        "eforsyningNodeId": 1002,
+        "eforsyningKey": EFORSYNING_KEY,
+        "eforsyningFirmanavn": "Testværk",
+        "appServerUri": f" {APP_SERVER}",
+        "siteUrl": PORTAL_URL,
+        "route": "testvaerk",
+    },
+    {
+        "vaerkNavn": "Test Vandværk",
+        "forsyningId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "eforsyningKey": "99999999-8888-7777-6666-555555555555",
+        "eforsyningFirmanavn": "Test Vandværk",
+        "appServerUri": "https://api.example.invalid/vand/",
+        "siteUrl": "https://eforsyning.dk/testvand/",
+        "route": "testvand",
+    },
+    {
+        "vaerkNavn": "Ugyldig licens",
+        "forsyningId": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+        "eforsyningKey": "88888888-7777-6666-5555-444444444444",
+        "eforsyningFirmanavn": "Ugyldig licens",
+        "appServerUri": "https://api.example.invalid/bad/",
+        "siteUrl": "https://localhost:51144/bad/",
+        "route": "bad",
+    },
+]
 # Shortened FOF script (the real one is ~1.8 kB of server-side template code).
 FOF_SCRIPT = "[+findEjendomsfaktor;101+][+iforb;-1;nej+][+findNormtal;-1+]\n{\n\"Normtal\": \"[normtal_1]\"\n}"
 # Umbraco page settings for "sammenlign-forbrug" (?alttemplate-less JSON page).
@@ -93,6 +126,19 @@ SAMMENLIGN_PAGE = {
         {"Alias": "topIndhold", "Value": "<p>Grafen viser dit forbrug pr. m<sup>2</sup></p>"},
         {"Alias": "fofScript", "Value": FOF_SCRIPT},
     ]
+}
+DELIVERY_SAMMENLIGN_PAGE = {
+    "total": 1,
+    "items": [
+        {
+            "id": "77777777-6666-5555-4444-333333333333",
+            "contentType": "sammenlignForbrug",
+            "properties": {
+                "fofScript": {"markup": FOF_SCRIPT, "blocks": []},
+                "topIndhold": {"markup": "<p>Grafen viser dit forbrug</p>", "blocks": []},
+            },
+        }
+    ],
 }
 # api/getnormtal answer as seen for Hadsten Varmeværk (decimal commas, MWh/m²).
 NORMTAL = {
@@ -241,6 +287,7 @@ class FakeSession:
     def __init__(self, routes: dict[str, Any] | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
         self.routes = {
+            "GetVaerkerMedEforsyningerForTekniker": VAERKSLISTE,
             "GetVaerkSettings": SETTINGS,
             "getsecuritytoken": TOKEN,
             "system/login": LOGIN_OK,

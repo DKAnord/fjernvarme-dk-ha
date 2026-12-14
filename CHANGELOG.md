@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet
+- **E|Forsyning: migrér værksopslag, værksliste & normtal til Umbraco 18 API ([issue #143](https://github.com/DKAnord/fjernvarme-dk-ha/issues/143), tak til `@JanSkinnerup`):** Efter E|Forsynings overgang til Umbraco 18 (`umbraco.eforsyning.dk`) den 14. december 2026 returnerede det hidtidige `GetVaerkSettings`-endpoint HTTP 404 for alle E|Forsyning-værker. Klienten henter nu værksmetadata, live-værksliste og URL/slug-opslag via `GetVaerkerMedEforsyningerForTekniker` samt *Sammenlign forbrug* (`fofScript`) via Umbraco Delivery API v2 (`sammenlignForbrug`), med automatisk fallback til legacy-endpoints.
+
 ## [1.8.7] - 2026-12-13
 
 ### Tilføjet & Rettet

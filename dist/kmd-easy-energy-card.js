@@ -450,7 +450,7 @@
       const syncSt = statusEnt ? (hass?.states?.[statusEnt]?.state || "") : "";
       const capsSig = Array.isArray(st?.attributes?.capabilities) ? st.attributes.capabilities.join(",") : "";
       const sig = st
-        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.cooling?.latest ?? ""}|${st.attributes?.latest_reading?.date || ""}|${st.attributes?.latest_reading?.temp_forward ?? ""}|${st.attributes?.latest_reading?.m3 ?? ""}|${st.attributes?.daily_m3?.total ?? ""}|${st.attributes?.insights?.daily_temp_corr?.days ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
+        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.cooling?.latest ?? ""}|${st.attributes?.latest_reading?.date || ""}|${st.attributes?.latest_reading?.temp_forward ?? ""}|${st.attributes?.latest_reading?.m3 ?? ""}|${st.attributes?.daily_m3?.total ?? ""}|${st.attributes?.insights?.daily_temp_corr?.days ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${st.attributes?.forecast?.expected_kwh ?? ""}|${st.attributes?.forecast?.source ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
         : "none";
       if (sig === this._lastSig) return;
       this._lastSig = sig;
@@ -2037,11 +2037,19 @@
                 <div class="k-sub">${esc(coolSub)}</div>
               </div>`;
             })() : ""}
-            ${showForecastKpi ? `<div class="kpi">
-              <div class="k-lbl">${esc(t.kpi_fc)}</div>
-              <div class="k-val good">${fmtInt(expK)} kWh</div>
-              <div class="k-sub">${budK > 0 ? `${fcPct > 0 ? "+" : ""}${fcPct}% ${lang === "en" ? "vs. budget" : "mod budget"} (${fmtInt(budK)} kWh)${fc.period ? ` · ${esc(fc.period)}` : ""}` : esc(fc.period || (lang === "en" ? "Current period" : "Aktuel periode"))}</div>
-            </div>` : ""}
+            ${showForecastKpi ? (() => {
+              const fcSrcTxt = fc.source === "degree_day"
+                ? (lang === "en" ? " · degree-days" : " · graddage")
+                : "";
+              const fcSub = budK > 0
+                ? `${fcPct > 0 ? "+" : ""}${fcPct}% ${lang === "en" ? "vs. budget" : "mod budget"} (${fmtInt(budK)} kWh)${fc.period ? ` · ${esc(fc.period)}` : ""}${fcSrcTxt}`
+                : `${esc(fc.period || (lang === "en" ? "Current period" : "Aktuel periode"))}${fcSrcTxt}`;
+              return `<div class="kpi" data-kpi="forecast">
+                <div class="k-lbl">${esc(t.kpi_fc)}</div>
+                <div class="k-val good">${fmtInt(expK)} kWh</div>
+                <div class="k-sub">${fcSub}</div>
+              </div>`;
+            })() : ""}
             ${showBillingKpi ? `<div class="kpi">
               <div class="k-lbl">${esc(t.kpi_bill)} ${curYr}</div>
               <div class="k-val">${hasBillTotal ? `${fmtInt(billTotalRaw)} kr.` : `${fmtDec(bl.saldo_kr, 2)} kr.`}</div>

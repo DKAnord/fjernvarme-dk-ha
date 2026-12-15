@@ -2092,3 +2092,165 @@ def test_kmd_hourly_m3_daily_m3_updates_across_syncs_and_month_rollover(tmp_path
     assert state["daily_m3"]["days"] == {"1": 2.4, "2": 2.4}
     assert state["daily_m3"]["total"] == pytest.approx(4.8)
     assert vol_sensor.native_value == pytest.approx(4.8)
+
+
+@pytest.mark.asyncio
+async def test_kmd_calendar_year_forecast_uses_degree_day_and_preserves_kmd_actual(
+    tmp_path: Path,
+) -> None:
+    """Issue #153: calendar-year KMD Prognose uses degree_day forecast_annual_kwh."""
+    import datetime as dt
+
+    daily_kwh_history = {
+        f"2026-12-{d:02d}": 80.0 for d in range(1, 15)
+    }
+    daily_temp = {
+        f"2026-12-{d:02d}": 2.0 for d in range(1, 15)
+    }
+    store = FakeStore(
+        {
+            "annual": {"2026": 15065.0},
+            "monthly": {"2026": {"Jan": 2400.0, "Dec": 1120.0}},
+            "daily": {
+                "month": "December 2026",
+                "days": {str(d): 80.0 for d in range(1, 15)},
+                "total": 1120.0,
+                "latest_date": "2026-12-14",
+                "latest_complete": True,
+            },
+            "daily_kwh_history": daily_kwh_history,
+            "weather": {"daily_temp": daily_temp},
+            "settlement_period": {
+                "DateFrom": "2026-01-01T00:00:00Z",
+                "DateTo": "2026-12-31T00:00:00Z",
+            },
+            "forecast": {
+                "period": "01.01.2026 - 31.12.2026",
+                "expected_kwh": 15756,
+                "budget_kwh": 16000,
+            },
+        }
+    )
+    coord, _, _, _ = make_coordinator(tmp_path, store=store)
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 12, 15)):
+        await coord.async_initialize_cache()
+        state = await coord._async_update_data()
+
+    dd_fc = state["degree_day"]["forecast_annual_kwh"]
+    assert dd_fc is not None
+    assert dd_fc > 15756
+    assert state["forecast"]["expected_kwh"] == round(float(dd_fc))
+    assert state["forecast"]["source"] == "degree_day"
+    assert state["forecast"]["kmd_actual_kwh"] == 15756
+    assert state["forecast"]["budget_kwh"] == 16000
+
+
+@pytest.mark.asyncio
+async def test_kmd_non_calendar_or_rollover_or_no_hdd_keeps_kmd_forecast(
+    tmp_path: Path,
+) -> None:
+    """Issue #153: non-calendar periods, year rollover, or missing HDD keep KMD value."""
+    import datetime as dt
+
+    daily_kwh_history = {f"2026-12-{d:02d}": 80.0 for d in range(1, 15)}
+    daily_temp = {f"2026-12-{d:02d}": 2.0 for d in range(1, 15)}
+
+    # 1) Non-calendar settlement periods stay on KMD's own value
+    for period, df_iso, dt_iso in (
+        ("01.11.2026 - 30.11.2026", "2026-11-01T00:00:00Z", "2026-11-30T00:00:00Z"),
+        ("01.04.2026 - 31.03.2027", "2026-04-01T00:00:00Z", "2027-03-31T00:00:00Z"),
+    ):
+        store = FakeStore(
+            {
+                "annual": {"2026": 15065.0},
+                "daily": {
+                    "month": "December 2026",
+                    "days": {str(d): 80.0 for d in range(1, 15)},
+                    "total": 1120.0,
+                    "latest_date": "2026-12-14",
+                    "latest_complete": True,
+                },
+                "daily_kwh_history": dict(daily_kwh_history),
+                "weather": {"daily_temp": dict(daily_temp)},
+                "settlement_period": {"DateFrom": df_iso, "DateTo": dt_iso},
+                "forecast": {
+                    "period": period,
+                    "expected_kwh": 2200,
+                    "budget_kwh": 2500,
+                },
+            }
+        )
+        coord, _, _, _ = make_coordinator(tmp_path, store=store)
+        with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 12, 15)):
+            await coord.async_initialize_cache()
+            state = await coord._async_update_data()
+        assert state["degree_day"]["forecast_annual_kwh"] is not None
+        assert state["forecast"]["expected_kwh"] == 2200
+        assert state["forecast"]["source"] == "kmd"
+
+    # 2) Year rollover (2027-01-02 with 2026 cached period & prior source="degree_day")
+    store_rollover = FakeStore(
+        {
+            "annual": {"2026": 15065.0},
+            "daily": {
+                "month": "December 2026",
+                "days": {str(d): 80.0 for d in range(1, 15)},
+                "total": 1120.0,
+                "latest_date": "2026-12-14",
+                "latest_complete": True,
+            },
+            "daily_kwh_history": dict(daily_kwh_history),
+            "weather": {"daily_temp": dict(daily_temp)},
+            "settlement_period": {
+                "DateFrom": "2026-01-01T00:00:00Z",
+                "DateTo": "2026-12-31T00:00:00Z",
+            },
+            "forecast": {
+                "period": "01.01.2026 - 31.12.2026",
+                "expected_kwh": 16375,
+                "kmd_actual_kwh": 15756,
+                "budget_kwh": 16000,
+                "source": "degree_day",
+            },
+        }
+    )
+    coord_roll, _, _, _ = make_coordinator(tmp_path, store=store_rollover)
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2027, 1, 2)):
+        await coord_roll.async_initialize_cache()
+        state_roll = await coord_roll._async_update_data()
+    assert state_roll["forecast"]["expected_kwh"] == 15756
+    assert state_roll["forecast"]["source"] == "kmd"
+
+    # 3) Calendar-year KMD period without weather/HDD data falls back to kmd_actual_kwh
+    store_no_hdd = FakeStore(
+        {
+            "annual": {"2026": 15065.0},
+            "daily": {
+                "month": "December 2026",
+                "days": {str(d): 80.0 for d in range(1, 15)},
+                "total": 1120.0,
+                "latest_date": "2026-12-14",
+                "latest_complete": True,
+            },
+            "daily_kwh_history": dict(daily_kwh_history),
+            "weather": {},
+            "settlement_period": {
+                "DateFrom": "2026-01-01T00:00:00Z",
+                "DateTo": "2026-12-31T00:00:00Z",
+            },
+            "forecast": {
+                "period": "01.01.2026 - 31.12.2026",
+                "expected_kwh": 16375,
+                "kmd_actual_kwh": 15756,
+                "budget_kwh": 16000,
+                "source": "degree_day",
+            },
+        }
+    )
+    coord_nohdd, _, _, _ = make_coordinator(tmp_path, store=store_no_hdd)
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 12, 15)):
+        await coord_nohdd.async_initialize_cache()
+        state_nohdd = await coord_nohdd._async_update_data()
+    assert state_nohdd["degree_day"]["forecast_annual_kwh"] is None
+    assert state_nohdd["forecast"]["expected_kwh"] == 15756
+    assert state_nohdd["forecast"]["source"] == "kmd"

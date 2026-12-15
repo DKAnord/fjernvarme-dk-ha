@@ -602,6 +602,9 @@ def _migrate_unscaled_kmd_cache(state: dict[str, Any]) -> bool:
                 forecast[key] = round(float(raw_v) * factor)
             elif _is_num(forecast.get(key)):
                 forecast[key] = round(float(forecast[key]) * factor)
+        if _is_num(forecast.get("expected_kwh")):
+            forecast["kmd_actual_kwh"] = forecast["expected_kwh"]
+            forecast["source"] = "kmd"
 
     state["kmd_unscaled_migrated"] = factor
     state["kmd_energy_unit"] = str((unit or {}).get("Name") or "")
@@ -2063,6 +2066,47 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         forecast["as_of_date"] = forecast_as_of.isoformat()
         state["degree_day"] = forecast
 
+        fc_obj = state.get("forecast")
+        if self.backend == BACKEND_KMD and isinstance(fc_obj, dict):
+            kmd_actual = fc_obj.get("kmd_actual_kwh")
+            if not (
+                isinstance(kmd_actual, (int, float))
+                and not isinstance(kmd_actual, bool)
+                and float(kmd_actual) > 0
+            ):
+                raw_fc_exp = fc_obj.get("expected_kwh")
+                if (
+                    isinstance(raw_fc_exp, (int, float))
+                    and not isinstance(raw_fc_exp, bool)
+                    and float(raw_fc_exp) > 0
+                ):
+                    kmd_actual = round(float(raw_fc_exp))
+                    fc_obj["kmd_actual_kwh"] = kmd_actual
+            dd_fc = forecast.get("forecast_annual_kwh")
+            use_degree_day = (
+                self._is_calendar_year_period(
+                    fc_obj.get("period"), state.get("settlement_period"), today.year
+                )
+                and forecast_as_of.year == today.year
+                and isinstance(ytd, (int, float))
+                and not isinstance(ytd, bool)
+                and float(ytd) > 0
+                and isinstance(dd_fc, (int, float))
+                and not isinstance(dd_fc, bool)
+                and float(dd_fc) > 0
+            )
+            if use_degree_day:
+                fc_obj["expected_kwh"] = round(float(dd_fc))
+                fc_obj["source"] = "degree_day"
+            else:
+                if (
+                    isinstance(kmd_actual, (int, float))
+                    and not isinstance(kmd_actual, bool)
+                    and float(kmd_actual) > 0
+                ):
+                    fc_obj["expected_kwh"] = round(float(kmd_actual))
+                fc_obj["source"] = "kmd"
+
         ef_summary = (state.get("eforsyning") or {}).get("billing_summary")
         if not isinstance(ef_summary, Mapping):
             ef_summary = {}
@@ -2425,6 +2469,32 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except ValueError:
                 pass
         return None
+
+    @classmethod
+    def _is_calendar_year_period(
+        cls,
+        period: Any,
+        settlement_period: Mapping[str, Any] | None,
+        year: int,
+    ) -> bool:
+        """Return True when the settlement period matches 01.01.<year> - 31.12.<year>."""
+        if isinstance(period, str):
+            parts = [p.strip() for p in period.split(" - ")]
+            if (
+                len(parts) == 2
+                and parts[0] == f"01.01.{year}"
+                and parts[1] == f"31.12.{year}"
+            ):
+                return True
+        if isinstance(settlement_period, Mapping):
+            sp_start = cls._parse_any_date(settlement_period.get("DateFrom"))
+            sp_end = cls._parse_any_date(settlement_period.get("DateTo"))
+            if (
+                sp_start == dt_mod.date(year, 1, 1)
+                and sp_end == dt_mod.date(year, 12, 31)
+            ):
+                return True
+        return False
 
     @classmethod
     def _parse_daily_month_start(
@@ -3365,10 +3435,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         if ov.get("Actual") and ov.get("Expected"):
                             df_p = str(sp.get("DateFrom"))[:10].split("-")
                             dt_p = str(sp.get("DateTo"))[:10].split("-")
+                            act_kwh = round(float(ov["Actual"]["Value"]) * energy_factor)
                             state["forecast"] = {
                                 "period": f"{df_p[2]}.{df_p[1]}.{df_p[0]} - {dt_p[2]}.{dt_p[1]}.{dt_p[0]}",
-                                "expected_kwh": round(float(ov["Actual"]["Value"]) * energy_factor),
+                                "expected_kwh": act_kwh,
+                                "kmd_actual_kwh": act_kwh,
                                 "budget_kwh": round(float(ov["Expected"]["Value"]) * energy_factor),
+                                "source": "kmd",
                             }
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Optional settlement/overview failed: %s", err)

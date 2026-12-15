@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet
+- **KMD: brug graddage-årsprognose (`forecast_annual_kwh`) på kalenderårs-Prognose-flisen ([issue #153](https://github.com/DKAnord/fjernvarme-dk-ha/issues/153), tak til `@julianpedersen144-jpg`):** Når KMD's afregningsperiode dækker det aktuelle kalenderår (`01.01.ÅÅÅÅ - 31.12.ÅÅÅÅ`), bruger `forecast.expected_kwh` og kortets **Prognose**-flise nu integrationens graddage-baserede årsprognose (med `· graddage`-markering) i stedet for KMD's flade/ikke-vejrkorrigerede `overview["Actual"]["Value"]` (som fortsat bevares som `forecast.kmd_actual_kwh` og bruges ved kortere/skæve afregningsperioder eller manglende graddagedata).
+
 ## [1.8.9] - 2026-12-15
 
 ### Forbedret & Rettet

@@ -941,6 +941,46 @@ assert.ok(
   fcPeriodEnHtml.includes("+391% vs. budget (224 kWh) · 01.11.2026 - 30.11.2026"),
   "shows English vs. budget and settlement period on Forecast KPI"
 );
+assert.ok(
+  !fcPeriodDaHtml.includes("· graddage") && !fcPeriodEnHtml.includes("· degree-days"),
+  "does not show degree-days suffix when source is not degree_day"
+);
+
+// 22b) Degree-day sourced calendar-year forecast shows graddage / degree-days suffix (#153)
+const fcDdDaHtml = render({
+  backend: "kmd",
+  capabilities: ["daily", "monthly", "forecast"],
+  forecast: {
+    expected_kwh: 16375,
+    budget_kwh: 16000,
+    kmd_actual_kwh: 15756,
+    period: "01.01.2026 - 31.12.2026",
+    source: "degree_day",
+  },
+}, []).shadowRoot.innerHTML;
+assert.ok(
+  fcDdDaHtml.includes("+2% mod budget (16.000 kWh) · 01.01.2026 - 31.12.2026 · graddage"),
+  "shows Danish degree-days suffix on Prognose KPI when source is degree_day"
+);
+
+const fcDdEnCard = new Card();
+fcDdEnCard.setConfig({ language: "en" });
+fcDdEnCard.hass = mkHass({
+  backend: "kmd",
+  capabilities: ["daily", "monthly", "forecast"],
+  forecast: {
+    expected_kwh: 16375,
+    budget_kwh: 16000,
+    kmd_actual_kwh: 15756,
+    period: "01.01.2026 - 31.12.2026",
+    source: "degree_day",
+  },
+}, []);
+const fcDdEnHtml = fcDdEnCard.shadowRoot.innerHTML;
+assert.ok(
+  fcDdEnHtml.includes("+2% vs. budget (16.000 kWh) · 01.01.2026 - 31.12.2026 · degree-days"),
+  "shows English degree-days suffix on Forecast KPI when source is degree_day"
+);
 
 // 24) KMD EnergyKey / Webtools 3 (Frederiksberg): cooling ΔT KPI/chart/insight + auth label + DanskForbrugCard pill
 const wtHtml = render({

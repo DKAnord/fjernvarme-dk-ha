@@ -85,7 +85,12 @@ def compact_hourly_point(item: dict[str, Any], *, factor: float = 1.0) -> dict[s
 
 
 def merge_hourly_points(*series: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplicate hourly points by DateFrom, preferring complete rows."""
+    """Deduplicate hourly points by DateFrom, preferring complete rows.
+
+    KMD can deliver an hour as a *complete* ``0`` (typically 00-01 local time)
+    and only later return the real reading. A later complete, positive value
+    therefore replaces a cached zero; a later zero never replaces a reading.
+    """
     by_key: dict[str, dict[str, Any]] = {}
     for group in series:
         for raw in group:
@@ -100,7 +105,11 @@ def merge_hourly_points(*series: Iterable[dict[str, Any]]) -> list[dict[str, Any
                 continue
             key = str(point["DateFrom"])
             existing = by_key.get(key)
-            if existing is None or (point["IsComplete"] and not existing["IsComplete"]):
+            if (
+                existing is None
+                or (point["IsComplete"] and not existing["IsComplete"])
+                or (point["IsComplete"] and not existing["Value"] and (point["Value"] or 0) > 0)
+            ):
                 by_key[key] = point
     return [by_key[k] for k in sorted(by_key)]
 

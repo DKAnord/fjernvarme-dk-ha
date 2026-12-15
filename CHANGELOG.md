@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Forbedret & Rettet
+- **KMD: timen 00-01 blev hængende på 0 kWh i Energi-statistikken:** `merge_hourly_points()` lader nu en senere komplet, positiv timeværdi erstatte et cachet komplet `0`. Før blev et nul fra KMD aldrig rettet, så døgnsummen af timestatistikken lå under KMD's eget døgntal. Nuller i den aktuelle måned rettes ved næste synkronisering; tidligere måneder hentes ikke igen.
+
 ## [1.8.9] - 2026-12-15
 
 ### Forbedret & Rettet

@@ -53,6 +53,19 @@ def test_merge_hourly_points_prefers_complete() -> None:
     assert merged[0]["IsComplete"] is True
 
 
+def test_merge_hourly_points_replaces_cached_complete_zero() -> None:
+    """A complete 0 (KMD's zero-filled midnight hour) heals once the real value arrives."""
+    key = "2026-12-11T23:00:00.000Z"  # 00:00 local time on 12 Dec
+    cached = [{"DateFrom": key, "Value": 0, "IsComplete": True}]
+    real = [{"DateFrom": key, "Value": 11, "IsComplete": True}]
+    assert merge_hourly_points(cached, real)[0]["Value"] == 11
+    # Never the other way round, and existing readings are left alone.
+    assert merge_hourly_points(real, cached)[0]["Value"] == 11
+    assert merge_hourly_points(real, [{"DateFrom": key, "Value": 12, "IsComplete": True}])[0]["Value"] == 11
+    # An incomplete value must not replace a complete zero.
+    assert merge_hourly_points(cached, [{"DateFrom": key, "Value": 5, "IsComplete": False}])[0]["Value"] == 0
+
+
 def test_hour_start_local_floors() -> None:
     dt = datetime(2026, 11, 1, 10, 45, tzinfo=ZoneInfo("Europe/Copenhagen"))
     assert hour_start_local(dt).minute == 0

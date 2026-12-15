@@ -2,12 +2,13 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.8.10] - 2026-12-15
 
 ### Forbedret & Rettet
 - **KMD: brug graddage-årsprognose (`forecast_annual_kwh`) på kalenderårs-Prognose-flisen ([issue #153](https://github.com/DKAnord/fjernvarme-dk-ha/issues/153), tak til `@julianpedersen144-jpg`):** Når KMD's afregningsperiode dækker det aktuelle kalenderår (`01.01.ÅÅÅÅ - 31.12.ÅÅÅÅ`), bruger `forecast.expected_kwh` og kortets **Prognose**-flise nu integrationens graddage-baserede årsprognose (med `· graddage`-markering) i stedet for KMD's flade/ikke-vejrkorrigerede `overview["Actual"]["Value"]` (som fortsat bevares som `forecast.kmd_actual_kwh` og bruges ved kortere/skæve afregningsperioder eller manglende graddagedata).
 - **KMD: ret cachede 0-timer i Energi-statistikken ([PR #151](https://github.com/DKAnord/fjernvarme-dk-ha/pull/151), tak til `@julianpedersen144-jpg`):** `merge_hourly_points()` lader nu en senere komplet, positiv timeværdi erstatte et cachet komplet `0`. Før blev et nul fra KMD aldrig rettet, så døgnsummen af timestatistikken lå under KMD's eget døgntal. Nuller i den aktuelle måned rettes ved næste synkronisering; tidligere måneder hentes ikke igen.
-- **Kort: vis sidste års udetemperatur som stiplet linje i månedsgrafen ([PR #152](https://github.com/DKAnord/fjernvarme-dk-ha/pull/152), tak til `@julianpedersen144-jpg`):** *Månedligt forbrug* tegner nu forrige års månedstemperatur som en stiplet linje ved siden af årets, og begge temperaturer vises i tooltips. Data findes allerede i `weather.monthly_temp`, så der hentes intet nyt.
+- **Kort: vis sidste års udetemperatur som stiplet linje i månedsgrafen ([PR #152](https://github.com/DKAnord/fjernvarme-dk-ha/pull/152), tak til `@julianpedersen144-jpg`):** *Månedligt forbrug* tegner nu forrige års månedstemperatur som en stiplet linje ved siden af årets, og begge temperaturer vises i tooltips (inkl. tema-tilpasset kontrast i lyst/mørkt tema). Data findes allerede i `weather.monthly_temp`, så der hentes intet nyt.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.10`.
 
 ## [1.8.9] - 2026-12-15
 

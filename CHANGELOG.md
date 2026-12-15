@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Forbedret & Rettet
+- **Månedsgrafen viser også sidste års udetemperatur:** *Månedligt forbrug* tegner nu forrige års månedstemperatur som en stiplet linje ved siden af årets, og begge temperaturer vises i tooltips. Data findes allerede i `weather.monthly_temp`, så der hentes intet nyt.
+
 ## [1.8.9] - 2026-12-15
 
 ### Forbedret & Rettet

@@ -93,4 +93,21 @@ const c = new Card(); c.setConfig({ language: "en" });
 c.hass = mkHass({ capabilities: ALL_KMD, weather: WX, temp_source: "open_meteo_utility" }, []);
 assert.ok(c.shadowRoot.innerHTML.includes("Outdoor temp: Open-Meteo (utility location)"));
 
+// 7) Monthly chart: last year's temperature as a dashed line, only when there is data for it.
+const monthlyPanel = (monthly_temp) => {
+  const html = render({
+    capabilities: ALL_KMD, backend: "kmd", weather: { monthly_temp },
+    annual: { "2025": 200, "2026": 300 }, monthly: { "2025": { Jan: 90, Feb: 110 }, "2026": { Jan: 160, Feb: 140 } },
+  }).shadowRoot.innerHTML;
+  const i = html.indexOf('data-section="monthly"');
+  assert.ok(i >= 0, "monthly panel is rendered");
+  return html.slice(i, html.indexOf("</svg>", i));
+};
+const both = monthlyPanel({ "2025-01": 2.4, "2025-02": 1.7, "2026-01": -1.2, "2026-02": -0.7 });
+assert.ok(both.includes('class="temp-prev"'), "dashed line for the previous year");
+assert.ok(both.includes("°C 2026</span>") && both.includes("°C 2025</span>"), "legend names both years");
+assert.ok(both.includes("2026 -1,2°C") && both.includes("2025 2,4°C"), "tooltip shows both temperatures");
+const onlyCur = monthlyPanel({ "2026-01": -1.2, "2026-02": -0.7 });
+assert.ok(!onlyCur.includes('class="temp-prev"') && !onlyCur.includes("°C 2025</span>"), "no previous-year line without data");
+
 console.log("card_outdoor_temp.test.js: OK");

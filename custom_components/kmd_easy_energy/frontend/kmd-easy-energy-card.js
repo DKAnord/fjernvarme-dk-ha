@@ -469,7 +469,8 @@
       const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
       const vals = MONTHS.flatMap((m) => [mCur[m], mPrev[m]]).filter((v) => typeof v === "number");
       const maxKwh = Math.max(3000, ...vals, 1);
-      const temps = MONTHS.map((_, i) => mTemp[`${curYr}-${String(i + 1).padStart(2, "0")}`]).filter((v) => typeof v === "number");
+      const tempOf = (yr, i) => mTemp[`${yr}-${String(i + 1).padStart(2, "0")}`];
+      const temps = MONTHS.flatMap((_, i) => [tempOf(curYr, i), tempOf(prevYr, i)]).filter((v) => typeof v === "number");
       const hasMonthlyTemps = temps.length > 0;
       const minT = Math.min(-2, ...temps), maxT = Math.max(20, ...temps);
       const xStep = cw / 12;
@@ -494,32 +495,42 @@
 
       let bars = "";
       const pts = [];
+      const ptsPrev = [];
       MONTHS.forEach((m, i) => {
         const cx = pad.l + xStep * (i + 0.5);
         const vPrev = mPrev[m];
         const vCur = mCur[m];
-        const tCur = mTemp[`${curYr}-${String(i + 1).padStart(2, "0")}`];
+        const tCur = tempOf(curYr, i);
+        const tPrev = tempOf(prevYr, i);
+        const tempTip = [[curYr, tCur], [prevYr, tPrev]]
+          .filter(([, v]) => typeof v === "number")
+          .map(([yr, v]) => ` · ${t.outdoor} ${yr} ${fmtDec(v)}°C`)
+          .join("");
         const bw = Math.min(15, xStep * 0.34);
 
         if (typeof vPrev === "number") {
           const y = yKwh(vPrev);
-          bars += `<rect x="${cx - bw - 1}" y="${y}" width="${bw}" height="${Math.max(1, pad.t + ch - y)}" rx="3" fill="rgba(148,163,184,0.45)" tabindex="0" data-tip="${m}: ${prevYr} = ${fmtInt(vPrev)} kWh${typeof vCur === 'number' ? ` · ${curYr} = ${fmtInt(vCur)} kWh` : ''}${typeof tCur === 'number' ? ` · ${t.outdoor} ${fmtDec(tCur)}°C` : ''}"/>`;
+          bars += `<rect x="${cx - bw - 1}" y="${y}" width="${bw}" height="${Math.max(1, pad.t + ch - y)}" rx="3" fill="rgba(148,163,184,0.45)" tabindex="0" data-tip="${m}: ${prevYr} = ${fmtInt(vPrev)} kWh${typeof vCur === 'number' ? ` · ${curYr} = ${fmtInt(vCur)} kWh` : ''}${tempTip}"/>`;
         }
         if (typeof vCur === "number") {
           const y = yKwh(vCur);
           const costTip = typeof mCost[m] === "number" ? ` · ~${fmtInt(mCost[m])} kr.` : "";
-          bars += `<rect x="${cx + 1}" y="${y}" width="${bw}" height="${Math.max(1, pad.t + ch - y)}" rx="3" fill="url(#gHeat)" tabindex="0" data-tip="${m}: ${curYr} = ${fmtInt(vCur)} kWh${costTip}${typeof vPrev === 'number' ? ` (${prevYr}: ${fmtInt(vPrev)} kWh)` : ''}${typeof tCur === 'number' ? ` · ${t.outdoor} ${fmtDec(tCur)}°C` : ''}"/>`;
+          bars += `<rect x="${cx + 1}" y="${y}" width="${bw}" height="${Math.max(1, pad.t + ch - y)}" rx="3" fill="url(#gHeat)" tabindex="0" data-tip="${m}: ${curYr} = ${fmtInt(vCur)} kWh${costTip}${typeof vPrev === 'number' ? ` (${prevYr}: ${fmtInt(vPrev)} kWh)` : ''}${tempTip}"/>`;
         }
         if (typeof tCur === "number") {
-          pts.push([cx, yTmp(tCur), `${m} ${t.outdoor.toLowerCase()}: ${fmtDec(tCur)} °C`]);
+          pts.push([cx, yTmp(tCur), `${m} ${curYr} ${t.outdoor.toLowerCase()}: ${fmtDec(tCur)} °C${typeof tPrev === "number" ? ` (${prevYr}: ${fmtDec(tPrev)} °C)` : ""}`]);
         }
+        if (typeof tPrev === "number") ptsPrev.push([cx, yTmp(tPrev)]);
         bars += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${m}</text>`;
       });
 
       let line = "";
+      const toPath = (arr) => arr.map((p, idx) => `${idx === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+      if (ptsPrev.length > 1) {
+        line += `<path class="temp-prev" d="${toPath(ptsPrev)}" fill="none" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.8" stroke-dasharray="5,4" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
       if (pts.length > 1) {
-        const d = pts.map((p, idx) => `${idx === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
-        line = `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+        line += `<path d="${toPath(pts)}" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
         pts.forEach(([x, y, tip]) => {
           line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="#0ea5e9" stroke="var(--card-background-color, #fff)" stroke-width="1.4" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
@@ -1358,6 +1369,8 @@
 
       const showMonthlyChart = has("monthly") && MONTHS.some((m) => typeof mCur[m] === "number" || typeof mPrev[m] === "number");
       const mCurHasTemp = MONTHS.some((_, i) => typeof (wx.monthly_temp || {})[`${curYr}-${String(i + 1).padStart(2, "0")}`] === "number");
+      const mPrevTempCount = MONTHS.filter((_, i) => typeof (wx.monthly_temp || {})[`${prevYr}-${String(i + 1).padStart(2, "0")}`] === "number").length;
+      const mPrevHasTemp = mPrevTempCount > 1;
       const showReturnTempChart = has("temperatures") && rtMList.length > 0;
       const showCoolingChart = has("cooling") && !showReturnTempChart && coolMList.length > 0;
 
@@ -2190,11 +2203,12 @@
           ${chartCount > 0 ? `<div class="grid2">
             ${showMonthlyChart ? `<div class="panel" data-section="monthly">
               <div class="p-head">
-                <div class="p-title">📊 Månedligt forbrug: ${curYr} vs. ${prevYr}${mCurHasTemp ? " &amp; Udetemp" : ""}</div>
+                <div class="p-title">📊 Månedligt forbrug: ${curYr} vs. ${prevYr}${mCurHasTemp || mPrevHasTemp ? " &amp; Udetemp" : ""}</div>
                 <div class="p-leg">
                   <span><i class="dot" style="background:#f97316"></i>${curYr} kWh</span>
                   <span><i class="dot" style="background:rgba(148,163,184,0.6)"></i>${prevYr} kWh</span>
-                  ${mCurHasTemp ? `<span><i class="dot" style="background:#38bdf8"></i>${esc(t.outdoor)} °C</span>` : ""}
+                  ${mCurHasTemp ? `<span><i class="dot" style="background:#38bdf8"></i>${esc(t.outdoor)} °C${mPrevHasTemp ? ` ${curYr}` : ""}</span>` : ""}
+                  ${mPrevHasTemp ? `<span><i style="display:inline-block;width:14px;margin-right:4px;vertical-align:middle;border-top:2px dashed rgba(56,189,248,0.7)"></i>${esc(t.outdoor)} °C ${prevYr}</span>` : ""}
                 </div>
               </div>
               ${this._renderMonthlySvg(mCur, mPrev, wx.monthly_temp || {}, curYr, prevYr, t, costEst.monthly_dkk || {})}

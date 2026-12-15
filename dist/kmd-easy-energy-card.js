@@ -527,7 +527,7 @@
       let line = "";
       const toPath = (arr) => arr.map((p, idx) => `${idx === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
       if (ptsPrev.length > 1) {
-        line += `<path class="temp-prev" d="${toPath(ptsPrev)}" fill="none" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.8" stroke-dasharray="5,4" stroke-linecap="round" stroke-linejoin="round"/>`;
+        line += `<path class="temp-prev" d="${toPath(ptsPrev)}" fill="none" stroke-width="1.8" stroke-dasharray="5,4" stroke-linecap="round" stroke-linejoin="round"/>`;
       }
       if (pts.length > 1) {
         line += `<path d="${toPath(pts)}" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -1699,7 +1699,9 @@
           .p-leg { font-size: 12.5px; color: var(--secondary-text-color); display: flex; gap: 6px 10px; flex-wrap: wrap; align-items: center; max-width: 100%; min-width: 0; }
           .p-leg span { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: break-word; line-height: 1.35; }
           .dot { display: inline-block; flex-shrink: 0; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
+          .dash-leg { display: inline-block; flex-shrink: 0; width: 14px; margin-right: 4px; vertical-align: middle; border-top: 2px dashed var(--kmd-temp-axis-color, #0284c7); opacity: 0.75; }
           .svg { width: 100%; height: auto; display: block; overflow: visible; }
+          .temp-prev { stroke: var(--kmd-temp-axis-color, #0284c7); stroke-opacity: 0.7; }
           .ax { font-size: 13px; fill: var(--primary-text-color, #1e293b); opacity: 0.88; font-weight: 600; }
           .ax-sub { font-size: 11.5px; fill: var(--secondary-text-color, #64748b); font-weight: 600; }
           .ax-unit { font-size: 11px; fill: var(--secondary-text-color, #64748b); font-weight: 700; }
@@ -1861,6 +1863,8 @@
             .bad, .bn-ico.red, .ob-live.red { color: #f87171; }
             .bn-ico.blue, .link-btn, .otp-digits { color: #38bdf8; }
             .ax-t { fill: #38bdf8; }
+            .temp-prev { stroke: #38bdf8; stroke-opacity: 0.6; }
+            .dash-leg { border-top-color: #38bdf8; opacity: 0.7; }
             .ax-bonus { fill: #4ade80; }
             .ax-penalty { fill: #f87171; }
             .val { fill: var(--primary-text-color, #f8fafc); stroke: var(--card-background-color, #1c1c1c); }
@@ -2216,7 +2220,7 @@
                   <span><i class="dot" style="background:#f97316"></i>${curYr} kWh</span>
                   <span><i class="dot" style="background:rgba(148,163,184,0.6)"></i>${prevYr} kWh</span>
                   ${mCurHasTemp ? `<span><i class="dot" style="background:#38bdf8"></i>${esc(t.outdoor)} °C${mPrevHasTemp ? ` ${curYr}` : ""}</span>` : ""}
-                  ${mPrevHasTemp ? `<span><i style="display:inline-block;width:14px;margin-right:4px;vertical-align:middle;border-top:2px dashed rgba(56,189,248,0.7)"></i>${esc(t.outdoor)} °C ${prevYr}</span>` : ""}
+                  ${mPrevHasTemp ? `<span><i class="dash-leg"></i>${esc(t.outdoor)} °C ${prevYr}</span>` : ""}
                 </div>
               </div>
               ${this._renderMonthlySvg(mCur, mPrev, wx.monthly_temp || {}, curYr, prevYr, t, costEst.monthly_dkk || {})}

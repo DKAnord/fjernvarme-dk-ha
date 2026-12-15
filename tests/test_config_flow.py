@@ -172,3 +172,51 @@ def test_migrate_noop_when_current_and_refuses_future() -> None:
     future = _fake_entry({})
     future.version = 2
     assert asyncio.run(async_migrate_entry(hass, future)) is False
+
+
+def test_input_sanitizers_and_kmd_portal_url_normalization() -> None:
+    from kmd_easy_energy.config_flow import (
+        _clean_input,
+        _clean_supplier_input,
+        _looks_like_watts_redirect,
+        _normalize_kmd_portal_url,
+    )
+
+    assert _clean_input("\ufeff\u200b bru\u00a0ger \u200c") == "bru ger"
+    assert _normalize_kmd_portal_url("minvarme.kredslob.dk") == "https://minvarme.kredslob.dk"
+    assert _normalize_kmd_portal_url(" 'https://minvarme.kredslob.dk/' ") == "https://minvarme.kredslob.dk/"
+    assert _clean_supplier_input(' "{B30A6948-2461-4827-B8EB-5D93169CCB8B}" ') == "B30A6948-2461-4827-B8EB-5D93169CCB8B"
+    assert _looks_like_watts_redirect("msauth://com.seasnve.watts/x?code=a&state=b") is True
+    assert _looks_like_watts_redirect("eyJ_plain_refresh_token") is False
+
+
+def test_translations_parity_and_reconfigure_descriptions() -> None:
+    import re
+
+    cc = ROOT / "custom_components/kmd_easy_energy"
+    strings = json.loads((cc / "strings.json").read_text(encoding="utf-8"))
+    en = json.loads((cc / "translations/en.json").read_text(encoding="utf-8"))
+    da = json.loads((cc / "translations/da.json").read_text(encoding="utf-8"))
+    assert strings == en
+    assert "Dansk Fjernvarme" in en["config"]["abort"]["reconfigure_successful"]
+
+    def _flat(d: dict, prefix: str = "") -> dict[str, str]:
+        out: dict[str, str] = {}
+        for k, v in d.items():
+            p = f"{prefix}.{k}" if prefix else k
+            if isinstance(v, dict):
+                out.update(_flat(v, p))
+            else:
+                out[p] = str(v)
+        return out
+
+    f_en, f_da = _flat(en), _flat(da)
+    assert set(f_en) == set(f_da)
+    ph = re.compile(r"\{[a-zA-Z0-9_]+\}")
+    for key in f_en:
+        assert set(ph.findall(f_en[key])) == set(ph.findall(f_da[key])), key
+        assert "<" not in f_en[key] and ">" not in f_en[key], key
+        assert "<" not in f_da[key] and ">" not in f_da[key], key
+    for step in ("reconfigure_eforsyning", "reconfigure_wattson", "reconfigure_webtools", "reconfigure_verdo"):
+        assert "data_description" in da["config"]["step"][step]
+        assert "data_description" in en["config"]["step"][step]

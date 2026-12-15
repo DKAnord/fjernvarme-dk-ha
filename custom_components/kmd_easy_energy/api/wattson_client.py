@@ -32,9 +32,9 @@ Changes were made. This file is an independent reimplementation, not a copy:
 Modifications Copyright (c) 2026 Daniel / DKAnord, under the license of this
 repository.
 
-What is verified (from the Novafos-V2 code, water only) vs. assumed (heat) is
-documented in README.md. Nothing in this module has been tested against a
-real Aalborg Forsyning heat meter yet.
+What is verified (from the Novafos-V2 code, water, and live district-heating
+testing at Aalborg Forsyning, Fjernvarme Fyn, and Hillerød Forsyning) vs.
+assumed for untested utilities is documented in README.md.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -143,17 +143,30 @@ def new_login() -> PkceLogin:
     return PkceLogin(verifier=verifier, state=state, url=f"{WATTS_AUTHORIZE_URL}?{query}")
 
 
+_INVISIBLE_CHARS = "\u200b\u200c\u200d\ufeff\u00a0"
+
+
+def _strip_invisible(value: str) -> str:
+    return value.translate(str.maketrans("", "", _INVISIBLE_CHARS))
+
+
 def parse_redirect(pasted: str) -> tuple[str, str]:
     """Extract ``(code, state)`` from a pasted ``msauth://...?code=...&state=...`` URL.
 
-    Accepts the full URL, just the query string, a Chrome console line
+    Accepts the full URL, just the query string, a Chrome/Edge/Firefox console line
     ("Failed to launch 'msauth://...' because ..."), or a multi-line DevTools
-    Response Headers copy. Raises WattsOnAuthError with a short reason
-    ("no_code", "b2c_error").
+    Response Headers copy. Rejects both Unicode ``…`` and ASCII ``...`` truncated
+    values (e.g. Firefox DevTools Ctrl+C instead of right-click → Copy value).
+    Raises WattsOnAuthError with a short reason ("no_code", "b2c_error").
     """
-    text = (pasted or "").strip().strip("'\"<>")
-    if "msauth://" in text:
-        text = text[text.index("msauth://") :]
+    text = _strip_invisible(pasted or "").strip().strip("'\"<>")
+    lower = text.lower()
+    if "msauth%3a%2f%2f" in lower and "msauth://" not in lower:
+        text = unquote(text)
+        lower = text.lower()
+    if "msauth://" in lower:
+        idx = lower.index("msauth://")
+        text = text[idx:]
         for stop in ("'", '"', " ", "\r", "\n", "\t"):
             if stop in text:
                 text = text.split(stop, 1)[0]
@@ -162,13 +175,24 @@ def parse_redirect(pasted: str) -> tuple[str, str]:
             if stop in text:
                 text = text.split(stop, 1)[0]
         text = text.strip().strip("'\"<>")
+    if "..." in text or "\u2026" in text:
+        raise WattsOnAuthError("no_code")
+    text = text.rstrip(".,;)>")
     query = urlparse(text).query if "?" in text else text.lstrip("?#")
     params = parse_qs(query)
     if params.get("error"):
         raise WattsOnAuthError("b2c_error")
     code = (params.get("code") or [""])[0].strip()
     state = (params.get("state") or [""])[0].strip()
-    if not code or "\u2026" in code or "\u2026" in state:
+    if (
+        not code
+        or "\u2026" in code
+        or "\u2026" in state
+        or "..." in code
+        or "..." in state
+        or "..." in text
+        or "\u2026" in text
+    ):
         raise WattsOnAuthError("no_code")
     return code, state
 

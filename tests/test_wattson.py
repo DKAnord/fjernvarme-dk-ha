@@ -61,7 +61,11 @@ def test_login_url_is_pkce_s256_for_the_watts_app_registration() -> None:
     "pasted",
     [
         "msauth://com.seasnve.watts/fsJnZjQxAH1FUDb0pBECue0g650%3D?state=S1&code=abc123",
+        "MSAUTH://com.seasnve.watts/x?state=S1&code=abc123",
         "Failed to launch 'msauth://com.seasnve.watts/x?code=abc123&state=S1' because the scheme does not have a registered handler.",
+        "Error (msauth://com.seasnve.watts/x?code=abc123&state=S1).",
+        "msauth%3A%2F%2Fcom.seasnve.watts%2Fx%3Fstate%3DS1%26code%3Dabc123",
+        "\ufeff\u200bmsauth://com.seasnve.watts/x?code=abc123&state=S1\u00a0",
         "  code=abc123&state=S1 ",
         "location: msauth://com.seasnve.watts/x?state=S1&code=abc123\r\nstrict-transport-security: max-age=31536000",
         "location\tmsauth://com.seasnve.watts/x?code=abc123&state=S1\tcontent-length\t0",
@@ -79,6 +83,9 @@ def test_code_from_redirect_accepts_url_console_line_and_query(pasted: str) -> N
         ("https://example.invalid/", "no_code"),
         ("msauth://com.seasnve.watts/x?state=S1&code=abc\u2026xyz", "no_code"),
         ("msauth://com.seasnve.watts/x?code=abc&state=S1\u2026", "no_code"),
+        ("msauth://com.seasnve.watts/x?state=S1&code=abc...xyz", "no_code"),
+        ("msauth://com.seasnve.watts/x?code=abc&state=S1...", "no_code"),
+        ("msauth://com.seasnve.watts/...?code=abc&state=S1", "no_code"),
         ("msauth://com.seasnve.watts/x?code=abc&state=OTHER", "state_mismatch"),
         ("msauth://com.seasnve.watts/x?error=access_denied&error_description=AADB2C90091", "b2c_error"),
     ],
@@ -1212,7 +1219,38 @@ def test_translations_cover_wattson() -> None:
     assert "{status_badge}" in da["config"]["step"]["reconfigure_wattson"]["description"]
     assert "Aalborg Forsyning" in da["config"]["step"]["wattson"]["description"]
     assert "msauth://" in da["config"]["step"]["wattson"]["description"]
+    assert "Copy value" in da["config"]["step"]["wattson"]["description"]
+    assert "NS_ERROR_UNKNOWN" in da["config"]["step"]["wattson"]["description"]
+    assert "Copy value" in da["config"]["error"]["wattson_no_code"]
+    assert "..." in da["config"]["error"]["wattson_no_code"]
+    assert "data_description" in da["config"]["step"]["reconfigure_wattson"]
     assert "Aalborg Forsyning-varmemåler" not in da["config"]["error"]["wattson_no_heat_meter"]
+
+
+@pytest.mark.asyncio
+async def test_flow_wattson_routes_msauth_url_pasted_in_refresh_token_field() -> None:
+    flow = _flow()
+    form = await flow.async_step_wattson()
+    state = parse_qs(urlparse(form["description_placeholders"]["auth_url"]).query)["state"][0]
+    session = fx.FakeSession({"oauth2/v2.0/token": fx.token_body(fx.REFRESH_1)})
+    with patch("kmd_easy_energy.config_flow.async_get_clientsession", return_value=session):
+        res = await flow.async_step_wattson(
+            {"wattson_refresh_token": f"msauth://com.seasnve.watts/x?code=c0de&state={state}"}
+        )
+    assert res["type"] == "create_entry"
+    assert res["data"]["wattson_refresh_token"] == fx.REFRESH_1
+
+
+@pytest.mark.asyncio
+async def test_flow_wattson_ascii_ellipsis_returns_wattson_no_code() -> None:
+    flow = _flow()
+    form = await flow.async_step_wattson()
+    state = parse_qs(urlparse(form["description_placeholders"]["auth_url"]).query)["state"][0]
+    with patch("kmd_easy_energy.config_flow.async_get_clientsession", return_value=fx.FakeSession()):
+        res = await flow.async_step_wattson(
+            {"wattson_redirect_url": f"msauth://com.seasnve.watts/x?code=abc...xyz&state={state}"}
+        )
+    assert res["type"] == "form" and res["errors"]["base"] == "wattson_no_code"
 
 
 @pytest.mark.asyncio

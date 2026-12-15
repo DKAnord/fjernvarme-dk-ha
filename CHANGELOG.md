@@ -2,6 +2,16 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Forbedret & Rettet
+- **Watts On: Firefox `Copy value`-vejledning & afkortningsdetektion for `...` ([PR #5](https://github.com/DKAnord/fjernvarme-dk-ha/pull/5#issuecomment-7738422920), tak til `@ZenithDK`):**
+  - Tilføjet konkrete Firefox-trin i `README.md` samt `da.json`/`en.json`/`strings.json` (`GET … NS_ERROR_UNKNOWN` under **Netværk** → **Headers** → `location` → **højreklik → Copy value / Kopiér værdi**, brug **ikke** `Ctrl+C`/`Cmd+C`, som indsætter `...` midt i koden), plus Chrome/Edge `Copy value`-tip og kort Safari-vejledning.
+  - `parse_redirect()` detekterer nu også ASCII `...` (ikke kun Unicode `…`), håndterer usynlige copy-paste-tegn, case-uafhængig `msauth://`, percent-kodet `msauth%3A%2F%2F` og afsluttende konsol-tegnsætning, så afkortede kopier straks giver `wattson_no_code` med klar vejledning i stedet for misvisende `wattson_code_rejected`/`wattson_state_mismatch`. Indsættes en `msauth://`-adresse ved en fejl i *refresh token*-feltet, håndteres den nu automatisk som redirect-URL.
+- **Proaktiv UX-, input- & dokumentationsoprydning på tværs af alle backends:**
+  - **Copy-paste-hærdning:** Strippet usynlige tegn (`ZWSP`/`BOM`/`NBSP`) på tværs af alle login-felter i `config_flow.py`; rene cifre i E|Forsyning-forbrugernummer kopieret fra PDF med mellemrum (`"123 456"`) normaliseres nu automatisk; E|Forsyning UUID'er i anførselstegn/tuborgklammer og skemaløse brugerdefinerede portal-URL'er (`vejlefjernvarme.dk/eforsyning`) samt KMD-portal-URL'er uden `https://` accepteres nu gnidningsfrit.
+  - **Opdateret tekst & paritet:** Rettet forældet Watts On-synkroniseringsfrekvens i `README.md` (`dagligt kl. ca. 06:17` → `hver time` som standard), fjernet forældet `· eksperimentel`-mærkat for bekræftede ikke-Watts On-backends (E|Forsyning, Verdo, Webtools) på dashboard-kortet og i E|Forsyning-dialogen, tilføjet manglende `data_description` på alle 4 `reconfigure_*`-trin, rettet engelsk `reconfigure_successful` (`Dansk Fjernvarme`), og synkroniseret alle 21 manglende værker i kortets `UTILITIES`-liste (`99/99` paritet med `utilities.json`).
+
 ## [1.8.8] - 2026-12-14
 
 ### Rettet

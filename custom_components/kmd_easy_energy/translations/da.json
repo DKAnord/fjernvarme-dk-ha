@@ -46,7 +46,7 @@
       },
       "eforsyning": {
         "title": "E|Forsyning-login ({utility_name})",
-        "description": "Status: {status_badge}\n\n⚠️ Eksperimentel: E|Forsyning-understøttelsen er bekræftet live hos bl.a. Sorø Fjernvarme; øvrige E|Forsyning-værker afventer første test — vi søger beta-testere.\n\nLog ind med **forbrugernummer** og **webpinkode** fra din varmeregning — eller med din **e-mail** og **adgangskode**, hvis du har oprettet e-mail-login på {portal_url}. Der bruges ikke MitID. Oplysningerne gemmes kun i Home Assistant, logges aldrig og fjernes i diagnostik.\n\n**Portal-URL, slug eller forsyningid** (kun for 'Andet E|Forsyning-værk'): Indsæt værkets portal-URL (f.eks. {example_url}), blot navnet efter skråstregen (f.eks. `horsens`), eller værkets forsyningid (UUID) — så slås resten op automatisk uden F12.",
+        "description": "Status: {status_badge}\n\nE|Forsyning-understøttelsen er bekræftet live hos 50+ danske fjernvarmeværker (bl.a. Sorø Fjernvarme); øvrige værker afventer første fællesskabstest.\n\nLog ind med **forbrugernummer** og **webpinkode** fra din varmeregning — eller med din **e-mail** og **adgangskode**, hvis du har oprettet e-mail-login på {portal_url}. Der bruges ikke MitID. Oplysningerne gemmes kun i Home Assistant, logges aldrig og fjernes i diagnostik.\n\n**Portal-URL, slug eller forsyningid** (kun for 'Andet E|Forsyning-værk'): Indsæt værkets portal-URL (f.eks. {example_url}), blot navnet efter skråstregen (f.eks. `horsens`), eller værkets forsyningid (UUID) — så slås resten op automatisk uden F12.",
         "data": {
           "eforsyning_username": "Forbrugernummer eller e-mail",
           "eforsyning_password": "Webpinkode eller adgangskode",
@@ -68,22 +68,27 @@
       },
       "reconfigure_eforsyning": {
         "title": "Opdater E|Forsyning-login ({utility_name})",
-        "description": "Opdater forbrugernummer/e-mail eller kode. Lad kodefeltet stå tomt for at beholde den gemte.",
+        "description": "Opdater forbrugernummer/e-mail, kode eller forsyningid/portal-URL. Lad kodefeltet stå tomt for at beholde den gemte.",
         "data": {
           "eforsyning_username": "Forbrugernummer eller e-mail",
           "eforsyning_password": "Webpinkode / adgangskode (tom = behold)",
-          "eforsyning_supplier_id": "Forsyningid"
+          "eforsyning_supplier_id": "Portal-URL, slug eller forsyningid"
+        },
+        "data_description": {
+          "eforsyning_username": "Forbrugernummer fra varmeregningen — eller din e-mail, hvis du logger ind med e-mail på E|Forsyning.",
+          "eforsyning_password": "Lad feltet stå tomt for at beholde den nuværende webpinkode/adgangskode.",
+          "eforsyning_supplier_id": "Værkets portaladresse (f.eks. eforsyning.dk/horsens), slug (horsens) eller UUID."
         }
       },
       "wattson": {
         "title": "Watts On-login ({utility_name})",
-        "description": "Status: {status_badge}\n\n⚠️ Eksperimentel og uofficiel: Watts On-understøttelsen er verificeret live hos Aalborg Forsyning, Fjernvarme Fyn og Hillerød Forsyning; andre Watts On-værker afventer første test — vi søger beta-testere. Bruger samme API som Watts On-appen og kan holde op med at virke, hvis Watts ændrer den.\n\n**Før du starter:** Din varmemåler skal allerede være tilføjet og vise data i **Watts On-appen** på telefonen (f.eks. koblet med kundenummer/måleradgangskode hos Aalborg Forsyning eller Hillerød Forsyning). Log ind med din **Watts On-konto** (e-mail og adgangskode fra appen — **ikke** MitID og **ikke** værkets egen selvbetjening). Gør det på en **computer** (ikke telefonen med Watts-appen):\n\n1. **Højreklik på [Åbn Watts On-login]({auth_url})** og vælg **Åbn link i ny fane**, så Home Assistant-dialogen bliver stående åben.\n2. **Vigtigt — åbn F12 *før* du logger ind:** På den nye fane trykker du **F12** (Mac: `Cmd + Option + I`) → vælg fanen **Network / Netværk** → sæt flueben i **Preserve log / Bevar log**.\n3. Log nu ind med din **Watts On-e-mail og adgangskode**. Til sidst ser siden ud til at sidde fast eller viser en fejl, når browseren prøver at åbne `msauth://com.seasnve.watts/…` — det er helt forventet.\n4. Kopiér hele `msauth://`-adressen:\n   - **Chrome/Edge (Console):** Kig efter `Failed to launch 'msauth://…'` under **Console** og kopiér hele linjen.\n   - **Chrome/Edge (Network — mest stabil):** Klik på den sidste `302`-omdirigering i listen → **Headers → Response Headers** → kopiér hele værdien ud for `location` (starter med `msauth://`).\n   - **Firefox:** `msauth://`-adressen vises direkte i adresselinjen eller på fejlsiden (ellers via **Netværk → location**).\n5. Skift tilbage til Home Assistant, indsæt adressen i det **øverste felt** (lad *Avanceret: refresh token* stå tomt), og klik **Indsend** inden for ca. 10 minutter. Home Assistant gemmer kun et roterende *refresh token* (aldrig din adgangskode).",
+        "description": "Status: {status_badge}\n\n⚠️ Eksperimentel og uofficiel: Watts On-understøttelsen er verificeret live hos Aalborg Forsyning, Fjernvarme Fyn og Hillerød Forsyning; andre Watts On-værker afventer første test — vi søger beta-testere. Bruger samme API som Watts On-appen og kan holde op med at virke, hvis Watts ændrer den.\n\n**Før du starter:** Din varmemåler skal allerede være tilføjet og vise data i **Watts On-appen** på telefonen (f.eks. koblet med kundenummer/måleradgangskode hos Aalborg Forsyning eller Hillerød Forsyning). Log ind med din **Watts On-konto** (e-mail og adgangskode fra appen — **ikke** MitID og **ikke** værkets egen selvbetjening). Gør det på en **computer** (ikke telefonen med Watts-appen):\n\n1. **Højreklik på [Åbn Watts On-login]({auth_url})** og vælg **Åbn link i ny fane**, så Home Assistant-dialogen bliver stående åben.\n2. **Vigtigt — åbn F12 *før* du logger ind:** På den nye fane trykker du **F12** (Mac: `Cmd + Option + I`) → vælg fanen **Network / Netværk** → sæt flueben i **Preserve log / Bevar log**.\n3. Log nu ind med din **Watts On-e-mail og adgangskode**. Til sidst ser siden ud til at sidde fast eller viser en fejl, når browseren prøver at åbne `msauth://com.seasnve.watts/…` — det er helt forventet.\n4. Kopiér hele `msauth://`-adressen uden `...`-afkortning:\n   - **Firefox:** Klik på linjen **`GET … NS_ERROR_UNKNOWN`** (eller sidste `302`) under **Netværk** → **Headers / Hoveder** → rul ned til **`location`** → **højreklik → Copy value / Kopiér værdi** *(brug **ikke** `Ctrl+C`/`Cmd+C`, da det indsætter `...` midt i koden)*.\n   - **Chrome/Edge (Network — mest stabil):** Klik på den sidste `302`-omdirigering → **Headers → Response Headers** → **højreklik → Copy value** på `location` *(starter med `msauth://`)*.\n   - **Chrome/Edge (Console):** Alternativt kopiér hele linjen `Failed to launch 'msauth://…'` fra **Console**, hvis den ikke er afkortet.\n   - **Safari (Mac):** Udvikler → Webinspektør → **Netværk** → klik på sidste `302` → **Headers** → kopiér hele `location`-værdien.\n5. Skift tilbage til Home Assistant, indsæt adressen i det **øverste felt** (lad *Avanceret: refresh token* stå tomt), og klik **Indsend** inden for ca. 10 minutter. Home Assistant gemmer kun et roterende *refresh token* (aldrig din adgangskode).",
         "data": {
           "wattson_redirect_url": "Adressen der starter med msauth://",
           "wattson_refresh_token": "Avanceret: refresh token (i stedet for adressen)"
         },
         "data_description": {
-          "wattson_redirect_url": "Hele adressen (eller hele konsol-linjen) — den indeholder code=…",
+          "wattson_redirect_url": "Hele adressen fra højreklik → Copy value på location (eller hele konsol-linjen) — uden ... midt i code=.",
           "wattson_refresh_token": "Kun hvis du allerede har et token, f.eks. fra tools/login.py i Novafos-V2. Lad feltet stå tomt ellers."
         }
       },
@@ -96,10 +101,14 @@
       },
       "reconfigure_wattson": {
         "title": "Log ind på Watts On igen ({utility_name})",
-        "description": "Status: {status_badge}\n\n⚠️ Eksperimentel og uofficiel: Watts On-understøttelsen er verificeret live hos Aalborg Forsyning, Fjernvarme Fyn og Hillerød Forsyning; andre Watts On-værker afventer første test — vi søger beta-testere. Bruger samme API som Watts On-appen og kan holde op med at virke, hvis Watts ændrer den.\n\n**Før du starter:** Din varmemåler skal allerede være tilføjet og vise data i **Watts On-appen** på telefonen (f.eks. koblet med kundenummer/måleradgangskode hos Aalborg Forsyning eller Hillerød Forsyning). Log ind med din **Watts On-konto** (e-mail og adgangskode fra appen — **ikke** MitID og **ikke** værkets egen selvbetjening). Gør det på en **computer** (ikke telefonen med Watts-appen):\n\n1. **Højreklik på [Åbn Watts On-login]({auth_url})** og vælg **Åbn link i ny fane**, så Home Assistant-dialogen bliver stående åben.\n2. **Vigtigt — åbn F12 *før* du logger ind:** På den nye fane trykker du **F12** (Mac: `Cmd + Option + I`) → vælg fanen **Network / Netværk** → sæt flueben i **Preserve log / Bevar log**.\n3. Log nu ind med din **Watts On-e-mail og adgangskode**. Til sidst ser siden ud til at sidde fast eller viser en fejl, når browseren prøver at åbne `msauth://com.seasnve.watts/…` — det er helt forventet.\n4. Kopiér hele `msauth://`-adressen:\n   - **Chrome/Edge (Console):** Kig efter `Failed to launch 'msauth://…'` under **Console** og kopiér hele linjen.\n   - **Chrome/Edge (Network — mest stabil):** Klik på den sidste `302`-omdirigering i listen → **Headers → Response Headers** → kopiér hele værdien ud for `location` (starter med `msauth://`).\n   - **Firefox:** `msauth://`-adressen vises direkte i adresselinjen eller på fejlsiden (ellers via **Netværk → location**).\n5. Skift tilbage til Home Assistant, indsæt adressen i det **øverste felt** (lad *Avanceret: refresh token* stå tomt), og klik **Indsend** inden for ca. 10 minutter. Home Assistant gemmer kun et roterende *refresh token* (aldrig din adgangskode).",
+        "description": "Status: {status_badge}\n\n⚠️ Eksperimentel og uofficiel: Watts On-understøttelsen er verificeret live hos Aalborg Forsyning, Fjernvarme Fyn og Hillerød Forsyning; andre Watts On-værker afventer første test — vi søger beta-testere. Bruger samme API som Watts On-appen og kan holde op med at virke, hvis Watts ændrer den.\n\n**Før du starter:** Din varmemåler skal allerede være tilføjet og vise data i **Watts On-appen** på telefonen (f.eks. koblet med kundenummer/måleradgangskode hos Aalborg Forsyning eller Hillerød Forsyning). Log ind med din **Watts On-konto** (e-mail og adgangskode fra appen — **ikke** MitID og **ikke** værkets egen selvbetjening). Gør det på en **computer** (ikke telefonen med Watts-appen):\n\n1. **Højreklik på [Åbn Watts On-login]({auth_url})** og vælg **Åbn link i ny fane**, så Home Assistant-dialogen bliver stående åben.\n2. **Vigtigt — åbn F12 *før* du logger ind:** På den nye fane trykker du **F12** (Mac: `Cmd + Option + I`) → vælg fanen **Network / Netværk** → sæt flueben i **Preserve log / Bevar log**.\n3. Log nu ind med din **Watts On-e-mail og adgangskode**. Til sidst ser siden ud til at sidde fast eller viser en fejl, når browseren prøver at åbne `msauth://com.seasnve.watts/…` — det er helt forventet.\n4. Kopiér hele `msauth://`-adressen uden `...`-afkortning:\n   - **Firefox:** Klik på linjen **`GET … NS_ERROR_UNKNOWN`** (eller sidste `302`) under **Netværk** → **Headers / Hoveder** → rul ned til **`location`** → **højreklik → Copy value / Kopiér værdi** *(brug **ikke** `Ctrl+C`/`Cmd+C`, da det indsætter `...` midt i koden)*.\n   - **Chrome/Edge (Network — mest stabil):** Klik på den sidste `302`-omdirigering → **Headers → Response Headers** → **højreklik → Copy value** på `location` *(starter med `msauth://`)*.\n   - **Chrome/Edge (Console):** Alternativt kopiér hele linjen `Failed to launch 'msauth://…'` fra **Console**, hvis den ikke er afkortet.\n   - **Safari (Mac):** Udvikler → Webinspektør → **Netværk** → klik på sidste `302` → **Headers** → kopiér hele `location`-værdien.\n5. Skift tilbage til Home Assistant, indsæt adressen i det **øverste felt** (lad *Avanceret: refresh token* stå tomt), og klik **Indsend** inden for ca. 10 minutter. Home Assistant gemmer kun et roterende *refresh token* (aldrig din adgangskode).",
         "data": {
           "wattson_redirect_url": "Adressen der starter med msauth://",
           "wattson_refresh_token": "Avanceret: refresh token (i stedet for adressen)"
+        },
+        "data_description": {
+          "wattson_redirect_url": "Hele adressen fra højreklik → Copy value på location (eller hele konsol-linjen) — uden ... midt i code=.",
+          "wattson_refresh_token": "Kun hvis du allerede har et token, f.eks. fra tools/login.py i Novafos-V2. Lad feltet stå tomt ellers."
         }
       },
       "webtools": {
@@ -130,6 +139,10 @@
           "webtools_username": "Brugernavn",
           "webtools_password": "Adgangskode (tom = behold)",
           "portal_url": "Portal-URL"
+        },
+        "data_description": {
+          "webtools_username": "Det brugernavn, du bruger på Webtools-selvbetjeningen.",
+          "webtools_password": "Lad feltet stå tomt for at beholde den gemte adgangskode."
         }
       },
       "verdo_auth_method": {
@@ -178,6 +191,10 @@
           "verdo_username": "E-mail (hvis e-mail + adgangskode vælges)",
           "verdo_password": "Adgangskode (tom = behold)",
           "location_name": "By / Lokationsnavn"
+        },
+        "data_description": {
+          "verdo_username": "Den e-mailadresse, du bruger til at logge ind på Verdo Selvbetjening.",
+          "verdo_password": "Lad feltet stå tomt for at beholde den gemte adgangskode."
         }
       }
     },
@@ -194,7 +211,7 @@
       "eforsyning_supplier_lookup_failed": "Kunne ikke finde et gyldigt forsyningid fra denne URL/slug. Tjek portaladressen (f.eks. eforsyning.dk/horsens) eller indsæt værkets forsyningid (UUID) direkte.",
       "eforsyning_directory_failed": "Kunne ikke hente værkslisten fra eforsyning.dk — indtast i stedet værkets URL, slug eller forsyningid.",
       "wattson_missing": "Indsæt adressen, der starter med msauth:// (eller et refresh token).",
-      "wattson_no_code": "Fandt ingen komplet code= i det indsatte (tjek at adressen ikke blev afkortet med …). Kopiér hele msauth://-adressen fra Network → location og prøv igen.",
+      "wattson_no_code": "Fandt ingen komplet code= i det indsatte — adressen ser ud til at mangle code= eller være afkortet med ... / … (sker f.eks. ved Ctrl+C i Firefox). Brug højreklik → Copy value / Kopiér værdi på location under Netværk → Headers og prøv igen.",
       "wattson_state_mismatch": "Adressen hører til et udløbet login-link (f.eks. efter genstart af Home Assistant). Rul helt op til punkt 1 i denne boks, luk den gamle Watts On-fane, og åbn Åbn Watts On-login i en ny fane.",
       "wattson_login_cancelled": "Login blev afbrudt eller afvist i Watts On. Prøv igen med det nye link.",
       "wattson_code_rejected": "Watts On afviste koden (udløbet eller allerede brugt én gang). Rul op til punkt 1, åbn Åbn Watts On-login i en ny fane, og indsæt den nye msauth://-adresse med det samme.",

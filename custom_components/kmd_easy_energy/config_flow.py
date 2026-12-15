@@ -216,6 +216,39 @@ def _utility_from_resolved(
 _PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 
+_INVISIBLE_INPUT_TABLE = str.maketrans("", "", "\u200b\u200c\u200d\ufeff")
+
+
+def _clean_input(value: Any) -> str:
+    """Trim whitespace and strip invisible copy-paste chars (ZWSP/BOM/NBSP)."""
+    return str(value or "").translate(_INVISIBLE_INPUT_TABLE).replace("\u00a0", " ").strip()
+
+
+def _normalize_kmd_portal_url(raw: Any, fallback: str = "") -> str:
+    """Normalize a KMD portal URL, prepending https:// when scheme is omitted."""
+    text = _clean_input(raw or fallback).strip("'\"<>")
+    if not text or text in ("https://", "http://"):
+        return text
+    if "://" not in text and "." in text:
+        return f"https://{text.lstrip('/')}"
+    return text
+
+
+def _clean_supplier_input(value: Any) -> str:
+    """Trim whitespace, quotes and braces copied around a UUID/URL/slug."""
+    return _clean_input(value).strip("'\"{}<>()")
+
+
+def _looks_like_watts_redirect(value: str) -> bool:
+    """Return True if pasted text looks like a Watts On msauth:// redirect instead of a refresh token."""
+    low = value.lower()
+    return (
+        "msauth://" in low
+        or "msauth%3a%2f%2f" in low
+        or ("code=" in low and ("state=" in low or "b2clogin" in low or "location" in low))
+    )
+
+
 def utility_backend(u: dict[str, Any] | None) -> str:
     backend = str((u or {}).get("backend") or BACKEND_KMD).strip().lower()
     return backend if backend in BACKENDS else BACKEND_KMD
@@ -620,11 +653,11 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         u = self._selected_utility
 
         if user_input is not None:
-            portal_url = (user_input.get(CONF_PORTAL_URL) or u.get("portal_url") or "").strip()
-            customer_id = (user_input.get(CONF_CUSTOMER_ID) or "").strip()
-            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
-            mitid_username = (user_input.get(CONF_MITID_USERNAME) or "").strip()
-            notify_service = (user_input.get(CONF_NOTIFY_SERVICE) or "").strip()
+            portal_url = _normalize_kmd_portal_url(user_input.get(CONF_PORTAL_URL), u.get("portal_url") or "")
+            customer_id = _clean_input(user_input.get(CONF_CUSTOMER_ID))
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
+            mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+            notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
 
             entry_data: dict[str, Any] = {
                 CONF_UTILITY: u.get("name") or "KMD Easy Energy",
@@ -795,13 +828,13 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         known_supplier = str(u.get("eforsyning_supplier_id") or "").strip()
 
         if user_input is not None:
-            raw_username = str(user_input.get(CONF_EF_USERNAME) or "").strip()
+            raw_username = _clean_input(user_input.get(CONF_EF_USERNAME))
             _, username = normalize_eforsyning_login(raw_username)
             password = str(user_input.get(CONF_EF_PASSWORD) or "")
             raw_supplier = (
-                known_supplier or str(user_input.get(CONF_EF_SUPPLIER_ID) or "").strip()
+                known_supplier or _clean_supplier_input(user_input.get(CONF_EF_SUPPLIER_ID))
             )
-            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
             if not username or not password:
                 errors["base"] = "eforsyning_missing"
             elif not raw_supplier:
@@ -993,8 +1026,10 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         the pasted URL, the code or any token.
         """
         session = async_get_clientsession(self.hass)
-        pasted = str(user_input.get(CONF_WATTS_REDIRECT_URL) or "").strip()
-        token = str(user_input.get(CONF_WATTS_REFRESH_TOKEN) or "").strip()
+        pasted = _clean_input(user_input.get(CONF_WATTS_REDIRECT_URL))
+        token = _clean_input(user_input.get(CONF_WATTS_REFRESH_TOKEN))
+        if not pasted and token and _looks_like_watts_redirect(token):
+            pasted, token = token, ""
         expires: str | None = None
         current_login = self._watts_form_login()
         store = self._watts_pkce_store()
@@ -1210,11 +1245,13 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_reconfigure_verdo(user_input)
 
         if user_input is not None:
-            portal_url = (user_input.get(CONF_PORTAL_URL) or current_data.get(CONF_PORTAL_URL) or "").strip()
-            customer_id = (user_input.get(CONF_CUSTOMER_ID) or "").strip()
-            location_name = (user_input.get(CONF_LOCATION_NAME) or "").strip()
-            mitid_username = (user_input.get(CONF_MITID_USERNAME) or "").strip()
-            notify_service = (user_input.get(CONF_NOTIFY_SERVICE) or "").strip()
+            portal_url = _normalize_kmd_portal_url(
+                user_input.get(CONF_PORTAL_URL), current_data.get(CONF_PORTAL_URL) or ""
+            )
+            customer_id = _clean_input(user_input.get(CONF_CUSTOMER_ID))
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME))
+            mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+            notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
 
             updates: dict[str, Any] = {
                 CONF_PORTAL_URL: portal_url,
@@ -1277,14 +1314,14 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         data = dict(entry.data)
         if user_input is not None:
-            raw_username = str(user_input.get(CONF_EF_USERNAME) or "").strip()
+            raw_username = _clean_input(user_input.get(CONF_EF_USERNAME))
             _, username = normalize_eforsyning_login(raw_username)
             password = str(user_input.get(CONF_EF_PASSWORD) or "") or str(
                 data.get(CONF_EF_PASSWORD) or ""
             )
-            supplier_id = str(
-                user_input.get(CONF_EF_SUPPLIER_ID) or data.get(CONF_EF_SUPPLIER_ID) or ""
-            ).strip()
+            supplier_id = _clean_supplier_input(
+                user_input.get(CONF_EF_SUPPLIER_ID) or data.get(CONF_EF_SUPPLIER_ID)
+            )
             if supplier_id and not is_uuid(supplier_id):
                 try:
                     candidates = await async_resolve_supplier_input(
@@ -1354,10 +1391,10 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         is_custom = u.get("id") == CUSTOM_WEBTOOLS["id"] or not preset_url.startswith("http")
 
         if user_input is not None:
-            username = str(user_input.get(CONF_WT_USERNAME) or "").strip()
+            username = _clean_input(user_input.get(CONF_WT_USERNAME))
             password = str(user_input.get(CONF_WT_PASSWORD) or "")
-            raw_url = str(user_input.get(CONF_PORTAL_URL) or preset_url or "").strip()
-            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
+            raw_url = _clean_input(user_input.get(CONF_PORTAL_URL) or preset_url)
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
             if not username or not password:
                 errors["base"] = "webtools_missing"
             elif not raw_url or raw_url in ("https://", "http://"):
@@ -1477,11 +1514,11 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         data = dict(entry.data)
         if user_input is not None:
-            username = str(user_input.get(CONF_WT_USERNAME) or "").strip()
+            username = _clean_input(user_input.get(CONF_WT_USERNAME))
             password = str(user_input.get(CONF_WT_PASSWORD) or "") or str(
                 data.get(CONF_WT_PASSWORD) or ""
             )
-            raw_url = str(user_input.get(CONF_PORTAL_URL) or data.get(CONF_PORTAL_URL) or "").strip()
+            raw_url = _clean_input(user_input.get(CONF_PORTAL_URL) or data.get(CONF_PORTAL_URL))
             if not username or not password:
                 errors["base"] = "webtools_missing"
             else:
@@ -1581,9 +1618,9 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         u = self._selected_utility
         portal_url = normalize_verdo_url(str(u.get("portal_url") or VERDO_DEFAULT_PORTAL_URL))
         if user_input is not None:
-            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
-            mitid_username = (user_input.get(CONF_MITID_USERNAME) or "").strip()
-            notify_service = (user_input.get(CONF_NOTIFY_SERVICE) or "").strip()
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
+            mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+            notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
 
             entry_data: dict[str, Any] = {
                 CONF_BACKEND: BACKEND_VERDO,
@@ -1635,9 +1672,9 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         u = self._selected_utility
         portal_url = normalize_verdo_url(str(u.get("portal_url") or VERDO_DEFAULT_PORTAL_URL))
         if user_input is not None:
-            username = str(user_input.get(CONF_VERDO_USERNAME) or "").strip()
+            username = _clean_input(user_input.get(CONF_VERDO_USERNAME))
             password = str(user_input.get(CONF_VERDO_PASSWORD) or "")
-            location_name = (user_input.get(CONF_LOCATION_NAME) or u.get("city") or "").strip()
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
             if not username or not password:
                 errors["base"] = "verdo_missing"
             else:
@@ -1751,9 +1788,9 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             method = str(user_input.get(CONF_VERDO_AUTH_METHOD) or cur_method).strip().lower()
-            location_name = (user_input.get(CONF_LOCATION_NAME) or data.get(CONF_LOCATION_NAME) or "").strip()
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or data.get(CONF_LOCATION_NAME))
             if method == VERDO_AUTH_PASSWORD:
-                username = str(user_input.get(CONF_VERDO_USERNAME) or "").strip()
+                username = _clean_input(user_input.get(CONF_VERDO_USERNAME))
                 password = str(user_input.get(CONF_VERDO_PASSWORD) or "") or str(
                     data.get(CONF_VERDO_PASSWORD) or ""
                 )
@@ -1792,8 +1829,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 self.hass.config_entries.async_update_entry(entry, options=new_opts)
                             return self.async_update_reload_and_abort(entry, data_updates=updates)
             else:
-                mitid_username = (user_input.get(CONF_MITID_USERNAME) or "").strip()
-                notify_service = (user_input.get(CONF_NOTIFY_SERVICE) or "").strip()
+                mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+                notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
                 updates = {
                     CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID,
                     CONF_MITID_USERNAME: mitid_username,

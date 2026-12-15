@@ -1105,21 +1105,25 @@ def test_translations_cover_eforsyning_steps() -> None:
     da_ef_desc = json.loads(
         (ROOT / "custom_components/kmd_easy_energy/translations/da.json").read_text()
     )["config"]["step"]["eforsyning"]["description"]
-    assert "Eksperimentel" in da_ef_desc
+    assert "50+" in da_ef_desc
     assert "Sorø Fjernvarme" in da_ef_desc
+    assert "Eksperimentel" not in da_ef_desc
 
 
 # ---------------------------------------------- discovery & directory (B + C)
 def test_is_uuid_and_normalize_eforsyning_url() -> None:
     assert is_uuid("8B563AC8-706E-45C6-A23C-A6CABCAE3E41")
+    assert is_uuid(' "{8B563AC8-706E-45C6-A23C-A6CABCAE3E41}" ')
     assert not is_uuid("horsens")
     assert normalize_eforsyning_url("horsens") == "https://eforsyning.dk/horsens/"
     assert normalize_eforsyning_url("/horsens/") == "https://eforsyning.dk/horsens/"
     assert normalize_eforsyning_url("eforsyning.dk/horsens") == "https://eforsyning.dk/horsens/"
+    assert normalize_eforsyning_url("www.vejlefjernvarme.dk/eforsyning") == "https://www.vejlefjernvarme.dk/eforsyning/"
     assert normalize_eforsyning_url("https://www.vejlefjernvarme.dk/eforsyning") == "https://www.vejlefjernvarme.dk/eforsyning/"
     for bad in (
         "",
         "http://eforsyning.dk/horsens/",
+        "javascript:alert(1)",
         "https://localhost/eforsyning/",
         "https://127.0.0.1/eforsyning/",
         "https://ha.local/eforsyning/",
@@ -1419,10 +1423,15 @@ async def test_diagnostics_redact_eforsyning_credentials() -> None:
 
 def test_normalize_eforsyning_login_modes() -> None:
     assert normalize_eforsyning_login(" 123456 ") == ("consumer", "123456")
+    assert normalize_eforsyning_login(" 123\u00a0456\u200b ") == ("consumer", "123456")
     assert normalize_eforsyning_login("0042") == ("consumer", "0042")
     assert normalize_eforsyning_login("  Hans.Nielsen+1@Example.DK ") == (
         "euser",
         "hans.nielsen+1@example.dk",
+    )
+    assert normalize_eforsyning_login("\ufeffHans.Nielsen@Example.DK\u200b") == (
+        "euser",
+        "hans.nielsen@example.dk",
     )
     assert normalize_eforsyning_login("bruger1") == ("user", "BRUGER1")
     assert normalize_eforsyning_login("") == ("consumer", "")

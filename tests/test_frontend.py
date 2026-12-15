@@ -160,3 +160,19 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "fjernvarme-fyn"' in js
     assert 'id: "hillerod-forsyning"' in js
     assert 'id: "hillerod-forsyning", name: "Hillerød Forsyning", city: "Hillerød", url: "https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme", status: "confirmed", backend: "wattson"' in js
+
+
+def test_card_utilities_match_utilities_json_and_only_wattson_experimental() -> None:
+    import json
+    import re
+
+    js = CARD.read_text(encoding="utf-8")
+    utilities = json.loads(
+        (ROOT / "custom_components/kmd_easy_energy/utilities.json").read_text(encoding="utf-8")
+    )["utilities"]
+    m = re.search(r"const UTILITIES = \[(.*?)\];", js, re.S)
+    assert m is not None
+    js_status = dict(re.findall(r'id:\s*"([^"]+)".*?status:\s*"([^"]+)"', m.group(1)))
+    json_status = {u["id"]: u["status"] for u in utilities}
+    assert js_status == json_status
+    assert 'backend === "wattson" ? " · eksperimentel" : ""' in js

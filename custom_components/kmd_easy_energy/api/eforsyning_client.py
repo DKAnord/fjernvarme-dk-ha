@@ -95,21 +95,32 @@ _NON_FILE_EXT_RE = re.compile(r"\.(?:php|html?|aspx)$", re.IGNORECASE)
 _CONSUMER_ID_RE = re.compile(r"^[+-]?\d")
 
 
+_INVISIBLE_CHARS_TABLE = str.maketrans("", "", "\u200b\u200c\u200d\ufeff")
+
+
+def _clean_text(value: str | None) -> str:
+    return str(value or "").translate(_INVISIBLE_CHARS_TABLE).replace("\u00a0", " ").strip()
+
+
 def normalize_eforsyning_login(username: str) -> tuple[str, str]:
     """Classify and normalize an E|Forsyning login identifier.
 
     Matches E|Forsyning's Angular SPA (fixCasing + getSecurityTokenUrl):
     - Contains '@': ('euser', lowercased)
-    - Starts with digit (JS !isNaN(parseInt(x, 10))): ('consumer', uppercased)
+    - Starts with digit (JS !isNaN(parseInt(x, 10))): ('consumer', uppercased;
+      strips spaces/NBSP inside pure-digit consumer numbers copied from PDF bills)
     - Otherwise: ('user', uppercased)
     """
-    raw = str(username or "").strip()
+    raw = _clean_text(username)
     if not raw:
         return ("consumer", "")
     if "@" in raw:
-        return ("euser", raw.lower())
+        return ("euser", raw.replace(" ", "").lower())
     norm = raw.upper()
     if _CONSUMER_ID_RE.match(norm):
+        compact = norm.replace(" ", "")
+        if compact.lstrip("+-").isdigit():
+            norm = compact
         return ("consumer", norm)
     return ("user", norm)
 
@@ -126,7 +137,8 @@ def installation_option_id(inst: dict[str, Any], include_ejendom: bool = False) 
 
 def is_uuid(value: str) -> bool:
     """Return True if value is a standard UUID string."""
-    return bool(_UUID_RE.match(str(value or "").strip()))
+    cleaned = _clean_text(value).strip("'\"{}()")
+    return bool(_UUID_RE.match(cleaned))
 
 
 def _canonical_url_key(url: str) -> str:
@@ -140,7 +152,7 @@ def _canonical_url_key(url: str) -> str:
 
 def normalize_eforsyning_url(value: str) -> str | None:
     """Normalize a slug or HTTPS portal URL; reject localhost, IPs, and non-HTTPS."""
-    raw = str(value or "").strip()
+    raw = _clean_text(value).strip("'\"<>")
     if not raw:
         return None
     slug_candidate = raw.strip("/")
@@ -149,8 +161,8 @@ def normalize_eforsyning_url(value: str) -> str | None:
             return f"https://eforsyning.dk/{slug_candidate}/"
         return None
     lower = raw.lower()
-    if lower.startswith(("eforsyning.dk/", "www.eforsyning.dk/")):
-        raw = f"https://{raw}"
+    if "://" not in raw and not re.match(r"^[a-z][a-z0-9+.-]*:", lower):
+        raw = f"https://{raw.lstrip('/')}"
     parsed = urlparse(raw)
     if parsed.scheme.lower() != "https":
         return None

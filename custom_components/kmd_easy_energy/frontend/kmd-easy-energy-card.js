@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.8.8";
+  const VER = "1.8.9";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -152,6 +152,8 @@
     { id: "naestved-fjernvarme", name: "Næstved Fjernvarme", city: "Næstved", url: "https://eforsyning.dk/naestvedfjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "skaarup-fjernvarme", name: "Skårup Fjernvarme", city: "Skårup", url: "https://eforsyning.dk/skaarup-fjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "thorsoe-fjernvarmevaerk", name: "Thorsø Fjernvarmeværk a.m.b.a.", city: "Thorsø", url: "https://eforsyning.dk/thorsoefjernvarme/", status: "confirmed", backend: "eforsyning" },
+    { id: "give-fjernvarme", name: "Give Fjernvarme A.m.b.a.", city: "Give", url: "https://eforsyning.dk/give-fjernvarme/", status: "confirmed", backend: "eforsyning" },
+    { id: "billund-varmevaerk", name: "Billund Varmeværk a.m.b.a.", city: "Billund", url: "https://eforsyning.dk/billundvarmevaerk/", status: "confirmed", backend: "eforsyning" },
     { id: "hjorring-varmeforsyning", name: "Hjørring Varmeforsyning", city: "Hjørring", url: "https://eforsyning.dk/hjvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "egedal-fjernvarme", name: "Egedal Fjernvarme A/S", city: "Ølstykke / Stenløse", url: "https://www.egedalfjernvarme.dk/eforsyning/", status: "pending_test", backend: "eforsyning" },
     { id: "fredericia-fjernvarme", name: "Fredericia Fjernvarme", city: "Fredericia", url: "https://eforsyning.dk/fredericiafjernvarme/", status: "pending_test", backend: "eforsyning" },

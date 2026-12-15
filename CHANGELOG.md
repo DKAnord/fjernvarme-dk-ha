@@ -2,7 +2,7 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.8.9] - 2026-12-15
 
 ### Forbedret & Rettet
 - **Watts On: Firefox `Copy value`-vejledning & afkortningsdetektion for `...` ([PR #5](https://github.com/DKAnord/fjernvarme-dk-ha/pull/5#issuecomment-7738422920), tak til `@ZenithDK`):**
@@ -11,6 +11,11 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 - **Proaktiv UX-, input- & dokumentationsoprydning på tværs af alle backends:**
   - **Copy-paste-hærdning:** Strippet usynlige tegn (`ZWSP`/`BOM`/`NBSP`) på tværs af alle login-felter i `config_flow.py`; rene cifre i E|Forsyning-forbrugernummer kopieret fra PDF med mellemrum (`"123 456"`) normaliseres nu automatisk; E|Forsyning UUID'er i anførselstegn/tuborgklammer og skemaløse brugerdefinerede portal-URL'er (`vejlefjernvarme.dk/eforsyning`) samt KMD-portal-URL'er uden `https://` accepteres nu gnidningsfrit.
   - **Opdateret tekst & paritet:** Rettet forældet Watts On-synkroniseringsfrekvens i `README.md` (`dagligt kl. ca. 06:17` → `hver time` som standard), fjernet forældet `· eksperimentel`-mærkat for bekræftede ikke-Watts On-backends (E|Forsyning, Verdo, Webtools) på dashboard-kortet og i E|Forsyning-dialogen, tilføjet manglende `data_description` på alle 4 `reconfigure_*`-trin, rettet engelsk `reconfigure_successful` (`Dansk Fjernvarme`), og synkroniseret alle 21 manglende værker i kortets `UTILITIES`-liste (`99/99` paritet med `utilities.json`).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.8.9`.
+
+### Tilføjet & Bekræftet
+- **Give Fjernvarme A.m.b.a. tilføjet og bekræftet live + 2026/2027-takster ([issue #146](https://github.com/DKAnord/fjernvarme-dk-ha/issues/146), tak til `@cjojohnsen`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`give-fjernvarme`, `forsyningId: 001BC1AC-200B-4811-B449-A5F9D47F7030`, `https://eforsyning.dk/give-fjernvarme/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026/2027-takster inkl. moms (`0,73 kr./kWh` i jan–jul 2026, `0,8875 kr./kWh` / `887,50 kr./MWh` fra `2026-08-01` og uændret i `2027`, BBR-effektbidrag `48,75` → `53,75 kr./m²/år`, abonnement `1.250,00` → `1.743,75 kr./år` for `1,5 m³`-måler og motivationstarif `±2 %/°C` under `30 °C` / over `37 °C` ved fremløb `≥ 65 °C`).
+- **Billund Varmeværk a.m.b.a. tilføjet og bekræftet live + 2026/2027-takster ([issue #149](https://github.com/DKAnord/fjernvarme-dk-ha/issues/149), tak til `@Kims2009`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`billund-varmevaerk`, `forsyningId: 0943A6CF-D4F5-47C2-9A1F-32B6BAA3CAD7`, `https://eforsyning.dk/billundvarmevaerk/`, automatisk opgradering fra `eforsyning-custom` — nu **81** live-bekræftede værker og **101/101** forudfyldte værker med officielle 2026/2027-takster) med officielle 2026/2027-takster inkl. moms (`0,525 kr./kWh` / `525,00 kr./MWh` uændret i 2026 og 2027, BBR-effektbidrag `20,00 kr./m²/år` i 2026 / `27,50 kr./m²/år` i 2027, årligt målerbidrag `500,00 kr./år` og motivationstarif `±2 %/°C` under forventet retur / over `+2 °C` neutralzone).
 
 ## [1.8.8] - 2026-12-14
 

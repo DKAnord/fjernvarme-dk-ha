@@ -837,10 +837,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 99
+    assert len(utilities) == 101
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 99
-    assert len({u["id"] for u in utilities}) == 99
+    assert len(with_tariffs) == len(utilities) == 101
+    assert len({u["id"] for u in utilities}) == 101
 
     backends = {}
     for u in utilities:
@@ -849,7 +849,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 19, "eforsyning": 73, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {"kmd": 19, "eforsyning": 75, "wattson": 4, "webtools": 1, "verdo": 2}
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -3620,3 +3620,90 @@ def test_skaarup_fjernvarme_and_thorsoe_fjernvarmevaerk_confirmed_tariffs_and_cu
     assert th_26.price_dkk_per_m3 == 2.5
     assert th_26.fixed_fee_dkk_per_m2_year == 11.75
     assert th_26.suggested_fixed_fee_dkk_per_year == 3882.5
+
+
+def test_give_fjernvarme_and_billund_varmevaerk_confirmed_tariffs_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    give = by_id["give-fjernvarme"]
+    assert give["status"] == "confirmed"
+    assert give["tier"] == "confirmed"
+    assert give["eforsyning_supplier_id"] == "001BC1AC-200B-4811-B449-A5F9D47F7030"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "001bc1ac-200b-4811-b449-a5f9d47f7030"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/give-fjernvarme/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "give-fjernvarme", custom_entry
+
+    g_h1 = resolve_tariff(
+        _entry(data={"utility_id": "give-fjernvarme"}),
+        today=date(2026, 7, 15),
+        utilities=utilities,
+    )
+    assert g_h1.utility_id == "give-fjernvarme"
+    assert g_h1.price_dkk_per_kwh == 0.73
+    assert g_h1.fixed_fee_dkk_per_m2_year == 48.75
+    assert g_h1.suggested_fixed_fee_dkk_per_year == 1250.0
+    assert g_h1.bonus_temp == 30.0
+    assert g_h1.penalty_temp == 37.0
+    assert g_h1.motivation_pct_per_k == 2.0
+
+    g_h2 = resolve_tariff(
+        _entry(data={"utility_id": "give-fjernvarme"}),
+        today=date(2026, 12, 15),
+        utilities=utilities,
+    )
+    assert g_h2.price_dkk_per_kwh == 0.8875
+    assert g_h2.fixed_fee_dkk_per_m2_year == 53.75
+    assert g_h2.suggested_fixed_fee_dkk_per_year == 1743.75
+
+    g_27 = resolve_tariff(
+        _entry(data={"utility_id": "give-fjernvarme"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert g_27.price_dkk_per_kwh == 0.8875
+    assert g_27.fixed_fee_dkk_per_m2_year == 53.75
+    assert g_27.suggested_fixed_fee_dkk_per_year == 1743.75
+
+    billund = by_id["billund-varmevaerk"]
+    assert billund["status"] == "confirmed"
+    assert billund["tier"] == "confirmed"
+    assert billund["eforsyning_supplier_id"] == "0943A6CF-D4F5-47C2-9A1F-32B6BAA3CAD7"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "0943a6cf-d4f5-47c2-9a1f-32b6baa3cad7"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/billundvarmevaerk/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "billund-varmevaerk", custom_entry
+
+    b_26 = resolve_tariff(
+        _entry(data={"utility_id": "billund-varmevaerk"}),
+        today=date(2026, 12, 15),
+        utilities=utilities,
+    )
+    assert b_26.utility_id == "billund-varmevaerk"
+    assert b_26.price_dkk_per_kwh == 0.525
+    assert b_26.fixed_fee_dkk_per_m2_year == 20.0
+    assert b_26.suggested_fixed_fee_dkk_per_year == 500.0
+    assert b_26.bonus_temp == 36.0
+    assert b_26.penalty_temp == 38.0
+    assert b_26.motivation_pct_per_k == 2.0
+
+    b_27 = resolve_tariff(
+        _entry(data={"utility_id": "billund-varmevaerk"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert b_27.price_dkk_per_kwh == 0.525
+    assert b_27.fixed_fee_dkk_per_m2_year == 27.5
+    assert b_27.suggested_fixed_fee_dkk_per_year == 500.0
+    assert b_27.bonus_temp == 36.0
+    assert b_27.penalty_temp == 38.0
+    assert b_27.motivation_pct_per_k == 2.0

@@ -2535,6 +2535,103 @@
       ]
     },
     {
+      "id": "give-fjernvarme",
+      "name": "Give Fjernvarme A.m.b.a.",
+      "city": "Give",
+      "portal_url": "https://eforsyning.dk/give-fjernvarme/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "001BC1AC-200B-4811-B449-A5F9D47F7030",
+      "latitude": 55.845,
+      "longitude": 9.236,
+      "notes": "E|Forsyning (bekræftet live via issue #146 af @cjojohnsen på v1.8.6 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/give/) bekræftet live via eforsyning.dk/give-fjernvarme/; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takstblade 2026 & 2027 (inkl. moms): 01.01–31.07.2026: 0,73 kr./kWh, 48,75 kr./m²/år, 1.250,00 kr./år; fra 01.08.2026 og uændret i 2027: 0,8875 kr./kWh (887,50 kr./MWh), 53,75 kr./m²/år (Farre By +25,00 kr./m²/år), 1.743,75 kr./år for 1,5 m³ parcelhusmåler. Motivationstarif: ±2 %/°C under 30 °C / over 37 °C retur ved fremløb ≥ 65 °C (+0,5 °C pr. 1 °C lavere fremløb).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.73,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 48.75,
+          "fixed_fee_dkk_per_year": 1250.0,
+          "bonus_temp": 30.0,
+          "penalty_temp": 37.0,
+          "motivation_pct_per_k": 2.0,
+          "source": "https://give-fjernvarme.dk/p/Give%20Fjernvarme/Priser/Takstblad-for-Give-Fjernvarme-AmbA-2026(1).pdf",
+          "source_note": "Takstblad 2026 (Give Fjernvarme AmbA, 01.01–31.07.2026, inkl. 25 % moms): Forbrugsbidrag 584,00 ekskl. / 730,00 kr./MWh inkl. moms (0,73 kr./kWh). Effektbidrag (BBR): 39,00 ekskl. / 48,75 kr./m²/år inkl. moms (Farre By +25,00 kr./m²/år). Målerabonnement (1,5 m³ parcelhus): 1.000,00 ekskl. / 1.250,00 kr./år inkl. moms. Returtemperatur: ±2 %/°C under 30 °C / over 37 °C ved fremløb ≥ 65 °C (+0,5 °C pr. 1 °C under 65 °C)."
+        },
+        {
+          "year": 2026,
+          "effective_from": "2026-08-01",
+          "price_dkk_per_kwh": 0.8875,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 53.75,
+          "fixed_fee_dkk_per_year": 1743.75,
+          "bonus_temp": 30.0,
+          "penalty_temp": 37.0,
+          "motivation_pct_per_k": 2.0,
+          "source": "https://give-fjernvarme.dk/p/Give%20Fjernvarme/Priser/Takstblad-for-Give-Fjernvarme-AmbA_01.08.2026(1).pdf",
+          "source_note": "Takstblad 2026 (Give Fjernvarme AmbA, gældende fra 01.08.2026, inkl. 25 % moms): Forbrugsbidrag 710,00 ekskl. / 887,50 kr./MWh inkl. moms (0,8875 kr./kWh). Effektbidrag (BBR): 43,00 ekskl. / 53,75 kr./m²/år inkl. moms (Farre By +25,00 kr./m²/år). Målerabonnement (1,5 m³ parcelhus): 1.395,00 ekskl. / 1.743,75 kr./år inkl. moms. Returtemperatur: ±2 %/°C under 30 °C / over 37 °C ved fremløb ≥ 65 °C (+0,5 °C pr. 1 °C under 65 °C)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.8875,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 53.75,
+          "fixed_fee_dkk_per_year": 1743.75,
+          "bonus_temp": 30.0,
+          "penalty_temp": 37.0,
+          "motivation_pct_per_k": 2.0,
+          "source": "https://give-fjernvarme.dk/p/Give%20Fjernvarme/Priser/Takstblad-for-Give-Fjernvarme-AmbA-2027.pdf",
+          "source_note": "Takstblad 2027 (Give Fjernvarme AmbA, 01.01–31.12.2027, inkl. 25 % moms): Uændrede takster fra 01.08.2026 — forbrugsbidrag 710,00 ekskl. / 887,50 kr./MWh inkl. moms (0,8875 kr./kWh), effektbidrag 53,75 kr./m²/år inkl. moms og målerabonnement (1,5 m³ parcelhus) 1.743,75 kr./år inkl. moms. Returtemperatur: ±2 %/°C under 30 °C / over 37 °C ved fremløb ≥ 65 °C (+0,5 °C pr. 1 °C under 65 °C)."
+        }
+      ]
+    },
+    {
+      "id": "billund-varmevaerk",
+      "name": "Billund Varmeværk a.m.b.a.",
+      "city": "Billund",
+      "portal_url": "https://eforsyning.dk/billundvarmevaerk/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "0943A6CF-D4F5-47C2-9A1F-32B6BAA3CAD7",
+      "latitude": 55.733,
+      "longitude": 9.115,
+      "notes": "E|Forsyning (bekræftet live via issue #149 af @Kims2009 på v1.8.8 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/billundvarmevaerk/) bekræftet live via eforsyning.dk/billundvarmevaerk/; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takster 2026 & 2027 (inkl. moms): varmepris 0,525 kr./kWh (525,00 kr./MWh) uændret i 2026 og 2027; BBR-effektbidrag 20,00 kr./m²/år (2026) / 27,50 kr./m²/år (2027); årligt målerbidrag 500,00 kr./år (med forbruger-el). Motivationstarif: ±2 %/°C under forventet retur / over forventet +2 °C neutralzone (36,0 °C ved fremløb ≥ 65 °C → 36–38 °C neutralzone; 39,3–36,3 °C ved 55–64 °C; bruger automatisk Forv_Retur fra E|Forsyning).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.525,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 20.0,
+          "fixed_fee_dkk_per_year": 500.0,
+          "bonus_temp": 36.0,
+          "penalty_temp": 38.0,
+          "motivation_pct_per_k": 2.0,
+          "source": "https://billund-varme.dk/nyheder/prisregulering-i-2027",
+          "source_note": "Prisregulering 2026/2027 (Billund Varmeværk a.m.b.a., 2026, inkl. 25 % moms): Varmepris 525,00 kr./MWh (0,525 kr./kWh). Effektbidrag (BBR boligareal): 20,00 kr./m²/år. Årligt målerbidrag (forbruger stiller el): 500,00 kr./år. Motivationstarif: -2 %/°C under forventet retur og +2 %/°C over +2 °C neutralzone (forventet 36,0 °C ved fremløb ≥ 65 °C → 36–38 °C neutralzone; 39,3–36,3 °C ved 55–64 °C fremløb)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.525,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 27.5,
+          "fixed_fee_dkk_per_year": 500.0,
+          "bonus_temp": 36.0,
+          "penalty_temp": 38.0,
+          "motivation_pct_per_k": 2.0,
+          "source": "https://billund-varme.dk/p/Billund%20Varmev%C3%A6rk/Filer/Priser%20-%20aftaler%20-%20Takstblad/Takstblad/2027/Nyt-takstbladet-2027.pdf",
+          "source_note": "Takstblad 2027 (Billund Varmeværk a.m.b.a., 01.01–31.12.2027, inkl. 25 % moms): Varmepris 420,00 ekskl. / 525,00 kr./MWh inkl. moms (0,525 kr./kWh). Effektbidrag (BBR boligareal): 22,00 ekskl. / 27,50 kr./m²/år inkl. moms. Årligt målerbidrag (forbruger stiller el): 400,00 ekskl. / 500,00 kr./år inkl. moms. Motivationstarif: -2 %/°C under forventet retur og +2 %/°C over +2 °C neutralzone (36–38 °C ved fremløb ≥ 65 °C; 39,3–36,3 °C ved 55–64 °C)."
+        }
+      ]
+    },
+    {
       "id": "aalestrup-norager-energi",
       "name": "Aalestrup-Nørager Energi a.m.b.a.",
       "city": "Aalestrup / Nørager",

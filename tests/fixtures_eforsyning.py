@@ -274,6 +274,13 @@ class FakeResponse:
             raise self._body
         return self._body
 
+    async def text(self) -> str:
+        if isinstance(self._body, Exception):
+            return ""
+        if isinstance(self._body, str):
+            return self._body
+        return json.dumps(self._body)
+
     async def __aenter__(self):
         return self
 

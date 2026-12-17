@@ -45,6 +45,7 @@ Protocol (as handled by kpoppel's client + euser/user support from E|Forsyning S
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import html
 from html.parser import HTMLParser
@@ -69,6 +70,13 @@ _VAERKSLISTE_PATH = "umbraco/dff/dffapi/GetVaerkerMedEforsyningerForTekniker"
 _DELIVERY_CONTENT_PATH = "umbraco/delivery/api/v2/content"
 _BENCHMARK_CONTENT_TYPE = "sammenlignForbrug"
 _TIMEOUT = aiohttp.ClientTimeout(total=45)
+_TRANSIENT_HTTP_STATUSES = (429, 500, 502, 503, 504)
+_TRANSIENT_RETRY_DELAYS: tuple[float, ...] = (1.5, 3.0, 6.0)
+_BUSY_BODY_MARKERS = (
+    "concurrent connections",
+    "try again later",
+    "too many requests",
+)
 _ID_CHARS = string.digits + string.ascii_uppercase
 # Values above this are treated as a missing decimal comma (seen in the wild).
 _TEMP_SANITY_MAX = 150.0
@@ -1224,6 +1232,23 @@ def parse_normtal(
     return out
 
 
+def _is_busy_response(body: str) -> bool:
+    """Return True when an error body indicates transient server overload."""
+    low = body.lower()
+    return any(marker in low for marker in _BUSY_BODY_MARKERS)
+
+
+async def _read_error_text(resp: Any) -> str:
+    """Best-effort read of an HTTP error body without breaking minimal mocks."""
+    text_fn = getattr(resp, "text", None)
+    if not callable(text_fn):
+        return ""
+    try:
+        return str(await text_fn() or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 class EforsyningClient:
     """One-sync E|Forsyning client. Credentials live only in this object."""
 
@@ -1235,6 +1260,7 @@ class EforsyningClient:
         supplier_id: str,
         installation_id: str | None = None,
         base_url: str = EFORSYNING_BASE_URL,
+        retry_delays: tuple[float, ...] | None = None,
     ) -> None:
         self._session = session
         self._login_kind, self._login_id = normalize_eforsyning_login(username)
@@ -1243,6 +1269,9 @@ class EforsyningClient:
         self._supplier_id = str(supplier_id).strip()
         self._configured_installation = str(installation_id).strip() if installation_id else None
         self._base_url = base_url
+        self._retry_delays: tuple[float, ...] = (
+            _TRANSIENT_RETRY_DELAYS if retry_delays is None else tuple(retry_delays)
+        )
         self._api: str = ""
         self._access: str = ""
         self._session_id = self._rand_id()
@@ -1273,27 +1302,61 @@ class EforsyningClient:
         what: str = "",
         text_body: str | None = None,
     ) -> Any:
-        kwargs: dict[str, Any] = {"headers": self._headers(), "timeout": _TIMEOUT}
-        if text_body is not None:
-            # Angular posts a string body as-is with Content-Type text/plain.
-            kwargs["headers"]["Content-Type"] = "text/plain; charset=utf-8"
-            kwargs["data"] = text_body.encode("utf-8")
-        elif body is not None:
-            # Same wire format as the reference client: JSON text, no Content-Type.
-            kwargs["data"] = json.dumps(body).encode("utf-8")
-            kwargs["skip_auto_headers"] = ("Content-Type",)
-        try:
-            async with self._session.request(method, url, **kwargs) as resp:
-                if resp.status in (401, 403):
-                    raise EforsyningLoginError(f"E|Forsyning afviste login (HTTP {resp.status})")
-                if resp.status >= 400:
-                    raise EforsyningError(f"E|Forsyning {what or 'API'}: HTTP {resp.status}")
-                try:
-                    return await resp.json(content_type=None)
-                except (ValueError, aiohttp.ContentTypeError) as err:
-                    raise EforsyningError(f"E|Forsyning {what or 'API'}: ugyldigt svar") from err
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise EforsyningError(f"E|Forsyning {what or 'API'}: {type(err).__name__}") from err
+        max_attempts = len(self._retry_delays) + 1
+        for attempt in range(max_attempts):
+            kwargs: dict[str, Any] = {"headers": self._headers(), "timeout": _TIMEOUT}
+            if text_body is not None:
+                # Angular posts a string body as-is with Content-Type text/plain.
+                kwargs["headers"]["Content-Type"] = "text/plain; charset=utf-8"
+                kwargs["data"] = text_body.encode("utf-8")
+            elif body is not None:
+                # Same wire format as the reference client: JSON text, no Content-Type.
+                kwargs["data"] = json.dumps(body).encode("utf-8")
+                kwargs["skip_auto_headers"] = ("Content-Type",)
+            try:
+                async with self._session.request(method, url, **kwargs) as resp:
+                    if resp.status in (401, 403):
+                        raise EforsyningLoginError(
+                            f"E|Forsyning afviste login (HTTP {resp.status})"
+                        )
+                    if resp.status in _TRANSIENT_HTTP_STATUSES:
+                        err_text = await _read_error_text(resp)
+                        is_busy = resp.status == 429 or _is_busy_response(err_text)
+                        can_retry = attempt < len(self._retry_delays) and (
+                            is_busy or resp.status in (502, 503, 504) or what != "getnormtal"
+                        )
+                        if can_retry:
+                            _LOGGER.debug(
+                                "E|Forsyning %s returned HTTP %s (attempt %d/%d)%s; retrying",
+                                what or "API",
+                                resp.status,
+                                attempt + 1,
+                                max_attempts,
+                                " [busy]" if is_busy else "",
+                            )
+                            delay = self._retry_delays[attempt]
+                            if delay > 0:
+                                await asyncio.sleep(delay + secrets.randbelow(500) / 1000.0)
+                            continue
+                        if is_busy:
+                            raise EforsyningError(
+                                f"E|Forsyning {what or 'API'}: serveren er midlertidigt "
+                                f"overbelastet (HTTP {resp.status} – for mange samtidige forbindelser)"
+                            )
+                        raise EforsyningError(f"E|Forsyning {what or 'API'}: HTTP {resp.status}")
+                    if resp.status >= 400:
+                        raise EforsyningError(f"E|Forsyning {what or 'API'}: HTTP {resp.status}")
+                    try:
+                        return await resp.json(content_type=None)
+                    except (ValueError, aiohttp.ContentTypeError) as err:
+                        raise EforsyningError(
+                            f"E|Forsyning {what or 'API'}: ugyldigt svar"
+                        ) from err
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise EforsyningError(
+                    f"E|Forsyning {what or 'API'}: {type(err).__name__}"
+                ) from err
+        raise EforsyningError(f"E|Forsyning {what or 'API'}: HTTP 500")
 
     def _api_url(self, path: str) -> str:
         # The access token is part of the URL: never log the full URL.

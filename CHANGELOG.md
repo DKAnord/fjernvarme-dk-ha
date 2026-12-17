@@ -2,6 +2,11 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet
+- **E|Forsyning: automatisk retry ved midlertidig HTTP 500-overbelastning & spredning af auto-sync ([issue #156](https://github.com/DKAnord/fjernvarme-dk-ha/issues/156), tak til `@steen1119`):** `EforsyningClient._request()` genforsøger nu midlertidige `429`/`500`/`502`/`503`/`504`-svar (fx `Maximum number of concurrent connections exceeded` på `getsecuritytoken`) op til 3 gange med jitteret backoff og giver en klar dansk overbelastningsbesked hvis alle forsøg fejler, mens E|Forsynings daglige auto-sync nu spredes deterministisk ud over timen (`:02`–`:57`) pr. opsætning i stedet for at ramme `apiapp.dff-edb.dk` samtidigt kl. `:17:00`.
+
 ## [1.8.10] - 2026-12-15
 
 ### Forbedret & Rettet

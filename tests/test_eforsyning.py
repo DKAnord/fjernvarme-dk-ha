@@ -45,8 +45,14 @@ ACCESS = hashlib.md5(
 ).hexdigest()
 
 
-def _client(session: fx.FakeSession, installation_id: str | None = None) -> EforsyningClient:
-    return EforsyningClient(session, fx.USERNAME, fx.PASSWORD, fx.SUPPLIER_ID, installation_id)
+def _client(
+    session: fx.FakeSession,
+    installation_id: str | None = None,
+    retry_delays: tuple[float, ...] = (0.0, 0.0, 0.0),
+) -> EforsyningClient:
+    return EforsyningClient(
+        session, fx.USERNAME, fx.PASSWORD, fx.SUPPLIER_ID, installation_id, retry_delays=retry_delays
+    )
 
 
 # --------------------------------------------------------------------- client
@@ -2298,3 +2304,108 @@ def test_issue_124_eforsyning_cooling_expected_and_daily_maps() -> None:
     assert state_no_exp["latest_reading"]["date"] == "2026-11-01"
     assert state_no_exp["latest_reading"]["kwh"] == 20.0
     assert state_no_exp["latest_reading"]["m3"] == 0.4
+
+
+@pytest.mark.asyncio
+async def test_issue_156_eforsyning_retries_transient_500_overload_and_recovers(caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    attempts = {"count": 0}
+
+    def _token_handler(*_args):
+        attempts["count"] += 1
+        if attempts["count"] <= 2:
+            return (500, "Maximum number of concurrent connections exceeded.  Please try again later")
+        return {"Token": fx.SERVER_TOKEN}
+
+    session = fx.FakeSession({"getsecuritytoken": _token_handler})
+    client = _client(session)
+    await client.async_login()
+
+    assert attempts["count"] == 3
+    token_calls = [c for c in session.calls if "getsecuritytoken" in c["url"]]
+    assert len(token_calls) == 3
+    corr_ids = {c["headers"]["X-Correlation-ID"] for c in token_calls}
+    assert len(corr_ids) == 3
+    assert fx.PASSWORD not in caplog.text
+    assert ACCESS not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_issue_156_eforsyning_persistent_500_overload_raises_clear_error(caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    session = fx.FakeSession(
+        {"getsecuritytoken": (500, "Maximum number of concurrent connections exceeded.  Please try again later")}
+    )
+    client = _client(session)
+    with pytest.raises(EforsyningError, match=r"midlertidigt overbelastet.*HTTP 500") as exc_info:
+        await client.async_login()
+
+    assert not isinstance(exc_info.value, EforsyningLoginError)
+    token_calls = [c for c in session.calls if "getsecuritytoken" in c["url"]]
+    assert len(token_calls) == 4
+    assert fx.PASSWORD not in caplog.text
+    assert ACCESS not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 502, 503])
+async def test_issue_156_eforsyning_retries_429_502_503_and_does_not_retry_401_403_404(
+    status: int,
+) -> None:
+    attempts = {"count": 0}
+
+    def _transient_handler(*_args):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            return (status, "Please try again later")
+        return {"Token": fx.SERVER_TOKEN}
+
+    session = fx.FakeSession({"getsecuritytoken": _transient_handler})
+    await _client(session).async_login()
+    assert attempts["count"] == 2
+
+    for non_retry_status, expected_exc in (
+        (401, EforsyningLoginError),
+        (403, EforsyningLoginError),
+        (404, EforsyningError),
+    ):
+        s_no = fx.FakeSession({"getsecuritytoken": (non_retry_status, {})})
+        with pytest.raises(expected_exc):
+            await _client(s_no).async_login()
+        assert len([c for c in s_no.calls if "getsecuritytoken" in c["url"]]) == 1
+
+
+def test_issue_156_eforsyning_auto_sync_spreads_schedule_deterministically(tmp_path: Path) -> None:
+    from kmd_easy_energy.const import CONF_AUTO_SYNC, CONF_AUTO_SYNC_HOUR, CONF_BACKEND
+
+    def _make_entry_coord(entry_id: str, hour: int = 6):
+        coord, _, entry, _ = _ef_coord(tmp_path / entry_id)
+        entry.entry_id = entry_id
+        entry.options = {CONF_AUTO_SYNC: True, CONF_AUTO_SYNC_HOUR: hour}
+        coord.last_sync = datetime.now(timezone.utc)
+        coord.data = {"eforsyning": {"years": [2026], "readings_last_fetch": 10, "billing_checked": True}}
+        assert entry.data[CONF_BACKEND] == "eforsyning"
+        return coord
+
+    c1 = _make_entry_coord("ef-entry-alpha", hour=6)
+    c2 = _make_entry_coord("ef-entry-beta", hour=6)
+
+    with patch("kmd_easy_energy.coordinator.async_track_time_change") as track, patch(
+        "kmd_easy_energy.coordinator.async_call_later"
+    ):
+        c1.async_start_auto_sync()()
+        kw1_a = dict(track.call_args.kwargs)
+        c1.async_start_auto_sync()()
+        kw1_b = dict(track.call_args.kwargs)
+        c2.async_start_auto_sync()()
+        kw2 = dict(track.call_args.kwargs)
+
+    assert kw1_a == kw1_b
+    assert kw1_a["hour"] == 6 and kw2["hour"] == 6
+    assert 2 <= kw1_a["minute"] <= 57 and 0 <= kw1_a["second"] <= 59
+    assert 2 <= kw2["minute"] <= 57 and 0 <= kw2["second"] <= 59
+    assert (kw1_a["minute"], kw1_a["second"]) != (kw2["minute"], kw2["second"])

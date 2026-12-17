@@ -4119,8 +4119,18 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hour_spec = [h for h in range(24) if (h - anchor) % interval == 0]
             stale_after = timedelta(minutes=interval * 60 + 25)
 
+        minute_spec = 17
+        second_spec = 0
+        if self.is_eforsyning:
+            digest = int.from_bytes(
+                hashlib.sha256(str(self.entry.entry_id).encode("utf-8")).digest()[:4],
+                "big",
+            )
+            minute_spec = 2 + (digest % 56)  # :02..:57 within auto_sync_hour
+            second_spec = (digest // 56) % 60
+
         unsub_daily = async_track_time_change(
-            self.hass, _scheduled, hour=hour_spec, minute=17, second=0
+            self.hass, _scheduled, hour=hour_spec, minute=minute_spec, second=second_spec
         )
         unsub_start: Callable[[], None] | None = None
         if self.last_sync is None:

@@ -3826,3 +3826,38 @@ def test_major_utilities_official_fixed_fees_and_portal_auto_fallback() -> None:
     assert manual_wins.annual_fixed_fee_dkk == round(30.0 * 180.0 + 500.0, 2)
     assert manual_wins.fixed_fees_complete is True
     assert manual_wins.fixed_fee_source == "manual"
+
+
+def test_hjorring_varmeforsyning_confirmed_2026_2027_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    hj = by_id["hjorring-varmeforsyning"]
+    assert hj["status"] == "confirmed"
+    assert hj["tier"] == "confirmed"
+    assert hj["eforsyning_supplier_id"] == "B30A6948-2461-4827-B8EB-5D93169CCB8B"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "b30a6948-2461-4827-b8eb-5d93169ccb8b"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/hjvarme/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "hjorring-varmeforsyning", custom_entry
+
+    hj_26 = resolve_tariff(
+        _entry(data={"utility_id": "hjorring-varmeforsyning"}),
+        today=date(2026, 12, 17),
+        utilities=utilities,
+    )
+    assert hj_26.utility_id == "hjorring-varmeforsyning"
+    assert hj_26.price_dkk_per_kwh == 0.50625
+
+    hj_27 = resolve_tariff(
+        _entry(data={"utility_id": "hjorring-varmeforsyning"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert hj_27.utility_id == "hjorring-varmeforsyning"
+    assert hj_27.price_dkk_per_kwh == 0.5275

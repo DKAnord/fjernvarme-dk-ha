@@ -573,8 +573,13 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert hj["backend"] == "eforsyning"
     assert hj["eforsyning_supplier_id"] == "B30A6948-2461-4827-B8EB-5D93169CCB8B"
     assert hj["portal_url"] == "https://eforsyning.dk/hjvarme/"
-    assert hj["status"] == "pending_test"
-    assert _format_utility_label(hj) == "🧪 Hjørring Varmeforsyning (Hjørring) — E|Forsyning (afventer 1. test)"
+    assert hj["status"] == "confirmed"
+    assert hj["tier"] == "confirmed"
+    assert _format_utility_label(hj) == "✅ Hjørring Varmeforsyning (Hjørring) — E|Forsyning (bekræftet live)"
+
+    egedal = by_id["egedal-fjernvarme"]
+    assert egedal["status"] == "pending_test"
+    assert _format_utility_label(egedal) == "🧪 Egedal Fjernvarme A/S (Ølstykke / Stenløse) — E|Forsyning (afventer 1. test)"
 
     soroe = by_id["soroe-fjernvarme"]
     assert soroe["backend"] == "eforsyning"

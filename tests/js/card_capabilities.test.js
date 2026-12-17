@@ -52,8 +52,8 @@ const KMD_FULL_DATA = {
   forecast: { expected_kwh: 12000, budget_kwh: 13000 },
 };
 const EF_ATTRS = {
-  backend: "eforsyning", data_source: "E|Forsyning", utility: "Hjørring Varmeforsyning",
-  utility_id: "hjorring-varmeforsyning", portal_url: "https://eforsyning.dk/hjvarme/",
+  backend: "eforsyning", data_source: "E|Forsyning", utility: "Egedal Fjernvarme A/S",
+  utility_id: "egedal-fjernvarme", portal_url: "https://www.egedalfjernvarme.dk/eforsyning/",
   auto_sync: true, auto_sync_hour: 6, hourly: {}, billing: {}, forecast: {},
   return_temp: { annual: { "2026": 31.2 }, monthly_2026: { Nov: 31.2 } },
   capabilities: ["auto_sync", "cost", "daily", "monthly", "temperatures", "volume"],
@@ -83,7 +83,7 @@ assert.ok(!/budget/.test(html), "no forecast tile");
 assert.ok(html.includes("Data fra E|Forsyning"), "data-source note");
 assert.ok(html.includes("daglige aflæsninger"), "granularity note");
 assert.ok(!/MitID/.test(html), "no MitID UI or wording for E|Forsyning");
-assert.ok(html.includes("Hjørring Varmeforsyning"), "utility name from integration");
+assert.ok(html.includes("Egedal Fjernvarme A/S"), "utility name from integration");
 card.shadowRoot.getElementById("syncBtn").listeners.click();
 assert.deepStrictEqual(calls.pop(), ["kmd_easy_energy", "sync", { entry_id: "e1" }], "sync service, not start_mitid_sync");
 

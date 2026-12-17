@@ -1750,6 +1750,62 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 computed_ann = round(float(latest_fwd), 1)
         return computed_ann, computed_mon
 
+    @staticmethod
+    def _portal_fixed_inputs_from_state(
+        state: Mapping[str, Any],
+    ) -> tuple[float | None, float | None]:
+        """Extract automatic BBR area and annual fixed fee from portal data (e.g. E|Forsyning)."""
+        bm = state.get("benchmark")
+        portal_area_m2: float | None = None
+        if isinstance(bm, Mapping):
+            raw_area = bm.get("area_m2")
+            if isinstance(raw_area, (int, float)) and not isinstance(raw_area, bool) and float(raw_area) > 0:
+                portal_area_m2 = round(float(raw_area), 1)
+
+        portal_annual_fixed_dkk: float | None = None
+        ef_node = state.get("eforsyning")
+        if isinstance(ef_node, Mapping):
+            ef_summary = ef_node.get("billing_summary")
+            if isinstance(ef_summary, Mapping):
+                raw_fixed_ex = ef_summary.get("fixed_ex_vat_dkk")
+                if (
+                    isinstance(raw_fixed_ex, (int, float))
+                    and not isinstance(raw_fixed_ex, bool)
+                    and float(raw_fixed_ex) > 0
+                ):
+                    full_year = True
+                    ym = ef_node.get("year_marker")
+                    if isinstance(ym, Mapping):
+                        s_raw = str(ym.get("start") or "")[:10]
+                        e_raw = str(ym.get("end") or "")[:10]
+                        if s_raw and e_raw:
+                            try:
+                                span_days = (
+                                    dt_mod.date.fromisoformat(e_raw)
+                                    - dt_mod.date.fromisoformat(s_raw)
+                                ).days + 1
+                                if span_days < 330:
+                                    full_year = False
+                            except ValueError:
+                                pass
+                    if full_year:
+                        vat_mult = 1.25
+                        raw_vat = ef_summary.get("vat_dkk")
+                        raw_tot_ex = ef_summary.get("total_ex_vat_dkk")
+                        if (
+                            isinstance(raw_vat, (int, float))
+                            and not isinstance(raw_vat, bool)
+                            and isinstance(raw_tot_ex, (int, float))
+                            and not isinstance(raw_tot_ex, bool)
+                            and float(raw_tot_ex) > 0
+                        ):
+                            ratio = float(raw_vat) / float(raw_tot_ex)
+                            if 0.20 <= ratio <= 0.30:
+                                vat_mult = 1.0 + ratio
+                        portal_annual_fixed_dkk = round(float(raw_fixed_ex) * vat_mult, 2)
+
+        return portal_area_m2, portal_annual_fixed_dkk
+
     def _enrich_derived(self, state: dict[str, Any]) -> None:
         """Attach tariff, motivation, forecast and leak flags to coordinator data."""
         from dataclasses import asdict
@@ -1757,6 +1813,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today = copenhagen_today()
         temp_weighting = resolve_tariff(self.entry, today=today).temp_weighting
         ef_expected_rt = self._expected_return_temp_from_state(state, today.year)
+        portal_area_m2, portal_annual_fixed_dkk = self._portal_fixed_inputs_from_state(state)
         meter_fwd_annual, meter_fwd_monthly = self._forward_temp_series_from_state(
             state, today.year, temp_weight_by=temp_weighting
         )
@@ -1775,6 +1832,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today=today,
             expected_return_temp=ef_expected_rt,
             forward_temp=meter_fwd_annual,
+            portal_area_m2=portal_area_m2,
+            portal_annual_fixed_fee_dkk=portal_annual_fixed_dkk,
         )
         state["tariff"] = asdict(tariff)
         state["bonus_temp"] = tariff.bonus_temp

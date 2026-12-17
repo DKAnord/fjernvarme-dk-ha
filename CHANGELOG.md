@@ -4,7 +4,11 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 
 ## [Unreleased]
 
-### Rettet
+### Forbedret & Rettet
+- **Faste omkostninger (automatisk hentning uden at overskrive manuelle indtastninger), officielle faste takster & regnings-sanity-check:**
+  - **Automatisk hentning fra E|Forsyning (kun når brugeren ikke har tastet manuelt):** Integrationen udnytter nu automatisk værkets egne faste årsbidrag (`billing_summary.fixed_ex_vat_dkk` inkl. moms ved fuldt varmeår) samt BBR-boligareal (`benchmark.area_m2`) som fallback, så samlet årsudgift beregnes uden manuel indtastning — og viger straks for brugerens egne manuelle værdier, hvis der er tastet noget i `⚙️`. Kortet viser tydeligt `fra værket` og forudfylder aldrig portal-arealet som manuel overstyring.
+  - **Officielle 2026/2027 faste takster tilføjet i `utilities.json`:** Tilføjet dokumenterede faste effekt-/arealbidrag og standard målerabonnementer (inkl. moms) for **Kredsløb** (2026/2027), **Fjernvarme Fyn** (2026 + 2027 pr. 1. april), **Middelfart Fjernvarme** (2026), **Frederikshavn Forsyning** (2026/2027), **BEOF** (2026, matcher eksisterende 2027), **Skanderborg-Hørning Fjernvarme** (2026) og **Hadsund Fjernvarme** (2026) — nu **77/81** bekræftede værker med faste takster (og de sidste E|Forsyning-værker med trappe-/prognosemodel dækkes automatisk af portalens egne regningslinjer).
+  - **Tydeligere årsprognose-label & regnings-sanity-check:** KPI'en skifter nu automatisk label til **Forventet varmeudgift (ekskl. faste)** (eller **Forventet årsudgift (delvise faste)**) når faste bidrag mangler, og viser et tydeligt `fixed_fee_bills`-tip + inline-advarsel hvis årets regninger (`billing.total_<år>_kr`) allerede overstiger den variable prognose.
 - **E|Forsyning: automatisk retry ved midlertidig HTTP 500-overbelastning & spredning af auto-sync ([issue #156](https://github.com/DKAnord/fjernvarme-dk-ha/issues/156), tak til `@steen1119`):** `EforsyningClient._request()` genforsøger nu midlertidige `429`/`500`/`502`/`503`/`504`-svar (fx `Maximum number of concurrent connections exceeded` på `getsecuritytoken`) op til 3 gange med jitteret backoff og giver en klar dansk overbelastningsbesked hvis alle forsøg fejler, mens E|Forsynings daglige auto-sync nu spredes deterministisk ud over timen (`:02`–`:57`) pr. opsætning i stedet for at ramme `apiapp.dff-edb.dk` samtidigt kl. `:17:00`.
 
 ## [1.8.10] - 2026-12-15

@@ -61,8 +61,10 @@ class ResolvedTariff:
     forward_temp_source: str | None = None
     fixed_fee_dkk_per_m2_year: float | None = None
     heated_area_m2: float | None = None
+    heated_area_source: str | None = None
     fixed_fee_dkk_per_year: float | None = None
     annual_fixed_fee_dkk: float = 0.0
+    fixed_fee_source: str | None = None
     motivation_bonus_dkk_per_kwh_per_k: float | None = None
     motivation_penalty_dkk_per_kwh_per_k: float | None = None
     motivation_bonus_pct_per_k: float | None = None
@@ -312,6 +314,8 @@ def resolve_tariff(
     utilities: list[dict[str, Any]] | None = None,
     expected_return_temp: float | None = None,
     forward_temp: float | None = None,
+    portal_area_m2: float | None = None,
+    portal_annual_fixed_fee_dkk: float | None = None,
 ) -> ResolvedTariff:
     """Options override published defaults; zero/empty option means "use default"."""
     today = today or copenhagen_today()
@@ -441,31 +445,75 @@ def resolve_tariff(
         if motivation_rate is None:
             motivation_rate = penalty_rate if penalty_rate is not None else bonus_rate
 
-    fixed_fee_per_m2 = _pick(CONF_FIXED_FEE_DKK_PER_M2_YEAR, "fixed_fee_dkk_per_m2_year")
+    opt_fixed_m2 = _opt_float(entry, CONF_FIXED_FEE_DKK_PER_M2_YEAR, None)
+    has_manual_fixed_m2 = opt_fixed_m2 is not None and opt_fixed_m2 > 0
+    fixed_fee_per_m2 = (
+        opt_fixed_m2 if has_manual_fixed_m2 else _published_pos("fixed_fee_dkk_per_m2_year")
+    )
     opt_area = _opt_float(entry, CONF_HEATED_AREA_M2, None)
-    heated_area = opt_area if (opt_area is not None and opt_area > 0) else None
+    has_manual_area = opt_area is not None and opt_area > 0
+    if has_manual_area:
+        heated_area: float | None = opt_area
+        heated_area_source: str | None = "manual"
+    elif (
+        portal_area_m2 is not None
+        and isinstance(portal_area_m2, (int, float))
+        and not isinstance(portal_area_m2, bool)
+        and float(portal_area_m2) > 0
+    ):
+        heated_area = round(float(portal_area_m2), 1)
+        heated_area_source = "portal"
+    else:
+        heated_area = None
+        heated_area_source = None
+
     opt_flat_fixed = _opt_float(entry, CONF_FIXED_FEE_DKK_PER_YEAR, None)
-    fixed_fee_year = opt_flat_fixed if (opt_flat_fixed is not None and opt_flat_fixed > 0) else None
+    has_manual_flat_fixed = opt_flat_fixed is not None and opt_flat_fixed > 0
+    fixed_fee_year = opt_flat_fixed if has_manual_flat_fixed else None
     suggested_fixed_fee_year = _published_pos("fixed_fee_dkk_per_year")
-    annual_area_fee = (
-        round(fixed_fee_per_m2 * heated_area, 2)
-        if (fixed_fee_per_m2 is not None and heated_area is not None)
-        else 0.0
+
+    has_any_manual_fixed = has_manual_fixed_m2 or has_manual_area or has_manual_flat_fixed
+    portal_fixed_val = (
+        round(float(portal_annual_fixed_fee_dkk), 2)
+        if (
+            not has_any_manual_fixed
+            and portal_annual_fixed_fee_dkk is not None
+            and isinstance(portal_annual_fixed_fee_dkk, (int, float))
+            and not isinstance(portal_annual_fixed_fee_dkk, bool)
+            and float(portal_annual_fixed_fee_dkk) > 0
+        )
+        else None
     )
-    annual_fixed_fee = round(annual_area_fee + (fixed_fee_year or 0.0), 2)
-    has_missing_m2_area = (
-        fixed_fee_per_m2 is not None and fixed_fee_per_m2 > 0 and heated_area is None
-    )
-    has_missing_flat_fee = (
-        suggested_fixed_fee_year is not None
-        and suggested_fixed_fee_year > 0
-        and fixed_fee_year is None
-    )
-    fixed_fees_complete = (
-        annual_fixed_fee > 0.0
-        and not has_missing_m2_area
-        and not has_missing_flat_fee
-    )
+    if portal_fixed_val is not None:
+        annual_fixed_fee = portal_fixed_val
+        fixed_fees_complete = True
+        fixed_fee_source: str | None = "portal"
+    else:
+        annual_area_fee = (
+            round(fixed_fee_per_m2 * heated_area, 2)
+            if (fixed_fee_per_m2 is not None and heated_area is not None)
+            else 0.0
+        )
+        annual_fixed_fee = round(annual_area_fee + (fixed_fee_year or 0.0), 2)
+        has_missing_m2_area = (
+            fixed_fee_per_m2 is not None and fixed_fee_per_m2 > 0 and heated_area is None
+        )
+        has_missing_flat_fee = (
+            suggested_fixed_fee_year is not None
+            and suggested_fixed_fee_year > 0
+            and fixed_fee_year is None
+        )
+        fixed_fees_complete = (
+            annual_fixed_fee > 0.0
+            and not has_missing_m2_area
+            and not has_missing_flat_fee
+        )
+        if annual_fixed_fee > 0.0:
+            fixed_fee_source = (
+                "portal" if (not has_any_manual_fixed and heated_area_source == "portal") else "manual"
+            )
+        else:
+            fixed_fee_source = None
     opt_aconto = _opt_float(entry, CONF_ACONTO_DKK_PER_YEAR, None)
     aconto_dkk_per_year = (
         round(opt_aconto, 2) if (opt_aconto is not None and opt_aconto > 0) else None
@@ -492,8 +540,10 @@ def resolve_tariff(
         forward_temp_source=forward_source,
         fixed_fee_dkk_per_m2_year=fixed_fee_per_m2,
         heated_area_m2=heated_area,
+        heated_area_source=heated_area_source,
         fixed_fee_dkk_per_year=fixed_fee_year,
         annual_fixed_fee_dkk=annual_fixed_fee,
+        fixed_fee_source=fixed_fee_source,
         motivation_bonus_dkk_per_kwh_per_k=bonus_rate,
         motivation_penalty_dkk_per_kwh_per_k=penalty_rate,
         motivation_bonus_pct_per_k=bonus_pct,

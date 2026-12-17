@@ -17,21 +17,25 @@
           "year": 2026,
           "price_dkk_per_kwh": 0.668,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 23.75,
+          "fixed_fee_dkk_per_year": 1060.0,
           "motivation_dkk_per_kwh_per_k": 0.01,
           "bonus_temp": 30.0,
           "penalty_temp": 40.0,
           "source": "https://www.kredslob.dk/privat/fjernvarme/fjernvarmepriser",
-          "source_note": "Kredsløb standard (ikke Vejlby-rabat), kr. inkl. moms. 0,6680 kr/kWh og 0,010 kr/kWh/°C er 2026-taksten på Kredsløbs prisside (Forbrugsbidrag 668 kr/MWh). Bekræftet af uafhængig aflæsning af takstbladet."
+          "source_note": "Kredsløb standard (ikke Vejlby-rabat), kr. inkl. moms. 2026-takst på Kredsløbs prisside: Forbrugsbidrag 668,00 kr./MWh (0,6680 kr./kWh), årligt effektbidrag 23,75 kr./m² (11,88 kr./m² lavenergi), standard abonnement måler 1,5–2,5 m³/t 1.060 kr./år (større målere 2.410/3.210/4.820 kr./år) og 0,010 kr./kWh/°C (bonus < 30 °C, gebyr > 40 °C)."
         },
         {
           "year": 2027,
           "price_dkk_per_kwh": 0.7175,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 26.0,
+          "fixed_fee_dkk_per_year": 1150.0,
           "motivation_dkk_per_kwh_per_k": 0.01075,
           "bonus_temp": 30.0,
           "penalty_temp": 40.0,
           "source": "https://www.kredslob.dk/privat/fjernvarme/fjernvarmepriser",
-          "source_note": "Kredsløb standard (ikke Vejlby-rabat), kr. inkl. moms. Offentliggjort som gældende 1. januar–31. december 2027: 0,7175 kr/kWh og 0,01075 kr/kWh/°C (bonus under 30 °C, gebyr over 40 °C)."
+          "source_note": "Kredsløb standard (ikke Vejlby-rabat), kr. inkl. moms. Offentliggjort som gældende 1. januar–31. december 2027: Forbrugsbidrag 717,50 kr./MWh (0,7175 kr./kWh), årligt effektbidrag 26,00 kr./m² (13,00 kr./m² lavenergi), standard abonnement måler 1,5–2,5 m³/t 1.150 kr./år (større målere 2.614/3.480/5.227 kr./år) og 0,01075 kr./kWh/°C (bonus < 30 °C, gebyr > 40 °C)."
         }
       ]
     },
@@ -204,22 +208,26 @@
           "effective_from": "2026-11-01",
           "price_dkk_per_kwh": 0.87375,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 23.75,
+          "fixed_fee_dkk_per_year": 875.0,
           "motivation_pct_per_k": 1.0,
           "bonus_temp": 30.0,
           "penalty_temp": 40.0,
           "source": "https://www.forsyningen.dk/varme/priser",
-          "source_note": "Priser på fjernvarme 2026 (Frederikshavn Varme A/S): Variabel pris 873,75 kr./MWh inkl. moms (699,00 ekskl.) pr. 1. nov. 2026 = 0,87375 kr./kWh (798,75 kr./MWh = 0,79875 kr./kWh i jan–okt 2026). Motivationstarif (forsyningen.dk/varme/priser/motivationstarif): regulering ud fra årlig afkøling (ca. 1 % af den variable pris)."
+          "source_note": "Priser på fjernvarme 2026 (Frederikshavn Varme A/S, inkl. moms): Variabel pris 873,75 kr./MWh (699,00 ekskl.) pr. 1. nov. 2026 = 0,87375 kr./kWh (798,75 kr./MWh i jan–okt 2026). BBR arealbidrag 23,75 kr./m²/år (19,00 ekskl.), standard målerabonnement Qn 1,5–2,0 875,00 kr./år (700,00 ekskl.). Motivationstarif: ca. 1 % af den variable pris."
         },
         {
           "year": 2027,
           "effective_from": "2027-01-01",
           "price_dkk_per_kwh": 0.9625,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 23.75,
+          "fixed_fee_dkk_per_year": 875.0,
           "motivation_pct_per_k": 1.0,
           "bonus_temp": 30.0,
           "penalty_temp": 40.0,
           "source": "https://www.forsyningen.dk/nyheder/2027-byder-paa-reguleringer-og-udsving-paa-fjernvarmeprisen",
-          "source_note": "Udmeldt varmepris 2027 (Frederikshavn Varme A/S, gældende fra 2027-01-01): Variabel pris 962,50 kr./MWh inkl. moms (0,9625 kr./kWh). Motivationstarif videreføres (ca. 1 % pr. °C ved afvigelse under 30 °C / over 40 °C)."
+          "source_note": "Udmeldt varmepris 2027 (Frederikshavn Varme A/S, gældende fra 2027-01-01, inkl. moms): Variabel pris 962,50 kr./MWh (0,9625 kr./kWh), BBR arealbidrag 23,75 kr./m²/år og standard målerabonnement Qn 1,5–2,0 875,00 kr./år. Motivationstarif videreføres (ca. 1 % pr. °C under 30 °C / over 40 °C)."
         }
       ]
     },
@@ -276,11 +284,13 @@
           "effective_from": "2026-01-01",
           "price_dkk_per_kwh": 0.7275,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 51.25,
+          "fixed_fee_dkk_per_year": 2838.75,
           "motivation_pct_per_k": 1.0,
           "bonus_temp": 35.0,
           "penalty_temp": 40.0,
           "source": "https://beof.dk/vores-varme/priser-og-gebyrer/",
-          "source_note": "Takstblad 2026 (Bornholms Varme, inkl. moms): Variabel afgift 697,50 kr./MWh + garantiprovision 30,00 kr./MWh = 727,50 kr./MWh (0,7275 kr./kWh; 0,6975 kr./kWh ekskl. garantiprovision; Pedersker Fjernvarme overgangsordning: 1.231,25 kr./MWh). Afkølingsafregning: ±1 % pr. °C ift. forventet/acceptabel returtemperatur."
+          "source_note": "Takstblad 2026 (Bornholms Varme, inkl. moms): Variabel afgift 697,50 kr./MWh + garantiprovision 30,00 kr./MWh = 727,50 kr./MWh (0,7275 kr./kWh; Pedersker: 1.231,25 kr./MWh). Rumafgift: 51,25 kr./m²/år (Pedersker: 31,25 kr./m²). Fast afgift: 2.838,75 kr./år. Afkølingsafregning: ±1 % pr. °C ift. forventet/acceptabel returtemperatur."
         },
         {
           "year": 2027,
@@ -1235,12 +1245,14 @@
           "year": 2026,
           "price_dkk_per_kwh": 0.705,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 20.0,
+          "fixed_fee_dkk_per_year": 500.0,
           "motivation_pct_per_k": 1.0,
           "motivation_max_pct": 20.0,
           "bonus_temp": 37.0,
           "penalty_temp": 37.0,
           "source": "https://middelfartfjernvarme.dk/priser/varmepris",
-          "source_note": "Takstblad pr. 1. juli 2026: 0,705 kr./kWh inkl. moms (0,564 ekskl.). Motivationstarif: ±1 % pr. °C ift. forventet returtemperatur (maks. ±20 %; forventet retur 33–40 °C ved 75–50 °C fremløb, 37 °C ved 59–61 °C)."
+          "source_note": "Takstblad pr. 1. juli 2026 (inkl. moms): 0,705 kr./kWh (0,564 ekskl.), grundbidrag 20,00 kr./m²/år i Middelfart/Nr. Aaby/Ejby etableret før 1/1-2022 (30,00 kr./m² i øvrige/nyere områder kan overstyres i ⚙️), abonnementsbidrag 500,00 kr./måler/år. Motivationstarif: ±1 % pr. °C ift. forventet returtemperatur (maks. ±20 %)."
         }
       ]
     },
@@ -1263,11 +1275,12 @@
           "effective_from": "2026-01-01",
           "price_dkk_per_kwh": 0.62938,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_year": 4250.0,
           "motivation_pct_per_k": 2.0,
           "bonus_temp": 30.0,
           "penalty_temp": 40.0,
           "source": "https://hadsundfjernvarme.dk/p/Hadsund%20Fjernvarme/Priser/Takstblad-2026.pdf",
-          "source_note": "Takstblad 2026: Variabelt bidrag 629,38 kr./MWh inkl. moms (626,68 kr./MWh + 2,70 kr./MWh NOx-afgift; 503,50 kr./MWh ekskl. moms) = 0,62938 kr./kWh. Motivationstarif: -2 % pr. °C under 30 °C og +2 % pr. °C over 40 °C (ved fremløb >= 60 °C)."
+          "source_note": "Takstblad 2026 (inkl. moms): Variabelt bidrag 629,38 kr./MWh (626,68 + 2,70 NOx-afgift; 503,50 ekskl.) = 0,62938 kr./kWh. Faste grundbidrag: målerleje 750 kr. + abonnementsbidrag 3.500 kr. = 4.250 kr./år (effektbidrag over 100 m² følger trappemodel 22/17 kr./m² og kan indtastes manuelt). Motivationstarif: -2 %/°C under 30 °C og +2 %/°C over 40 °C (ved fremløb >= 60 °C)."
         },
         {
           "year": 2027,
@@ -3863,11 +3876,12 @@
           "price_dkk_per_kwh": 0.5825,
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 15.0,
+          "fixed_fee_dkk_per_year": 1000.0,
           "motivation_pct_per_k": 1.0,
           "bonus_temp": 30.0,
           "penalty_temp": 37.0,
           "source": "https://skfj.dk/p/Skanderborg%20H%C3%B8rning%20Fjernvarme/Filer/Priser/Fjernvarmepriser-dbl.-159-g%C3%A6ldende-pr.-2026.10.09.pdf",
-          "source_note": "Takstblad pr. 2026-10-09 (Skanderborg-Hørning Fjernvarme, inkl. moms): Variabel forbrugsafgift 582,50 kr./MWh (0,5825 kr./kWh). Fast bidrag: 15,00 kr./m²/år inkl. moms. Motivationstarif: ±1,0 %/°C under 30 °C / over 37 °C."
+          "source_note": "Takstblad pr. 2026-10-09 (Skanderborg-Hørning Fjernvarme, inkl. moms): Variabel forbrugsafgift 582,50 kr./MWh (0,5825 kr./kWh). Fast bidrag: 15,00 kr./m²/år og standard 1,5 m³-målerabonnement 1.000,00 kr./år inkl. moms. Motivationstarif: ±1,0 %/°C under 30 °C / over 37 °C."
         },
         {
           "year": 2027,
@@ -4177,10 +4191,24 @@
           "effective_from": "2026-01-01",
           "price_dkk_per_kwh": 0.5895,
           "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 12.5,
+          "fixed_fee_dkk_per_year": 600.0,
           "bonus_temp": 30.0,
           "penalty_temp": 40.0,
           "source": "https://www.fjernvarmefyn.dk/media/efafmmg2/fjernvarmepriser_jan_2026.pdf",
-          "source_note": "Fjernvarmepriser gældende fra 1. januar 2026: 163,75 kr./GJ inkl. moms (131,00 ekskl.) svarende til 589,50 kr./MWh inkl. moms (471,60 ekskl.) = 0,5895 kr./kWh inkl. moms."
+          "source_note": "Fjernvarmepriser gældende fra 1. januar 2026 (inkl. moms): 163,75 kr./GJ (589,50 kr./MWh = 0,5895 kr./kWh), effektbidrag 12,50 kr./m²/år (1–1.000 m²) og årligt målerbidrag 600,00 kr./år (480,00 ekskl.)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-04-01",
+          "price_dkk_per_kwh": 0.73575,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 12.5,
+          "fixed_fee_dkk_per_year": 618.13,
+          "bonus_temp": 30.0,
+          "penalty_temp": 40.0,
+          "source": "https://www.fjernvarmefyn.dk/privat/priser-og-betaling/fjernvarmepriser/",
+          "source_note": "Fjernvarmepriser gældende fra 1. april 2027 (inkl. moms): 204,38 kr./GJ (735,75 kr./MWh = 0,73575 kr./kWh), effektbidrag 12,50 kr./m²/år (1–1.000 m²) og årligt målerbidrag 618,13 kr./år."
         }
       ]
     },

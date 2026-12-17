@@ -1414,7 +1414,12 @@ async def test_settlement_derivation_across_backends(tmp_path: Path) -> None:
         "DateTo": "2026-12-31T00:00:00Z",
     }
     coord.data = None
-    coord.entry.options = {"aconto_dkk_per_year": 12000.0, "heated_area_m2": 150.0, "fixed_fee_dkk_per_m2_year": 30.0}
+    coord.entry.options = {
+        "aconto_dkk_per_year": 12000.0,
+        "heated_area_m2": 150.0,
+        "fixed_fee_dkk_per_m2_year": 30.0,
+        "fixed_fee_dkk_per_year": 1060.0,
+    }
     with (
         patch("kmd_easy_energy.coordinator.dt_util.now", return_value=fixed_now),
         patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=dt.date(2026, 11, 27)),
@@ -2254,3 +2259,57 @@ async def test_kmd_non_calendar_or_rollover_or_no_hdd_keeps_kmd_forecast(
     assert state_nohdd["degree_day"]["forecast_annual_kwh"] is None
     assert state_nohdd["forecast"]["expected_kwh"] == 15756
     assert state_nohdd["forecast"]["source"] == "kmd"
+
+
+def test_portal_fixed_inputs_from_state_and_manual_precedence(tmp_path: Path) -> None:
+    # Full billing year -> extracts BBR area and annual fixed fee incl. 25% VAT
+    full_state = {
+        "benchmark": {"area_m2": 148.0},
+        "eforsyning": {
+            "year_marker": {"start": "2026-01-01", "end": "2026-12-31"},
+            "billing_summary": {
+                "fixed_ex_vat_dkk": 2237.09,
+                "total_ex_vat_dkk": 4625.16,
+                "vat_dkk": 1156.29,
+            },
+        },
+    }
+    area, fixed = KMDEasyEnergyCoordinator._portal_fixed_inputs_from_state(full_state)
+    assert area == 148.0
+    assert fixed == round(2237.09 * (1.0 + 1156.29 / 4625.16), 2)
+
+    # Partial billing year (< 330 days, e.g. mid-year move-in) -> skips fixed_ex_vat_dkk, keeps BBR area
+    partial_state = {
+        "benchmark": {"area_m2": 148.0},
+        "eforsyning": {
+            "year_marker": {"start": "2026-08-01", "end": "2026-12-31"},
+            "billing_summary": {"fixed_ex_vat_dkk": 900.0},
+        },
+    }
+    area_p, fixed_p = KMDEasyEnergyCoordinator._portal_fixed_inputs_from_state(partial_state)
+    assert area_p == 148.0
+    assert fixed_p is None
+
+    # End-to-end _enrich_derived: automatic portal fixed fee applies when no manual options set,
+    # and backs off immediately when user configures manual fixed fees
+    coord, _, _, _ = make_coordinator(tmp_path)
+    state_auto = {
+        "annual": {"2026": 10000},
+        "monthly": {"2026": {"Jan": 1500, "Dec": 900}},
+        "benchmark": {"area_m2": 148.0},
+        "eforsyning": {
+            "year_marker": {"start": "2026-01-01", "end": "2026-12-31"},
+            "billing_summary": {"fixed_ex_vat_dkk": 2400.0},
+        },
+    }
+    coord._enrich_derived(state_auto)
+    assert state_auto["tariff"]["annual_fixed_fee_dkk"] == 3000.0
+    assert state_auto["tariff"]["fixed_fee_source"] == "portal"
+    assert state_auto["cost_estimate"]["excludes_fixed_fees"] is False
+    assert state_auto["cost_estimate"]["annual_fixed_fee_dkk"] == 3000.0
+
+    coord.entry.options["heated_area_m2"] = 160.0
+    coord.entry.options["fixed_fee_dkk_per_year"] = 1060.0
+    coord._enrich_derived(state_auto)
+    assert state_auto["tariff"]["fixed_fee_source"] == "manual"
+    assert state_auto["tariff"]["annual_fixed_fee_dkk"] == round(23.75 * 160.0 + 1060.0, 2)

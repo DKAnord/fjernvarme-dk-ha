@@ -824,9 +824,11 @@ class KMDEnergyPriceSensor(KMDBaseSensor):
             "motivation_pct_per_k": tariff.get("motivation_pct_per_k"),
             "fixed_fee_dkk_per_m2_year": tariff.get("fixed_fee_dkk_per_m2_year"),
             "heated_area_m2": tariff.get("heated_area_m2"),
+            "heated_area_source": tariff.get("heated_area_source"),
             "fixed_fee_dkk_per_year": tariff.get("fixed_fee_dkk_per_year"),
             "suggested_fixed_fee_dkk_per_year": tariff.get("suggested_fixed_fee_dkk_per_year"),
             "annual_fixed_fee_dkk": tariff.get("annual_fixed_fee_dkk", 0.0),
+            "fixed_fee_source": tariff.get("fixed_fee_source"),
             "aconto_dkk_per_year": tariff.get("aconto_dkk_per_year"),
         }
 

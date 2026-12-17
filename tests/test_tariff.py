@@ -85,12 +85,44 @@ def test_unknown_utility_has_no_invented_price() -> None:
 def test_bundled_utilities_json_has_kredslob_tariffs() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
-    bundled = published_tariff("kredslob", 2026, load_utilities())
-    assert bundled is not None
-    assert bundled["price_dkk_per_kwh"] == 0.668
-    assert bundled["source"].startswith("https://www.kredslob.dk/")
+    utilities = load_utilities()
+    bundled_2026 = published_tariff("kredslob", 2026, utilities)
+    assert bundled_2026 is not None
+    assert bundled_2026["price_dkk_per_kwh"] == 0.668
+    assert bundled_2026["fixed_fee_dkk_per_m2_year"] == 23.75
+    assert bundled_2026["fixed_fee_dkk_per_year"] == 1060.0
+    assert bundled_2026["source"].startswith("https://www.kredslob.dk/")
     # No guessed volume price — Kredsløb bills heat in kWh, not m³.
-    assert not bundled.get("price_dkk_per_m3")
+    assert not bundled_2026.get("price_dkk_per_m3")
+
+    bundled_2027 = published_tariff("kredslob", 2027, utilities)
+    assert bundled_2027 is not None
+    assert bundled_2027["price_dkk_per_kwh"] == 0.7175
+    assert bundled_2027["fixed_fee_dkk_per_m2_year"] == 26.0
+    assert bundled_2027["fixed_fee_dkk_per_year"] == 1150.0
+
+    # Without user-entered area/meter fee, fixed fees stay incomplete and surface suggested meter fee.
+    resolved_incomplete = resolve_tariff(
+        _entry(data={"utility_id": "kredslob"}),
+        today=date(2026, 12, 17),
+        utilities=utilities,
+    )
+    assert resolved_incomplete.fixed_fee_dkk_per_m2_year == 23.75
+    assert resolved_incomplete.suggested_fixed_fee_dkk_per_year == 1060.0
+    assert resolved_incomplete.annual_fixed_fee_dkk == 0.0
+    assert resolved_incomplete.fixed_fees_complete is False
+
+    # With heated area + standard meter fee entered, annual fixed fee is complete.
+    resolved_complete = resolve_tariff(
+        _entry(
+            data={"utility_id": "kredslob"},
+            options={"heated_area_m2": 160, "fixed_fee_dkk_per_year": 1060.0},
+        ),
+        today=date(2026, 12, 17),
+        utilities=utilities,
+    )
+    assert resolved_complete.annual_fixed_fee_dkk == round(23.75 * 160 + 1060.0, 2)
+    assert resolved_complete.fixed_fees_complete is True
 
 
 def test_bundled_utilities_json_has_soroe_2026_tariff() -> None:
@@ -3707,3 +3739,90 @@ def test_give_fjernvarme_and_billund_varmevaerk_confirmed_tariffs_and_custom_mat
     assert b_27.bonus_temp == 36.0
     assert b_27.penalty_temp == 38.0
     assert b_27.motivation_pct_per_k == 2.0
+
+
+def test_major_utilities_official_fixed_fees_and_portal_auto_fallback() -> None:
+    from kmd_easy_energy.const import (
+        CONF_FIXED_FEE_DKK_PER_M2_YEAR,
+        CONF_FIXED_FEE_DKK_PER_YEAR,
+        CONF_HEATED_AREA_M2,
+    )
+    from kmd_easy_energy.tariff import load_utilities
+
+    utilities = load_utilities()
+
+    # Major confirmed utilities carry verified official 2026/2027 fixed fees
+    fyn_26 = resolve_tariff(_entry(data={"utility_id": "fjernvarme-fyn"}), today=date(2026, 12, 17), utilities=utilities)
+    assert fyn_26.fixed_fee_dkk_per_m2_year == 12.5
+    assert fyn_26.suggested_fixed_fee_dkk_per_year == 600.0
+
+    fyn_27 = resolve_tariff(_entry(data={"utility_id": "fjernvarme-fyn"}), today=date(2027, 4, 15), utilities=utilities)
+    assert fyn_27.price_dkk_per_kwh == 0.73575
+    assert fyn_27.fixed_fee_dkk_per_m2_year == 12.5
+    assert fyn_27.suggested_fixed_fee_dkk_per_year == 618.13
+
+    mid_26 = resolve_tariff(_entry(data={"utility_id": "middelfart-fjernvarme"}), today=date(2026, 12, 17), utilities=utilities)
+    assert mid_26.fixed_fee_dkk_per_m2_year == 20.0
+    assert mid_26.suggested_fixed_fee_dkk_per_year == 500.0
+
+    frh_26 = resolve_tariff(_entry(data={"utility_id": "frederikshavn-forsyning"}), today=date(2026, 12, 17), utilities=utilities)
+    assert frh_26.fixed_fee_dkk_per_m2_year == 23.75
+    assert frh_26.suggested_fixed_fee_dkk_per_year == 875.0
+
+    beof_26 = resolve_tariff(_entry(data={"utility_id": "beof"}), today=date(2026, 12, 17), utilities=utilities)
+    assert beof_26.fixed_fee_dkk_per_m2_year == 51.25
+    assert beof_26.suggested_fixed_fee_dkk_per_year == 2838.75
+
+    sk_26 = resolve_tariff(_entry(data={"utility_id": "skanderborg-horning-fjernvarme"}), today=date(2026, 12, 17), utilities=utilities)
+    assert sk_26.fixed_fee_dkk_per_m2_year == 15.0
+    assert sk_26.suggested_fixed_fee_dkk_per_year == 1000.0
+
+    had_26 = resolve_tariff(_entry(data={"utility_id": "hadsund-fjernvarme"}), today=date(2026, 12, 17), utilities=utilities)
+    assert had_26.suggested_fixed_fee_dkk_per_year == 4250.0
+
+    # Portal fixed fee + BBR area auto-populate ONLY when user has NOT entered manual values
+    auto_portal = resolve_tariff(
+        _entry(data={"utility_id": "middelfart-fjernvarme"}),
+        today=date(2026, 12, 17),
+        utilities=utilities,
+        portal_area_m2=148.0,
+        portal_annual_fixed_fee_dkk=3460.0,
+    )
+    assert auto_portal.heated_area_m2 == 148.0
+    assert auto_portal.heated_area_source == "portal"
+    assert auto_portal.annual_fixed_fee_dkk == 3460.0
+    assert auto_portal.fixed_fees_complete is True
+    assert auto_portal.fixed_fee_source == "portal"
+
+    # Portal BBR area alone (without billing_summary fixed fee) computes area fee automatically
+    auto_area_only = resolve_tariff(
+        _entry(data={"utility_id": "middelfart-fjernvarme"}),
+        today=date(2026, 12, 17),
+        utilities=utilities,
+        portal_area_m2=148.0,
+    )
+    assert auto_area_only.heated_area_m2 == 148.0
+    assert auto_area_only.heated_area_source == "portal"
+    assert auto_area_only.annual_fixed_fee_dkk == round(20.0 * 148.0, 2)
+    assert auto_area_only.fixed_fee_source == "portal"
+
+    # Manual entry ALWAYS wins over portal automatic values
+    manual_wins = resolve_tariff(
+        _entry(
+            data={"utility_id": "middelfart-fjernvarme"},
+            options={
+                CONF_HEATED_AREA_M2: 180.0,
+                CONF_FIXED_FEE_DKK_PER_M2_YEAR: 30.0,
+                CONF_FIXED_FEE_DKK_PER_YEAR: 500.0,
+            },
+        ),
+        today=date(2026, 12, 17),
+        utilities=utilities,
+        portal_area_m2=148.0,
+        portal_annual_fixed_fee_dkk=3460.0,
+    )
+    assert manual_wins.heated_area_m2 == 180.0
+    assert manual_wins.heated_area_source == "manual"
+    assert manual_wins.annual_fixed_fee_dkk == round(30.0 * 180.0 + 500.0, 2)
+    assert manual_wins.fixed_fees_complete is True
+    assert manual_wins.fixed_fee_source == "manual"

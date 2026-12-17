@@ -231,6 +231,7 @@ def test_coordinator_publishes_capabilities_in_state(tmp_path) -> None:
 
     coord.entry.options["heated_area_m2"] = 150.0
     coord.entry.options["fixed_fee_dkk_per_m2_year"] = 30.0
+    coord.entry.options["fixed_fee_dkk_per_year"] = 1060.0
     coord._enrich_derived(state)
     assert set(state["capabilities"]) == BACKEND_CAPABILITIES["kmd"]
     assert state["backend_capabilities"] == sorted(BACKEND_CAPABILITIES["kmd"])

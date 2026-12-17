@@ -450,7 +450,7 @@
       const syncSt = statusEnt ? (hass?.states?.[statusEnt]?.state || "") : "";
       const capsSig = Array.isArray(st?.attributes?.capabilities) ? st.attributes.capabilities.join(",") : "";
       const sig = st
-        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.cooling?.latest ?? ""}|${st.attributes?.latest_reading?.date || ""}|${st.attributes?.latest_reading?.temp_forward ?? ""}|${st.attributes?.latest_reading?.m3 ?? ""}|${st.attributes?.daily_m3?.total ?? ""}|${st.attributes?.insights?.daily_temp_corr?.days ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${st.attributes?.forecast?.expected_kwh ?? ""}|${st.attributes?.forecast?.source ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
+        ? `${st.entity_id}|${st.state}|${st.attributes?.updated || ""}|${st.attributes?.hourly?.days_averaged || ""}|${st.attributes?.daily?.latest_complete}|${st.attributes?.last_sync || ""}|${st.attributes?.sync_reminder}|${st.attributes?.days_since_sync}|${st.attributes?.initial_setup_complete}|${st.attributes?.utility_id || ""}|${st.attributes?.entry_id || ""}|${st.attributes?.sync_state || ""}|${st.attributes?.sync_message || ""}|${st.attributes?.energy_price_dkk_per_kwh ?? ""}|${st.attributes?.tariff?.annual_fixed_fee_dkk ?? ""}|${st.attributes?.tariff?.aconto_dkk_per_year ?? ""}|${st.attributes?.cost_estimate?.excludes_fixed_fees ?? ""}|${st.attributes?.cost_estimate?.forecast_annual_dkk ?? ""}|${st.attributes?.billing?.last_bill_date ?? ""}|${st.attributes?.billing?.saldo_kr ?? ""}|${st.attributes?.cooling?.latest ?? ""}|${st.attributes?.latest_reading?.date || ""}|${st.attributes?.latest_reading?.temp_forward ?? ""}|${st.attributes?.latest_reading?.m3 ?? ""}|${st.attributes?.daily_m3?.total ?? ""}|${st.attributes?.insights?.daily_temp_corr?.days ?? ""}|${st.attributes?.settlement?.remaining_dkk ?? ""}|${st.attributes?.settlement?.source ?? ""}|${st.attributes?.settlement?.early_period ?? ""}|${st.attributes?.settlement?.blocked_reason ?? ""}|${st.attributes?.forward_temp ?? ""}|${st.attributes?.penalty_temp ?? ""}|${st.attributes?.forecast?.expected_kwh ?? ""}|${st.attributes?.forecast?.source ?? ""}|${capsSig}|${this._mitidOtp || ""}|${Boolean(this._mitidQr)}|${syncSt}`
         : "none";
       if (sig === this._lastSig) return;
       this._lastSig = sig;
@@ -1166,6 +1166,8 @@
       const curMotivPct = tariffObj.motivation_pct_per_k ?? "";
       const curFixedM2 = tariffObj.fixed_fee_dkk_per_m2_year ?? "";
       const curAreaM2 = tariffObj.heated_area_m2 ?? "";
+      const curAreaSrc = tariffObj.heated_area_source || null;
+      const curFixedFeeSrc = tariffObj.fixed_fee_source || null;
       const curFixedYear = tariffObj.fixed_fee_dkk_per_year ?? "";
       const curAcontoYear = tariffObj.aconto_dkk_per_year ?? "";
       const rawSuggestedFixed = tariffObj.suggested_fixed_fee_dkk_per_year;
@@ -1445,7 +1447,10 @@
       const wizPrice = this._wizPrice ?? (curPrice !== "" && curPrice !== null ? curPrice : "");
       const wizMotivPct = this._wizMotivPct ?? (curMotivPct !== "" && curMotivPct !== null ? curMotivPct : "");
       const wizFixedM2 = this._wizFixedM2 ?? (curFixedM2 !== "" && curFixedM2 !== null ? curFixedM2 : "");
-      const wizAreaM2 = this._wizAreaM2 ?? (curAreaM2 !== "" && curAreaM2 !== null ? curAreaM2 : "");
+      const wizAreaM2 = this._wizAreaM2 ?? (curAreaSrc !== "portal" && curAreaM2 !== "" && curAreaM2 !== null ? curAreaM2 : "");
+      const areaM2Placeholder = (curAreaSrc === "portal" && curAreaM2 !== "" && curAreaM2 !== null)
+        ? `Auto (${fmtDec(curAreaM2, Number(curAreaM2) % 1 === 0 ? 0 : 1)} m² fra værket)`
+        : "f.eks. 162";
       const wizFixedYear = this._wizFixedYear ?? (curFixedYear !== "" && curFixedYear !== null ? curFixedYear : "");
       const wizAcontoYear = this._wizAcontoYear ?? (curAcontoYear !== "" && curAcontoYear !== null ? curAcontoYear : "");
       const wizEfPrice = this._wizEfPrice ?? wizPrice;
@@ -1562,7 +1567,7 @@
                     <input id="efFixedM2Input" type="number" step="0.01" value="${esc(wizEfFixedM2)}" placeholder="f.eks. 33.75 (0 = standard)" />
                   </label>
                   <label class="ob-field">Boligareal (m²)
-                    <input id="efAreaM2Input" type="number" step="1" value="${esc(wizEfAreaM2)}" placeholder="f.eks. 162" />
+                    <input id="efAreaM2Input" type="number" step="1" value="${esc(wizEfAreaM2)}" placeholder="${esc(areaM2Placeholder)}" />
                   </label>
                   <div class="ob-field">
                     <label for="efFixedYearInput">Fast årsabonnement / målerbidrag (kr./år)</label>
@@ -1586,6 +1591,16 @@
         : "";
       const dismissedHints = this._getDismissedHints(a.entry_id, activeUtilId);
       const isEn = lang === "en";
+      const billsExceedForecast = (
+        has("cost")
+        && has("billing")
+        && hasBillTotal
+        && billTotalRaw > 0
+        && costEst.excludes_fixed_fees !== false
+        && typeof costEst.forecast_annual_dkk === "number"
+        && Number.isFinite(costEst.forecast_annual_dkk)
+        && billTotalRaw > costEst.forecast_annual_dkk + 50
+      );
       let manualHint = null;
       if (hasData && !isInitialSetup && isAdmin && cfg.hide_manual_hints !== true) {
         if (!has("cost")) {
@@ -1617,11 +1632,21 @@
               : "Fremløbstemperatur mangler fra værket — indtast evt. fremløbstemperatur (°C) manuelt for mere præcist afkølingskrav.",
             btn: isEn ? "Enter supply temp ⚙️" : "Indtast fremløb ⚙️",
           };
+        } else if (billsExceedForecast) {
+          manualHint = {
+            key: "fixed_fee_bills",
+            text: isEn
+              ? `This year's bills (${fmtInt(billTotalRaw)} DKK) already exceed the variable annual forecast (~${fmtInt(costEst.forecast_annual_dkk)} DKK) — enter fixed fees (area/capacity fee and annual meter fee) to see the full annual cost.`
+              : `Årets regninger (${fmtInt(billTotalRaw)} kr.) overstiger allerede den variable årsprognose (~${fmtInt(costEst.forecast_annual_dkk)} kr.) — udfyld faste bidrag (effektbidrag og årsabonnement) for at se den samlede årsudgift.`,
+            btn: isEn ? "Enter fixed fees ⚙️" : "Udfyld faste bidrag ⚙️",
+          };
         } else if (
           has("cost")
           && costEst.excludes_fixed_fees !== false
-          && typeof tariffObj.fixed_fee_dkk_per_m2_year === "number"
-          && tariffObj.fixed_fee_dkk_per_m2_year > 0
+          && (
+            (typeof tariffObj.fixed_fee_dkk_per_m2_year === "number" && tariffObj.fixed_fee_dkk_per_m2_year > 0)
+            || (typeof tariffObj.suggested_fixed_fee_dkk_per_year === "number" && tariffObj.suggested_fixed_fee_dkk_per_year > 0)
+          )
         ) {
           manualHint = {
             key: "fixed_fee",
@@ -2153,14 +2178,17 @@
               : (hasPartialFixedFee
                 ? (lang === "en" ? `💰 Estimated cost (partial fixed fees, ${curYr})` : `💰 Estimeret udgift (delvise faste bidrag, ${curYr})`)
                 : (lang === "en" ? `💰 Estimated variable cost (${curYr})` : `💰 Estimeret forbrug i kr. (${curYr})`));
+            const fixedSrcSuffix = curFixedFeeSrc === "portal"
+              ? (lang === "en" ? " from utility" : " fra værket")
+              : "";
             const panelLegend = hasCompleteFixedFee
               ? (lang === "en"
-                ? `Incl. fixed fee (${fmtInt(costEst.annual_fixed_fee_dkk)} DKK/yr) · estimate, not invoice`
-                : `Inkl. fast bidrag (${fmtInt(costEst.annual_fixed_fee_dkk)} kr./år) · estimat, ikke regningen`)
+                ? `Incl. fixed fee (${fmtInt(costEst.annual_fixed_fee_dkk)} DKK/yr${fixedSrcSuffix}) · estimate, not invoice`
+                : `Inkl. fast bidrag (${fmtInt(costEst.annual_fixed_fee_dkk)} kr./år${fixedSrcSuffix}) · estimat, ikke regningen`)
               : (hasPartialFixedFee
                 ? (lang === "en"
-                  ? `Incl. partial fixed fee (${fmtInt(costEst.annual_fixed_fee_dkk)} DKK/yr) · missing meter/area fee`
-                  : `Inkl. delvist fast bidrag (${fmtInt(costEst.annual_fixed_fee_dkk)} kr./år) · mangler måler-/arealbidrag`)
+                  ? `Incl. partial fixed fee (${fmtInt(costEst.annual_fixed_fee_dkk)} DKK/yr${fixedSrcSuffix}) · missing meter/area fee`
+                  : `Inkl. delvist fast bidrag (${fmtInt(costEst.annual_fixed_fee_dkk)} kr./år${fixedSrcSuffix}) · mangler måler-/arealbidrag`)
                 : (lang === "en" ? "Excl. fixed fees · estimate, not invoice" : "Ekskl. faste afgifter · estimat, ikke regningen"));
             const monthFixedTxt = (hasFixedFee && typeof costEst.current_month_fixed_dkk === "number" && costEst.current_month_fixed_dkk > 0)
               ? ` · ${lang === "en" ? "incl." : "inkl."} ${fmtInt(costEst.current_month_fixed_dkk)} kr. ${lang === "en" ? "fixed" : "fast"}`
@@ -2198,11 +2226,21 @@
                   <div class="k-val">~${fmtInt(costEst.ytd_dkk)} kr.</div>
                   <div class="k-sub">${yCur > 0 ? `${fmtInt(yCur)} kWh` : ""}${ytdFixedTxt}</div>
                 </div>` : ""}
-                ${typeof costEst.forecast_annual_dkk === "number" ? `<div class="kpi">
-                  <div class="k-lbl">${lang === "en" ? "Expected annual cost" : "Forventet årsudgift"}</div>
+                ${typeof costEst.forecast_annual_dkk === "number" ? (() => {
+                  const fcLbl = hasCompleteFixedFee
+                    ? (lang === "en" ? "Expected annual cost" : "Forventet årsudgift")
+                    : (hasPartialFixedFee
+                      ? (lang === "en" ? "Expected annual cost (partial fixed)" : "Forventet årsudgift (delvise faste)")
+                      : (lang === "en" ? "Expected heat cost (excl. fixed)" : "Forventet varmeudgift (ekskl. faste)"));
+                  const fcBillWarn = billsExceedForecast
+                    ? ` · <span class="warn">${lang === "en" ? `bills already ${fmtInt(billTotalRaw)} DKK — missing fixed fees` : `regninger allerede ${fmtInt(billTotalRaw)} kr. — mangler faste bidrag`}</span>`
+                    : "";
+                  return `<div class="kpi" data-kpi="forecast-annual-cost">
+                  <div class="k-lbl">${fcLbl}</div>
                   <div class="k-val">~${fmtInt(costEst.forecast_annual_dkk)} kr.</div>
-                  <div class="k-sub">${typeof costEst.forecast_annual_kwh === "number" ? `${fmtInt(costEst.forecast_annual_kwh)} kWh` : ""}${hasFixedFee ? `${typeof costEst.forecast_annual_kwh === "number" ? " · " : ""}${lang === "en" ? "incl." : "inkl."} ${fmtInt(costEst.annual_fixed_fee_dkk)} kr. ${lang === "en" ? "fixed" : "fast"}` : ""}${fcBasisTxt}</div>
-                </div>` : ""}
+                  <div class="k-sub">${typeof costEst.forecast_annual_kwh === "number" ? `${fmtInt(costEst.forecast_annual_kwh)} kWh` : ""}${hasFixedFee ? `${typeof costEst.forecast_annual_kwh === "number" ? " · " : ""}${lang === "en" ? "incl." : "inkl."} ${fmtInt(costEst.annual_fixed_fee_dkk)} kr. ${lang === "en" ? "fixed" : "fast"}` : ""}${fcBasisTxt}${fcBillWarn}</div>
+                </div>`;
+                })() : ""}
                 ${typeof costEst.effective_price_dkk_per_kwh === "number" ? `<div class="kpi">
                   <div class="k-lbl">${lang === "en" ? "Effective price" : "Effektiv pris"}</div>
                   <div class="k-val">${fmtDec(costEst.effective_price_dkk_per_kwh, 3)} kr/kWh</div>

@@ -1444,4 +1444,94 @@ assert.ok(!minimalNo124Html.includes('data-role="expected-kwh-curve"'), "no expe
 assert.ok(!minimalNo124Html.includes('data-role="expected-m3-curve"'), "no expected-m3-curve without expected data");
 assert.ok(!minimalNo124Html.includes('data-kpi="cooling"'), "no cooling KPI without cooling data");
 
+// 25) Forecast annual cost KPI label clarity + billing sanity-check when fixed fees are missing
+{
+  const billsExceedState = {
+    entry_id: "e-bills-exceed",
+    backend: "kmd",
+    utility: "Kredsløb",
+    utility_id: "kredslob",
+    utility_status: "confirmed",
+    capabilities: ["billing", "cost", "daily", "monthly"],
+    annual: { "2026": 13218 },
+    billing: { total_2026_kr: 14780.82, saldo_kr: 0, last_bill_date: "02.11.2026" },
+    tariff: { price_dkk_per_kwh: 0.668, annual_fixed_fee_dkk: 0 },
+    cost_estimate: {
+      base_price_dkk_per_kwh: 0.668,
+      effective_price_dkk_per_kwh: 0.668,
+      ytd_dkk: 8830,
+      forecast_annual_kwh: 14378.2,
+      forecast_annual_dkk: 9605,
+      annual_fixed_fee_dkk: 0,
+      excludes_fixed_fees: true,
+    },
+  };
+  const daWarnHtml = render(billsExceedState, []).shadowRoot.innerHTML;
+  assert.ok(daWarnHtml.includes("Forventet varmeudgift (ekskl. faste)"), "DA label clarifies forecast excludes fixed fees");
+  assert.ok(daWarnHtml.includes('data-section="manual-hint" data-hint-key="fixed_fee_bills"'), "shows fixed_fee_bills hint when bills exceed variable forecast");
+  assert.ok(daWarnHtml.includes("regninger allerede 14.781 kr. — mangler faste bidrag"), "KPI subtitle flags that bills already exceed variable forecast");
+
+  const enWarnCard = new Card();
+  enWarnCard.setConfig({ language: "en" });
+  enWarnCard.hass = mkHass(billsExceedState, []);
+  const enWarnHtml = enWarnCard.shadowRoot.innerHTML;
+  assert.ok(enWarnHtml.includes("Expected heat cost (excl. fixed)"), "EN label clarifies forecast excludes fixed fees");
+  assert.ok(enWarnHtml.includes('data-section="manual-hint" data-hint-key="fixed_fee_bills"'), "EN shows fixed_fee_bills hint");
+
+  // Partial fixed fee gets partial label
+  const partialHtml = render(Object.assign({}, billsExceedState, {
+    cost_estimate: Object.assign({}, billsExceedState.cost_estimate, {
+      annual_fixed_fee_dkk: 1060,
+      forecast_annual_dkk: 10665,
+      excludes_fixed_fees: true,
+    }),
+  }), []).shadowRoot.innerHTML;
+  assert.ok(partialHtml.includes("Forventet årsudgift (delvise faste)"), "partial fixed fee uses partial label");
+
+  // Once fixed fees are complete, label switches back to Forventet årsudgift and billing warning disappears
+  const completeHtml = render(Object.assign({}, billsExceedState, {
+    cost_estimate: Object.assign({}, billsExceedState.cost_estimate, {
+      annual_fixed_fee_dkk: 4860,
+      forecast_annual_dkk: 14465,
+      excludes_fixed_fees: false,
+    }),
+  }), []).shadowRoot.innerHTML;
+  assert.ok(completeHtml.includes("Forventet årsudgift"), "complete fixed fee restores Forventet årsudgift label");
+  assert.ok(!completeHtml.includes("fixed_fee_bills"), "complete fixed fee hides fixed_fee_bills hint");
+  assert.ok(!completeHtml.includes("mangler faste bidrag"), "complete fixed fee hides inline billing warning");
+
+  // Portal-sourced fixed fees show "fra værket" in legend and keep BBR area in placeholder (not manual input value)
+  const portalCard = render({
+    entry_id: "e-portal-fixed",
+    backend: "eforsyning",
+    data_source: "E|Forsyning",
+    utility: "Middelfart Fjernvarme",
+    utility_id: "middelfart-fjernvarme",
+    utility_status: "confirmed",
+    capabilities: ["auto_sync", "cost", "daily", "monthly"],
+    tariff: {
+      price_dkk_per_kwh: 0.705,
+      fixed_fee_dkk_per_m2_year: 20.0,
+      heated_area_m2: 148.0,
+      heated_area_source: "portal",
+      annual_fixed_fee_dkk: 3460.0,
+      fixed_fee_source: "portal",
+    },
+    cost_estimate: {
+      base_price_dkk_per_kwh: 0.705,
+      effective_price_dkk_per_kwh: 0.705,
+      forecast_annual_kwh: 12000,
+      forecast_annual_dkk: 11920,
+      annual_fixed_fee_dkk: 3460.0,
+      excludes_fixed_fees: false,
+    },
+  }, []);
+  const portalHtml = portalCard.shadowRoot.innerHTML;
+  assert.ok(portalHtml.includes("Inkl. fast bidrag (3.460 kr./år fra værket)"), "portal fixed fee legend attributes utility source");
+  portalCard.shadowRoot.getElementById("openSetupBtn").listeners.click();
+  const portalSetupHtml = portalCard.shadowRoot.innerHTML;
+  assert.ok(portalSetupHtml.includes('placeholder="Auto (148 m² fra værket)"'), "portal BBR area shown as placeholder instead of overwriting manual input");
+  assert.strictEqual(portalCard.shadowRoot.getElementById("efAreaM2Input").value, "", "portal BBR area leaves manual input value empty");
+}
+
 console.log("card_capabilities.test.js: OK");

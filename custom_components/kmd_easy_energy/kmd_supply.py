@@ -225,19 +225,24 @@ def classify_kmd_meter(meter: dict[str, Any] | None) -> Kind:
     )
     has_energy = has_heat_unit or any(u == "kwh" or "kwh" in u for u in units)
     has_volume = any(u in {"m3", "m³"} or "m3" in u for u in units)
-    has_temp = any("c" == u or u.endswith("c") or "temp" in u for u in units)
+    has_temp = any(
+        u in {"c", "degc", "celsius", "celcius"} or "temp" in u
+        for u in units
+    )
 
     if type_id == CONSUMPTION_TYPE_HEATING:
         return "heat"
     if type_id == CONSUMPTION_TYPE_WATER:
         return "water"
 
-    if any(w in text for w in _HEAT_WORDS) and "vand" not in text and "water" not in text:
+    is_water_compound = any(
+        w in text for w in ("fjernvarmevand", "varmt vand", "varmtvand", "hotwater", "hot water")
+    )
+    if is_water_compound:
+        return "water"
+    if any(w in text for w in _HEAT_WORDS):
         return "heat"
-    # "fjernvarmevand" / "vand" after heat, so a water-only type is not heat.
-    if any(w in text for w in ("fjernvarmevand",)) or (
-        any(w in text for w in _WATER_WORDS) and not any(w in text for w in _HEAT_WORDS)
-    ):
+    if any(w in text for w in _WATER_WORDS) and not any(w in text for w in _HEAT_WORDS):
         return "water"
     if (
         _ELEC_CODE.search(text)

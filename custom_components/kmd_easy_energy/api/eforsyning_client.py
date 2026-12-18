@@ -49,17 +49,27 @@ import asyncio
 import hashlib
 import html
 from html.parser import HTMLParser
-import ipaddress
 import json
 import logging
 import re
 import secrets
 import string
+import time
+import weakref
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
 
 import aiohttp
+
+from ..util import validate_public_https_url
+from .base import BackendAuthError, BackendError
+from .http_resilience import (
+    DEFAULT_TIMEOUT,
+    async_safe_get_text,
+    parse_retry_after,
+)
+from .parsing import energy_to_kwh_factor, parse_danish_number
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,9 +79,73 @@ _SETTINGS_PATH = "umbraco/dff/dffapi/GetVaerkSettings?forsyningid="
 _VAERKSLISTE_PATH = "umbraco/dff/dffapi/GetVaerkerMedEforsyningerForTekniker"
 _DELIVERY_CONTENT_PATH = "umbraco/delivery/api/v2/content"
 _BENCHMARK_CONTENT_TYPE = "sammenlignForbrug"
-_TIMEOUT = aiohttp.ClientTimeout(total=45)
+_TIMEOUT = DEFAULT_TIMEOUT
 _TRANSIENT_HTTP_STATUSES = (429, 500, 502, 503, 504)
 _TRANSIENT_RETRY_DELAYS: tuple[float, ...] = (1.5, 3.0, 6.0)
+_TRANSIENT_EXCEPTIONS = (
+    aiohttp.ServerDisconnectedError,
+    aiohttp.ClientConnectionError,
+    aiohttp.ClientPayloadError,
+    TimeoutError,
+)
+_VAERKER_CACHE_TTL = 6 * 3600.0  # 6 hours
+# Keyed by (umbraco_base_url, id(session)) -> (weakref_to_session, monotonic_ts, payload_list)
+_VAERKER_CACHE: dict[tuple[str, int], tuple[weakref.ref[Any], float, list[dict[str, Any]]]] = {}
+# Last known valid AppServerUri per (supplier_id, id(session)) -> (weakref_to_session, uri, settings)
+_APP_SERVER_CACHE: dict[tuple[str, int], tuple[weakref.ref[Any], str, dict[str, Any]]] = {}
+
+
+def _get_cached_vaerker(
+    umbraco_base: str, session: Any
+) -> tuple[float, list[dict[str, Any]]] | None:
+    entry = _VAERKER_CACHE.get((umbraco_base, id(session)))
+    if entry is None:
+        return None
+    sess_ref, ts, data = entry
+    if sess_ref() is not session:
+        _VAERKER_CACHE.pop((umbraco_base, id(session)), None)
+        return None
+    return (ts, data)
+
+
+def _set_cached_vaerker(
+    umbraco_base: str, session: Any, ts: float, data: list[dict[str, Any]]
+) -> None:
+    try:
+        ref = weakref.ref(session)
+    except TypeError:
+        return
+    _VAERKER_CACHE[(umbraco_base, id(session))] = (ref, ts, data)
+
+
+def _get_cached_app_server(
+    supplier_id: str, session: Any
+) -> tuple[str, dict[str, Any]] | None:
+    key = (supplier_id.upper(), id(session))
+    entry = _APP_SERVER_CACHE.get(key)
+    if entry is None:
+        return None
+    sess_ref, uri, settings = entry
+    if sess_ref() is not session:
+        _APP_SERVER_CACHE.pop(key, None)
+        return None
+    return (uri, settings)
+
+
+def _set_cached_app_server(
+    supplier_id: str, session: Any, uri: str, settings: dict[str, Any]
+) -> None:
+    try:
+        ref = weakref.ref(session)
+    except TypeError:
+        return
+    _APP_SERVER_CACHE[(supplier_id.upper(), id(session))] = (ref, uri, dict(settings))
+
+
+def clear_vaerker_cache() -> None:
+    """Clear the process-level E|Forsyning vaerksliste & AppServerUri caches."""
+    _VAERKER_CACHE.clear()
+    _APP_SERVER_CACHE.clear()
 _BUSY_BODY_MARKERS = (
     "concurrent connections",
     "try again later",
@@ -171,32 +245,14 @@ def normalize_eforsyning_url(value: str) -> str | None:
     lower = raw.lower()
     if "://" not in raw and not re.match(r"^[a-z][a-z0-9+.-]*:", lower):
         raw = f"https://{raw.lstrip('/')}"
-    parsed = urlparse(raw)
-    if parsed.scheme.lower() != "https":
+    validated = validate_public_https_url(raw)
+    if not validated:
         return None
-    if parsed.username or parsed.password:
-        return None
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    if port not in (None, 443):
-        return None
-    host = (parsed.hostname or "").strip().lower()
-    if not host or "." not in host:
-        return None
-    if host == "localhost" or host.endswith((".local", ".internal", ".localhost")):
-        return None
-    try:
-        ipaddress.ip_address(host)
-        return None
-    except ValueError:
-        pass
+    parsed = urlparse(validated)
     path = parsed.path or "/"
     if not path.endswith("/") and not _NON_FILE_EXT_RE.search(path):
         path = f"{path}/"
-    netloc = host if port is None else f"{host}:{port}"
-    return urlunparse(("https", netloc, path, "", "", ""))
+    return urlunparse(("https", parsed.netloc, path, "", "", ""))
 
 
 def parse_umbraco_suppliers(html_text: str, page_url: str = "") -> list[dict[str, str]]:
@@ -309,8 +365,8 @@ def _normalize_vaerk_entry(row: dict[str, Any]) -> dict[str, str] | None:
     fid = str(row.get("forsyningId") or "").strip()
     if not is_uuid(fid):
         return None
-    app_uri = str(row.get("appServerUri") or "").strip()
-    if not app_uri.startswith("https://"):
+    app_uri = validate_public_https_url(str(row.get("appServerUri") or "").strip())
+    if not app_uri:
         return None
     name = str(row.get("eforsyningFirmanavn") or row.get("vaerkNavn") or "").strip()
     ef_key = str(row.get("eforsyningKey") or "").strip()
@@ -412,13 +468,21 @@ def _match_vaerker_by_url(payload: Any, url: str) -> list[dict[str, str]]:
 async def async_fetch_vaerker_list(
     session: aiohttp.ClientSession,
     base_url: str = EFORSYNING_BASE_URL,
+    *,
+    force_refresh: bool = False,
 ) -> list[dict[str, Any]]:
-    """Fetch the public Umbraco 18 utility list."""
+    """Fetch the public Umbraco 18 utility list (with 6-hour per-session TTL cache)."""
+    umbraco_base = _umbraco_base_url(base_url)
+    now = time.monotonic()
+    cached = _get_cached_vaerker(umbraco_base, session)
+    if not force_refresh and cached is not None and (now - cached[0]) < _VAERKER_CACHE_TTL:
+        return cached[1]
+
     headers = {
         "Accept": "application/json",
         "User-Agent": "HomeAssistant kmd_easy_energy (E|Forsyning backend)",
     }
-    url = f"{_umbraco_base_url(base_url)}{_VAERKSLISTE_PATH}"
+    url = f"{umbraco_base}{_VAERKSLISTE_PATH}"
     try:
         async with session.get(url, headers=headers, timeout=_TIMEOUT) as resp:
             if resp.status >= 400:
@@ -428,9 +492,17 @@ async def async_fetch_vaerker_list(
             except (ValueError, aiohttp.ContentTypeError) as err:
                 raise EforsyningError("E|Forsyning værksliste: ugyldigt svar") from err
     except (aiohttp.ClientError, TimeoutError) as err:
+        if cached is not None:
+            _LOGGER.debug("E|Forsyning værksliste fetch failed (%s); using stale cache", type(err).__name__)
+            return cached[1]
         raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from err
+    except EforsyningError:
+        if cached is not None:
+            return cached[1]
+        raise
     if not isinstance(data, list):
         raise EforsyningError("E|Forsyning værksliste: ugyldigt svar")
+    _set_cached_vaerker(umbraco_base, session, now, data)
     return data
 
 
@@ -457,8 +529,8 @@ async def _async_lookup_legacy_vaerk_settings(
     except (aiohttp.ClientError, TimeoutError) as err:
         raise EforsyningError(f"E|Forsyning GetVaerkSettings: {type(err).__name__}") from err
 
-    app_uri = str((data or {}).get("AppServerUri") or "").strip()
-    if not app_uri.startswith("https://"):
+    app_uri = validate_public_https_url(str((data or {}).get("AppServerUri") or "").strip())
+    if not app_uri:
         raise EforsyningError("E|Forsyning: ukendt forsyningid (ingen AppServerUri)")
     firma = (data or {}).get("FirmaInfo")
     fi = firma if isinstance(firma, dict) else {}
@@ -535,12 +607,14 @@ async def async_resolve_supplier_input(
 
     headers = {"User-Agent": "HomeAssistant kmd_easy_energy (E|Forsyning backend)"}
     try:
-        async with session.get(url, headers=headers, timeout=_TIMEOUT) as resp:
-            if resp.status >= 400:
-                raise EforsyningError(f"E|Forsyning portalopslag: HTTP {resp.status}")
-            page_html = await resp.text()
-            final_url = str(getattr(resp, "url", "") or url)
-    except (aiohttp.ClientError, TimeoutError) as err:
+        status, page_html, final_url = await async_safe_get_text(
+            session, url, headers=headers, timeout=_TIMEOUT
+        )
+        if status >= 400:
+            raise EforsyningError(f"E|Forsyning portalopslag: HTTP {status}")
+    except EforsyningError:
+        raise
+    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
         raise EforsyningError(f"E|Forsyning portalopslag: {type(err).__name__}") from err
 
     candidates = parse_umbraco_suppliers(page_html, page_url=final_url)
@@ -580,11 +654,14 @@ async def async_fetch_eforsyning_directory(
 
     headers = {"User-Agent": "HomeAssistant kmd_easy_energy (E|Forsyning backend)"}
     try:
-        async with session.get(base_url, headers=headers, timeout=_TIMEOUT) as resp:
-            if resp.status >= 400:
-                raise EforsyningError(f"E|Forsyning værksliste: HTTP {resp.status}")
-            page_html = await resp.text()
-    except (aiohttp.ClientError, TimeoutError) as err:
+        status, page_html, _ = await async_safe_get_text(
+            session, base_url, headers=headers, timeout=_TIMEOUT
+        )
+        if status >= 400:
+            raise EforsyningError(f"E|Forsyning værksliste: HTTP {status}")
+    except EforsyningError:
+        raise
+    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
         raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from err
 
     directory = parse_eforsyning_directory(page_html)
@@ -593,11 +670,11 @@ async def async_fetch_eforsyning_directory(
     return directory
 
 
-class EforsyningError(RuntimeError):
+class EforsyningError(BackendError):
     """Transport / unexpected-response error from E|Forsyning."""
 
 
-class EforsyningLoginError(EforsyningError):
+class EforsyningLoginError(EforsyningError, BackendAuthError):
     """E|Forsyning rejected the forbrugernummer / webpinkode (a real login failure)."""
 
 
@@ -607,37 +684,27 @@ def access_token_for(password: str, server_token: str) -> str:
     return hashlib.md5((hashed + server_token).encode("utf-8")).hexdigest()  # noqa: S324
 
 
-def parse_number(value: Any, filter_above: float | None = None) -> float | None:
-    """Parse a Danish formatted number ("1.234,56" -> 1234.56).
+def parse_number(
+    value: Any,
+    filter_above: float | None = None,
+    *,
+    allow_negative: bool = True,
+) -> float | None:
+    """Parse a Danish or dot-decimal number ("1.234,56" -> 1234.56, "34.5" -> 34.5).
 
-    Returns None for empty/unparseable values (unknown, not 0). Values above
-    ``filter_above`` are also treated as unknown.
+    Rejects booleans, NaN, +/-Inf, and values above ``filter_above``.
     """
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        val = float(value)
-    else:
-        text = str(value).strip()
-        if not text:
-            return None
-        try:
-            val = float(text.replace(".", "").replace(",", "."))
-        except ValueError:
-            return None
-    if filter_above is not None and val > filter_above:
-        return None
-    return val
+    return parse_danish_number(
+        value,
+        allow_negative=allow_negative,
+        max_value=filter_above,
+    )
 
 
 def _energy_factor(unit: str | None) -> float | None:
-    unit = (unit or "").strip().lower()
-    if unit == "mwh":
-        return 1000.0
-    if unit == "kwh":
-        return 1.0
-    if unit == "gj":
-        return 1.0 / 0.0036
+    factor = energy_to_kwh_factor(unit)
+    if factor in (1.0, 1000.0, 1.0 / 0.0036):
+        return factor
     return None
 
 
@@ -681,25 +748,25 @@ def parse_readings(result: dict[str, Any]) -> list[dict[str, Any]]:
                 factor = _energy_factor(reading.get("Enhed_Txt"))
                 if factor is not None:
                     eng1_factor = factor
-                used = parse_number(reading.get("Forbrug"))
-                end = parse_number(reading.get("Slut"))
+                used = parse_number(reading.get("Forbrug"), allow_negative=False)
+                end = parse_number(reading.get("Slut"), allow_negative=False)
                 if factor is not None and used is not None:
                     kwh = round(used * factor, 3)
                 if factor is not None and end is not None:
                     kwh_end = round(end * factor, 3)
             elif index == "M3":
-                m3 = parse_number(reading.get("Forbrug"))
-                m3_end = parse_number(reading.get("Slut"))
-        exp_eng_raw = parse_number(line.get("ForventetForbrugENG1"))
+                m3 = parse_number(reading.get("Forbrug"), allow_negative=False)
+                m3_end = parse_number(reading.get("Slut"), allow_negative=False)
+        exp_eng_raw = parse_number(line.get("ForventetForbrugENG1"), allow_negative=False)
         expected_kwh = (
             round(exp_eng_raw * eng1_factor, 3)
-            if eng1_factor is not None and exp_eng_raw is not None and exp_eng_raw >= 0
+            if eng1_factor is not None and exp_eng_raw is not None
             else None
         )
-        exp_m3_raw = parse_number(line.get("ForventetForbrugM3"))
+        exp_m3_raw = parse_number(line.get("ForventetForbrugM3"), allow_negative=False)
         expected_m3 = (
             round(exp_m3_raw, 4)
-            if exp_m3_raw is not None and exp_m3_raw >= 0
+            if exp_m3_raw is not None
             else None
         )
         rows.append(
@@ -1334,8 +1401,18 @@ class EforsyningClient:
                                 max_attempts,
                                 " [busy]" if is_busy else "",
                             )
+                            resp_hdrs = getattr(resp, "headers", None) or {}
+                            ra_raw = (
+                                resp_hdrs.get("Retry-After")
+                                or resp_hdrs.get("retry-after")
+                                if hasattr(resp_hdrs, "get")
+                                else None
+                            )
+                            ra_delay = parse_retry_after(ra_raw, cap=15.0)
                             delay = self._retry_delays[attempt]
-                            if delay > 0:
+                            if ra_delay is not None and delay > 0:
+                                await asyncio.sleep(ra_delay)
+                            elif delay > 0:
                                 await asyncio.sleep(delay + secrets.randbelow(500) / 1000.0)
                             continue
                         if is_busy:
@@ -1352,7 +1429,23 @@ class EforsyningClient:
                         raise EforsyningError(
                             f"E|Forsyning {what or 'API'}: ugyldigt svar"
                         ) from err
-            except (aiohttp.ClientError, TimeoutError) as err:
+            except _TRANSIENT_EXCEPTIONS as err:
+                if attempt < len(self._retry_delays):
+                    _LOGGER.debug(
+                        "E|Forsyning %s transient %s (attempt %d/%d); retrying",
+                        what or "API",
+                        type(err).__name__,
+                        attempt + 1,
+                        max_attempts,
+                    )
+                    delay = self._retry_delays[attempt]
+                    if delay > 0:
+                        await asyncio.sleep(delay + secrets.randbelow(500) / 1000.0)
+                    continue
+                raise EforsyningError(
+                    f"E|Forsyning {what or 'API'}: {type(err).__name__}"
+                ) from err
+            except aiohttp.ClientError as err:
                 raise EforsyningError(
                     f"E|Forsyning {what or 'API'}: {type(err).__name__}"
                 ) from err
@@ -1382,26 +1475,63 @@ class EforsyningClient:
         )
 
     # -- login -----------------------------------------------------------
-    async def async_get_app_server(self) -> str:
-        """Public lookup of the supplier API server (no credentials)."""
+    async def async_get_app_server(self, *, force_refresh: bool = False) -> str:
+        """Public lookup of the supplier API server (6h TTL cache + stale fallback)."""
+        umbraco_base = _umbraco_base_url(self._base_url)
+        now = time.monotonic()
+
+        cached = _get_cached_vaerker(umbraco_base, self._session)
+        vaerker: Any = None
+        if not force_refresh and cached is not None and (now - cached[0]) < _VAERKER_CACHE_TTL:
+            vaerker = cached[1]
+            entry = _find_vaerk_by_supplier_id(vaerker, self._supplier_id)
+            if entry:
+                self.vaerk_settings = {
+                    "AppServerUri": entry["app_server_url"],
+                    "EforsyningUri": entry["portal_url"],
+                    "ForsyningsNavn": entry["name"],
+                    "EforsyningKey": entry["eforsyning_key"],
+                    "Route": entry["route"],
+                    "ForsyningId": entry["supplier_id"],
+                }
+                self._api = entry["app_server_url"]
+                _set_cached_app_server(self._supplier_id, self._session, self._api, self.vaerk_settings)
+                return self._api
+
         try:
             vaerker = await self._request(
                 "GET",
-                f"{_umbraco_base_url(self._base_url)}{_VAERKSLISTE_PATH}",
+                f"{umbraco_base}{_VAERKSLISTE_PATH}",
                 what="GetVaerkerMedEforsyningerForTekniker",
             )
+            if isinstance(vaerker, list):
+                _set_cached_vaerker(umbraco_base, self._session, now, vaerker)
         except EforsyningError as err:
-            if "HTTP 404" not in str(err):
+            if "HTTP 404" in str(err):
+                data = await self._request(
+                    "GET",
+                    f"{self._base_url}{_SETTINGS_PATH}{self._supplier_id}",
+                    what="GetVaerkSettings",
+                )
+                self.vaerk_settings = dict(data or {})
+                uri = validate_public_https_url(str((data or {}).get("AppServerUri") or "").strip())
+                if not uri:
+                    raise EforsyningError("E|Forsyning: ukendt forsyningid (ingen AppServerUri)")
+                self._api = uri if uri.endswith("/") else uri + "/"
+                _set_cached_app_server(self._supplier_id, self._session, self._api, self.vaerk_settings)
+                return self._api
+            stale_app = _get_cached_app_server(self._supplier_id, self._session)
+            if stale_app is not None:
+                _LOGGER.debug(
+                    "E|Forsyning vaerksliste failed (%s); falling back to cached AppServerUri",
+                    err,
+                )
+                self._api, self.vaerk_settings = stale_app[0], dict(stale_app[1])
+                return self._api
+            if cached is not None:
+                vaerker = cached[1]
+            else:
                 raise
-            data = await self._request(
-                "GET", f"{self._base_url}{_SETTINGS_PATH}{self._supplier_id}", what="GetVaerkSettings"
-            )
-            self.vaerk_settings = dict(data or {})
-            uri = str((data or {}).get("AppServerUri") or "").strip()
-            if not uri.startswith("https://"):
-                raise EforsyningError("E|Forsyning: ukendt forsyningid (ingen AppServerUri)")
-            self._api = uri if uri.endswith("/") else uri + "/"
-            return self._api
 
         entry = _find_vaerk_by_supplier_id(vaerker, self._supplier_id)
         if not entry:
@@ -1415,6 +1545,7 @@ class EforsyningClient:
             "ForsyningId": entry["supplier_id"],
         }
         self._api = entry["app_server_url"]
+        _set_cached_app_server(self._supplier_id, self._session, self._api, self.vaerk_settings)
         return self._api
 
     async def async_login(self) -> None:

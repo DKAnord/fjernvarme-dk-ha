@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import math
 import ssl
 from datetime import date, datetime, timedelta
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 import aiohttp
+
+from ..util import validate_public_https_url
+from .base import BackendAuthError, BackendError
+from .http_resilience import (
+    DEFAULT_TIMEOUT,
+    RetryPolicy,
+    compute_backoff,
+    parse_retry_after,
+)
+from .parsing import GJ_TO_KWH
 
 try:
     import certifi
@@ -20,7 +32,15 @@ except ImportError:  # pragma: no cover
 _LOGGER = logging.getLogger(__name__)
 
 CPH_TZ = ZoneInfo("Europe/Copenhagen")
-_TIMEOUT = aiohttp.ClientTimeout(total=45)
+_TIMEOUT = DEFAULT_TIMEOUT
+_DEFAULT_WEBTOOLS_RETRY = RetryPolicy(max_attempts=3, base_delay=0.25, max_delay=4.0, jitter=0.1)
+_TRANSIENT_EXC = (
+    aiohttp.ServerDisconnectedError,
+    aiohttp.ClientConnectionError,
+    aiohttp.ClientPayloadError,
+    TimeoutError,
+)
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _LOGIN_ERROR_CODES = frozenset({901, 902, 903, 904})
 
 # Official GoDaddy TLS Root CA - R1 cross-signed by Go Daddy Root Certificate Authority - G2.
@@ -65,11 +85,11 @@ NaewsVVCcxYIgvifrn/Ptta4PPW7Z35c+Yc=
 _SSL_CTX: ssl.SSLContext | None = None
 
 
-class WebtoolsError(Exception):
+class WebtoolsError(BackendError):
     """Any error communicating with a Webtools 3 portal."""
 
 
-class WebtoolsLoginError(WebtoolsError):
+class WebtoolsLoginError(WebtoolsError, BackendAuthError):
     """Invalid Webtools username or password."""
 
 
@@ -97,16 +117,28 @@ async def async_get_webtools_ssl_context(hass: Any) -> ssl.SSLContext:
 
 
 def normalize_webtools_url(portal_url: str | None) -> str:
-    """Normalize a Webtools 3 portal URL to its HTTPS/HTTP origin."""
+    """Normalize a Webtools 3 portal URL to its public HTTPS origin (rejects HTTP/IP/LAN)."""
     raw = str(portal_url or "").strip()
     if not raw:
         raise WebtoolsError("Webtools portal-URL mangler")
     if "://" not in raw:
         raw = f"https://{raw.lstrip('/')}"
-    parsed = urlparse(raw)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise WebtoolsError("Ugyldig Webtools portal-URL")
-    return f"{parsed.scheme}://{parsed.netloc}"
+    validated = validate_public_https_url(raw)
+    if not validated:
+        raise WebtoolsError("Ugyldig Webtools portal-URL (kun offentlig HTTPS understøttes)")
+    parsed = urlparse(validated)
+    return f"https://{parsed.netloc}"
+
+
+_PRESCALE_ENERGY_MAP: dict[str, float] = {
+    "mega@energy_watt": 1000.0,
+    "kilo@energy_watt": 1.0,
+    "none@energy_watt": 0.001,
+    "giga@energy_watt": 1_000_000.0,
+    "giga@energy_joule": GJ_TO_KWH,
+    "mega@energy_joule": 1.0 / 3.6,
+    "kilo@energy_joule": 1.0 / 3600.0,
+}
 
 
 def prescale_energy_factor(
@@ -118,27 +150,7 @@ def prescale_energy_factor(
     uid = str(prescale_unit_id or "").strip().lower()
     if not uid and prescale and unit:
         uid = f"{str(prescale).strip().lower()}@{str(unit).strip().lower()}"
-    if not uid:
-        return None
-    mapping = {
-        "mega@energy_watt": 1000.0,
-        "kilo@energy_watt": 1.0,
-        "none@energy_watt": 0.001,
-        "giga@energy_watt": 1_000_000.0,
-        "giga@energy_joule": 1.0 / 0.0036,
-        "mega@energy_joule": 1.0 / 3.6,
-        "kilo@energy_joule": 1.0 / 3600.0,
-    }
-    if uid in mapping:
-        return mapping[uid]
-    parts = uid.split("@", 1)
-    if len(parts) == 2:
-        p, u = parts
-        if u == "energy_watt":
-            return {"none": 0.001, "kilo": 1.0, "mega": 1000.0, "giga": 1_000_000.0}.get(p)
-        if u == "energy_joule":
-            return {"kilo": 1.0 / 3600.0, "mega": 1.0 / 3.6, "giga": 1.0 / 0.0036}.get(p)
-    return None
+    return _PRESCALE_ENERGY_MAP.get(uid) if uid else None
 
 
 def local_midnight_ms(d: date) -> int:
@@ -153,7 +165,11 @@ def ms_to_local_dt(ms: int | float) -> datetime:
 
 
 def _is_num(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
+    return (
+        isinstance(val, (int, float))
+        and not isinstance(val, bool)
+        and math.isfinite(float(val))
+    )
 
 
 def _first_num(*vals: Any) -> float | None:
@@ -338,6 +354,7 @@ class WebtoolsClient:
         item_category: str = "EnergyKeyMeter",
         session: aiohttp.ClientSession | None = None,
         ssl_context: ssl.SSLContext | None = None,
+        retry_policy: RetryPolicy = _DEFAULT_WEBTOOLS_RETRY,
     ) -> None:
         self._base_url = normalize_webtools_url(portal_url)
         self._username = str(username or "").strip()
@@ -346,6 +363,7 @@ class WebtoolsClient:
         self._item_category = str(item_category or "EnergyKeyMeter").strip() or "EnergyKeyMeter"
         self._injected_session = session
         self._ssl_context = ssl_context
+        self._retry_policy = retry_policy
         self._owned_session: aiohttp.ClientSession | None = None
         self._session_id = ""
         self._language_id = "da-dk"
@@ -398,36 +416,96 @@ class WebtoolsClient:
         auth_headers: bool = True,
     ) -> tuple[int, Any]:
         session = await self._get_session()
-        url = f"{self._base_url}{path}"
+        base_host = (urlparse(self._base_url).hostname or "").lower()
+        policy = self._retry_policy
+        max_attempts = max(1, int(policy.max_attempts))
         headers = self._api_headers() if auth_headers else {
             "X-Requested-With": "XMLHttpRequest",
             "Accept": "application/json, text/javascript, */*; q=0.01",
         }
-        self.requests += 1
-        try:
-            async with session.request(
-                method,
-                url,
-                params=params,
-                data=data,
-                headers=headers,
-                timeout=_TIMEOUT,
-            ) as resp:
-                status = resp.status
-                raw_text = await resp.text()
-                parsed: Any = None
-                if raw_text:
+        status = 500
+        parsed: Any = None
+        for attempt in range(max_attempts):
+            cur_url = f"{self._base_url}{path}"
+            cur_method = method
+            cur_params = params
+            cur_data = data
+            self.requests += 1
+            try:
+                for hop in range(6):
+                    req_kwargs: dict[str, Any] = {
+                        "params": cur_params,
+                        "data": cur_data,
+                        "headers": headers,
+                        "timeout": policy.timeout,
+                        "allow_redirects": False,
+                    }
                     try:
-                        parsed = await resp.json(content_type=None)
-                    except (ValueError, aiohttp.ContentTypeError):
-                        import json as _json
+                        cm = session.request(cur_method, cur_url, **req_kwargs)
+                    except TypeError:
+                        req_kwargs.pop("allow_redirects", None)
+                        cm = session.request(cur_method, cur_url, **req_kwargs)
+                    async with cm as resp:
+                        status = resp.status
+                        resp_hdrs = getattr(resp, "headers", None) or {}
+                        if status in _REDIRECT_STATUSES:
+                            loc = (
+                                resp_hdrs.get("Location") or resp_hdrs.get("location")
+                                if hasattr(resp_hdrs, "get")
+                                else None
+                            )
+                            if not loc or hop >= 5:
+                                raise WebtoolsError(f"Webtools redirect error (HTTP {status})")
+                            next_url = urljoin(cur_url, str(loc))
+                            validated = validate_public_https_url(
+                                next_url, allow_hosts=(base_host,) if base_host else None
+                            )
+                            if not validated:
+                                raise WebtoolsError("Blokerede usikker Webtools-viderestilling")
+                            cur_url = validated
+                            cur_params = None
+                            if status == 303 or (
+                                status in (301, 302) and cur_method.upper() == "POST"
+                            ):
+                                cur_method = "GET"
+                                cur_data = None
+                            continue
+                        if status in policy.retry_statuses and attempt + 1 < max_attempts:
+                            ra_raw = (
+                                resp_hdrs.get("Retry-After") or resp_hdrs.get("retry-after")
+                                if hasattr(resp_hdrs, "get")
+                                else None
+                            )
+                            ra = parse_retry_after(ra_raw, cap=policy.retry_after_cap)
+                            delay = compute_backoff(attempt, policy, retry_after=ra)
+                            if delay > 0:
+                                await asyncio.sleep(delay)
+                            break  # retry outer attempt loop
+                        raw_text = await resp.text()
+                        parsed = None
+                        if raw_text:
+                            try:
+                                parsed = json.loads(raw_text)
+                            except ValueError:
+                                parsed = None
+                        break  # completed response
+                else:
+                    raise WebtoolsError("For mange viderestillinger fra Webtools")
+            except WebtoolsError:
+                raise
+            except _TRANSIENT_EXC as err:
+                if attempt + 1 < max_attempts:
+                    delay = compute_backoff(attempt, policy)
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    continue
+                raise WebtoolsError(f"Kan ikke forbinde til Webtools: {type(err).__name__}") from err
+            except aiohttp.ClientError as err:
+                raise WebtoolsError(f"Kan ikke forbinde til Webtools: {type(err).__name__}") from err
 
-                        try:
-                            parsed = _json.loads(raw_text)
-                        except ValueError:
-                            parsed = None
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise WebtoolsError(f"Kan ikke forbinde til Webtools: {type(err).__name__}") from err
+            if status in policy.retry_statuses and attempt + 1 < max_attempts:
+                continue
+            break
 
         if status in (401, 403):
             raise WebtoolsLoginError("Webtools afviste login eller session udløb")
@@ -777,6 +855,8 @@ class WebtoolsClient:
             # 3. Optional visible volume view
             v_view = views.get("volume")
             if v_view and v_view.get("view_id"):
+                v_empty = 0
+                v_has_any = False
                 for yr, mo in temp_months:
                     s_date, e_date = _month_bounds(yr, mo)
                     try:
@@ -795,6 +875,7 @@ class WebtoolsClient:
                         continue
                     series = _pick_series_entry(resp.get("series") or [])
                     dps = ((series or {}).get("serieData") or {}).get("datapoints") or []
+                    v_hits = 0
                     for dp in dps:
                         if not isinstance(dp, dict):
                             continue
@@ -810,6 +891,14 @@ class WebtoolsClient:
                         daily_by_date.setdefault(day_iso, {"date": day_iso, "days": 1})["m3"] = round(
                             float(val), 4
                         )
+                        v_hits += 1
+                    if v_hits > 0:
+                        v_has_any = True
+                        v_empty = 0
+                    elif first_sync:
+                        v_empty += 1
+                        if v_empty >= 2 and v_has_any:
+                            break
 
             # 4. Recent hourly energy profile (day_by_hours, up to 14 uncached days)
             hourly_intervals: list[dict[str, Any]] = []
@@ -853,7 +942,7 @@ class WebtoolsClient:
                             continue
                         val = dp.get("value")
                         start_ms = dp.get("start")
-                        if not _is_num(val) or not _is_num(start_ms):
+                        if not _is_num(val) or not _is_num(start_ms) or float(val) < 0:
                             continue
                         dt = ms_to_local_dt(start_ms)
                         hourly_intervals.append(

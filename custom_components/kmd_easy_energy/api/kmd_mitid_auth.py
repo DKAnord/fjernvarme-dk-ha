@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import html as html_mod
 import http.cookiejar
 import io
@@ -24,7 +25,7 @@ import qrcode.image.svg
 from bs4 import BeautifulSoup
 
 from ..mitid_browserclient.BrowserClient import BrowserClient
-from ..util import redact_url
+from ..util import redact_url, validate_public_https_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +51,12 @@ DEFAULT_MINFORSYNING2 = {
 
 MAX_DISCOVERY_FETCHES = 6
 MAX_FORM_HOPS = 8
+MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB safety cap for urllib reads
+
+_KMD_AUTH_ALLOWED_HOSTS: tuple[str, ...] = (
+    ".kmd.dk",
+    ".mitid.dk",
+)
 
 _PLUGIN_JS_RE = re.compile(
     r"https://easy-energy-plugin-settings\.kmd\.dk/plugin/js/([0-9a-fA-F-]+)",
@@ -106,9 +113,9 @@ def _decode_href(url: str) -> str:
 
 def _parse_oidc_from_js(text: str) -> dict[str, str] | None:
     """Extract OIDCClientId / redirect URIs from plugin JS or the MF2 SPA bundle."""
-    cid = re.search(r'OIDCClientId:"([^"]+)"', text)
-    red = re.search(r'OIDCRedirectUri:"([^"]+)"', text)
-    post = re.search(r'OIDCPostLogoutRedirectUri:"([^"]+)"', text)
+    cid = re.search(r'OIDCClientId\s*:\s*"([^"]+)"', text)
+    red = re.search(r'OIDCRedirectUri\s*:\s*"([^"]+)"', text)
+    post = re.search(r'OIDCPostLogoutRedirectUri\s*:\s*"([^"]+)"', text)
     if not (cid and red):
         return None
     return {
@@ -188,11 +195,9 @@ def _urls_in_html(html: str) -> list[str]:
 def _is_discovery_follow_url(base_url: str, candidate: str) -> bool:
     """Whether a link from a portal page is worth fetching for OIDC discovery."""
     url = urljoin(base_url, candidate)
-    if any(ch.isspace() or ord(ch) < 32 for ch in url):
+    if not validate_public_https_url(url):
         return False
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        return False
     host = (parsed.hostname or "").lower()
     path = parsed.path or ""
     if host == "minforsyning-2.kmd.dk":
@@ -207,6 +212,19 @@ def _is_discovery_follow_url(base_url: str, candidate: str) -> bool:
     if host == base_host and _DISCOVERY_PATH_RE.search(path):
         return True
     return False
+
+
+def _validate_kmd_auth_url(
+    url: str,
+    *,
+    extra_hosts: tuple[str, ...] = (),
+) -> str:
+    """Ensure a KMD/MitID login form target is public HTTPS on an expected IdP/portal host."""
+    allowed = tuple(h for h in (*_KMD_AUTH_ALLOWED_HOSTS, *extra_hosts) if h)
+    validated = validate_public_https_url(url, allow_hosts=allowed)
+    if not validated:
+        raise RuntimeError(f"Blocked untrusted auth form target: {redact_url(url)[:120]}")
+    return validated
 
 
 def _sanitize_feedback(text: str, limit: int = 180) -> str:
@@ -382,22 +400,48 @@ def _qr_to_svg(qr_obj: qrcode.QRCode) -> str:
 
 
 class _CaptureCodeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Strip explicit :443/ from redirects and capture OIDC authorization code."""
+    """Strip explicit :443/, enforce public HTTPS redirects, and capture OIDC code safely."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        expected_host: str | None = None,
+        expected_state: str | None = None,
+    ) -> None:
         super().__init__()
         self.oidc_code: str | None = None
+        self.expected_host: str | None = expected_host.lower() if expected_host else None
+        self.expected_state: str | None = expected_state or None
+        self.state_error: bool = False
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         clean_url = newurl.replace(":443/", "/")
+        if not validate_public_https_url(clean_url):
+            raise urllib.error.URLError(
+                f"Blocked unsafe redirect target: {redact_url(clean_url)[:120]}"
+            )
         parsed = urlparse(clean_url)
+        host = (parsed.hostname or "").lower()
         qs = parse_qs(parsed.query)
-        if "code" in qs and parsed.hostname not in (
-            "easy-energy-identity.kmd.dk",
-            "identity.kmd.dk",
-            "idpproxy.identity.kmd.dk",
-            "nemlog-in.mitid.dk",
-        ):
+        is_callback = (
+            host == self.expected_host
+            if self.expected_host
+            else host
+            not in (
+                "easy-energy-identity.kmd.dk",
+                "identity.kmd.dk",
+                "idpproxy.identity.kmd.dk",
+                "nemlog-in.mitid.dk",
+            )
+        )
+        if "code" in qs and is_callback:
+            if self.expected_state:
+                returned_state = (qs.get("state") or [""])[0]
+                if not returned_state or not hmac.compare_digest(
+                    returned_state, self.expected_state
+                ):
+                    self.state_error = True
+                    raise RuntimeError("OIDC state mismatch on callback")
             self.oidc_code = qs["code"][0]
             return None
         return super().redirect_request(req, fp, code, msg, headers, clean_url)
@@ -418,7 +462,15 @@ class _Resp:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code} for {self.url[:120]}")
+            raise RuntimeError(f"HTTP {self.status_code} for {redact_url(self.url)[:120]}")
+
+
+def _read_bounded(fp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
+    """Read up to ``max_bytes`` from a urllib response stream."""
+    data = fp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"HTTP response exceeded {max_bytes} byte limit")
+    return data
 
 
 def _is_timeout_error(err: BaseException) -> bool:
@@ -434,8 +486,61 @@ def _is_timeout_error(err: BaseException) -> bool:
     return isinstance(err, OSError) and "timed out" in str(err).lower()
 
 
+def translate_mitid_start_error(err: Exception) -> Exception:
+    """Map known MitID identify/start-app errors to clean Danish user-facing errors."""
+    err_text = str(err)
+    if "control.identity_not_found" in err_text:
+        return RuntimeError(MSG_MITID_USER_NOT_FOUND)
+    if "parallel_sessions_detected" in err_text or "Parallel app sessions detected" in err_text:
+        return RuntimeError(MSG_MITID_PARALLEL_SESSION)
+    return err
+
+
+def poll_mitid_once(
+    mitid_client: BrowserClient | None,
+    *,
+    qr_cache: dict[str, Any] | None = None,
+    log_prefix: str = "MitID",
+    qr_renderer: Any = None,
+) -> dict[str, Any]:
+    """Poll a ``BrowserClient`` once, caching identical QR SVG frame pairs across ticks."""
+    if not mitid_client:
+        raise RuntimeError("MitID session not started")
+    try:
+        res = mitid_client.poll_app_authentication_status()
+    except Exception as err:
+        if _is_timeout_error(err):
+            _LOGGER.debug("%s long-poll read timeout; continuing poll loop", log_prefix)
+            return {"status": "waiting", "message": "Waiting for response..."}
+        raise
+    if res.get("status") == "qr_ready":
+        qrs = mitid_client.get_current_qr_codes()
+        if qrs and all(qrs):
+            qr_key = (
+                mitid_client.get_current_qr_key()
+                if hasattr(mitid_client, "get_current_qr_key")
+                else None
+            )
+            cached_frames = (
+                qr_cache.get("frames")
+                if qr_cache is not None and qr_key is not None and qr_cache.get("key") == qr_key
+                else None
+            )
+            if cached_frames:
+                frames = list(cached_frames)
+            else:
+                render_fn = qr_renderer if qr_renderer is not None else _qr_to_svg
+                frames = [render_fn(qr) for qr in qrs]
+                if qr_cache is not None and qr_key is not None:
+                    qr_cache["key"] = qr_key
+                    qr_cache["frames"] = frames
+            res["qr_frames"] = frames
+            res["qr_svg"] = frames[0]
+    return res
+
+
 class UrllibSession:
-    """Standard-library HTTP session compatible with BrowserClient."""
+    """Standard-library HTTPS-only session compatible with BrowserClient."""
 
     _DEFAULT_HEADERS: list[tuple[str, str]] = [
         (
@@ -451,6 +556,7 @@ class UrllibSession:
         *,
         redirect_handler: urllib.request.HTTPRedirectHandler | None = None,
         default_timeout: int = 25,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
     ) -> None:
         self.cj = http.cookiejar.CookieJar()
         self.redirect_handler = (
@@ -459,16 +565,19 @@ class UrllibSession:
             else _CaptureCodeRedirectHandler()
         )
         self.default_timeout = default_timeout
+        self.max_response_bytes = max_response_bytes
         self._opener: urllib.request.OpenerDirector | None = None
 
     @property
     def opener(self) -> urllib.request.OpenerDirector:
-        """Lazily construct the urllib opener (avoids blocking SSL cert loading on event loop)."""
+        """Lazily construct an HTTPS-only urllib OpenerDirector (no File/FTP/Data handlers)."""
         if self._opener is None:
-            op = urllib.request.build_opener(
-                urllib.request.HTTPCookieProcessor(self.cj),
-                self.redirect_handler,
-            )
+            op = urllib.request.OpenerDirector()
+            op.add_handler(urllib.request.HTTPSHandler())
+            op.add_handler(urllib.request.HTTPCookieProcessor(self.cj))
+            op.add_handler(self.redirect_handler)
+            op.add_handler(urllib.request.HTTPDefaultErrorHandler())
+            op.add_handler(urllib.request.HTTPErrorProcessor())
             op.addheaders = list(self._DEFAULT_HEADERS)
             self._opener = op
         return self._opener
@@ -497,6 +606,8 @@ class UrllibSession:
         if params:
             sep = "&" if "?" in target else "?"
             target = f"{target}{sep}{urllib.parse.urlencode(params)}"
+        if not validate_public_https_url(target):
+            raise ValueError(f"Blocked unsafe non-HTTPS/private URL: {redact_url(target)[:120]}")
         hdrs = dict(headers or {})
         body: bytes | None = None
         if json_body is not None:
@@ -517,9 +628,19 @@ class UrllibSession:
         req = urllib.request.Request(target, data=body, method=method, headers=hdrs)
         try:
             with self.opener.open(req, timeout=timeout) as r:
-                return _Resp(r.status, r.read(), r.geturl(), dict(r.headers))
+                return _Resp(
+                    r.status,
+                    _read_bounded(r, self.max_response_bytes),
+                    r.geturl(),
+                    dict(r.headers),
+                )
         except urllib.error.HTTPError as e:
-            return _Resp(e.code, e.read(), e.geturl(), dict(e.headers))
+            return _Resp(
+                e.code,
+                _read_bounded(e, self.max_response_bytes),
+                e.geturl(),
+                dict(e.headers),
+            )
 
     def get(self, url: str, **kw: Any) -> _Resp:
         return self._req(
@@ -562,10 +683,19 @@ class KMDMitIDAuthenticator:
         self.mitid_client: BrowserClient | None = None
         self._verification_token: str = ""
         self._code_verifier: str = ""
+        self._expected_state: str = ""
+        self._portal_host: str = ""
+        self._qr_cache: dict[str, Any] = {}
         self._client_id: str = DEFAULT_KREDSLOB["client_id"]
         self._redirect_uri: str = DEFAULT_KREDSLOB["redirect_uri"]
 
-    def _discover_oidc_config(self, portal_url: str) -> dict[str, str]:
+    def _discover_oidc_config(
+        self,
+        portal_url: str,
+        *,
+        utility_code: str | None = None,
+        login_type: str | None = None,
+    ) -> dict[str, str]:
         """Resolve OIDC client settings for a utility portal.
 
         Kredsløb (and Galten, which shares minvarme.kredslob.dk) use the
@@ -574,10 +704,22 @@ class KMDMitIDAuthenticator:
         different client_id, redirect_uri and login_type=mf. Falling back
         to Kredsløb's client silently makes MitID succeed and then fail on
         /Identity/Account/ExternalLogin, so discovery failure is an error.
+
+        When a 7-digit ``utility_code`` is supplied for an MF2 utility
+        (``login_type != "plugin"``), live marketing-site crawling is bypassed.
         """
-        if "minvarme.kredslob.dk" in portal_url:
-            return dict(DEFAULT_KREDSLOB)
         parsed_host = (urlparse(portal_url).hostname or "").lower()
+        if parsed_host == "minvarme.kredslob.dk":
+            return dict(DEFAULT_KREDSLOB)
+        clean_code = str(utility_code or "").strip()
+        if (
+            len(clean_code) == 7
+            and clean_code.isdigit()
+            and str(login_type or "").strip().lower() != "plugin"
+        ):
+            cfg = dict(DEFAULT_MINFORSYNING2)
+            cfg["utility_code"] = clean_code
+            return cfg
         if parsed_host == "minforsyning-2.kmd.dk":
             mf2_code = _parse_mf2_utility_code(portal_url)
             if mf2_code:
@@ -599,7 +741,10 @@ class KMDMitIDAuthenticator:
         2. An Easy Energy plugin JS (plugin client + settings API for plant/utility).
         3. A minforsyning-2.kmd.dk?plant=… link -> shared Min Forsyning 2 client.
         """
-        queue: list[str] = [portal_url]
+        validated_portal = validate_public_https_url(portal_url)
+        if not validated_portal:
+            raise discovery_failed_error(portal_url, ValueError("Portal URL must be public HTTPS"))
+        queue: list[str] = [validated_portal]
         seen: set[str] = set()
         mf2_utility: str | None = None
         plugin_js_url: str | None = None
@@ -641,7 +786,7 @@ class KMDMitIDAuthenticator:
                         "easy-energy-plugin-settings.kmd.dk",
                         "easy-energy-plugin-api.kmd.dk",
                     }
-                    and _is_discovery_follow_url(portal_url, abs_url)
+                    and _is_discovery_follow_url(validated_portal, abs_url)
                 ):
                     queue.append(abs_url)
             if plugin_js_url or mf2_utility:
@@ -655,15 +800,20 @@ class KMDMitIDAuthenticator:
                     f"{PLUGIN_API_BASE}/api/settings/plugins/client/{cid}",
                     timeout=self.timeout,
                 ).json()
-                plant = str(s_resp["PlantNumber"]).zfill(4)
-                util = str(s_resp["UtilityNumber"]).zfill(3)
-                return {
-                    "client_id": cid,
-                    "redirect_uri": parsed["redirect_uri"],
-                    "post_logout_uri": parsed["post_logout_uri"],
-                    "utility_code": f"{plant}{util}",
-                    "login_type": "plugin",
-                }
+                if (
+                    isinstance(s_resp, dict)
+                    and s_resp.get("PlantNumber") is not None
+                    and s_resp.get("UtilityNumber") is not None
+                ):
+                    plant = str(s_resp["PlantNumber"]).zfill(4)
+                    util = str(s_resp["UtilityNumber"]).zfill(3)
+                    return {
+                        "client_id": cid,
+                        "redirect_uri": parsed["redirect_uri"],
+                        "post_logout_uri": parsed["post_logout_uri"],
+                        "utility_code": f"{plant}{util}",
+                        "login_type": "plugin",
+                    }
 
         if mf2_utility:
             cfg = dict(DEFAULT_MINFORSYNING2)
@@ -675,20 +825,47 @@ class KMDMitIDAuthenticator:
 
         raise discovery_failed_error(portal_url)
 
-    def start_session(self, portal_url: str, mitid_username: str) -> None:
+    def _allowed_auth_hosts(self) -> tuple[str, ...]:
+        redirect_host = (urlparse(self._redirect_uri).hostname or "").lower()
+        portal_host = getattr(self, "_portal_host", "") or ""
+        return tuple(h for h in (redirect_host, portal_host) if h)
+
+    def start_session(
+        self,
+        portal_url: str,
+        mitid_username: str,
+        *,
+        utility_code: str | None = None,
+        login_type: str | None = None,
+    ) -> None:
         """Start OIDC PKCE + NemLog-in + MitID APP session (blocking, run in executor)."""
-        cfg = self._discover_oidc_config(portal_url)
+        cfg = self._discover_oidc_config(
+            portal_url, utility_code=utility_code, login_type=login_type
+        )
         self._client_id = cfg["client_id"]
         self._redirect_uri = cfg["redirect_uri"]
+        self._portal_host = (urlparse(portal_url).hostname or "").lower()
+        self._qr_cache = {}
         _LOGGER.info(
             "OIDC start: portal=%s client_id=%s login_type=%s utility=%s",
-            portal_url,
+            redact_url(portal_url),
             self._client_id,
             cfg.get("login_type") or "plugin",
             cfg.get("utility_code"),
         )
 
         self._code_verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
+        self._expected_state = secrets.token_hex(16)
+        rh = getattr(self.session, "redirect_handler", None)
+        if rh is not None:
+            rh.oidc_code = None
+            if hasattr(rh, "expected_host"):
+                rh.expected_host = (urlparse(self._redirect_uri).hostname or "").lower() or None
+            if hasattr(rh, "expected_state"):
+                rh.expected_state = self._expected_state
+            if hasattr(rh, "state_error"):
+                rh.state_error = False
+
         challenge = (
             base64.urlsafe_b64encode(hashlib.sha256(self._code_verifier.encode()).digest())
             .decode()
@@ -700,7 +877,7 @@ class KMDMitIDAuthenticator:
             "response_type": "code",
             "scope": "openid profile pluginapi_int",
             "nonce": secrets.token_hex(16),
-            "state": secrets.token_hex(16),
+            "state": self._expected_state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
             "utility": cfg["utility_code"],
@@ -711,7 +888,7 @@ class KMDMitIDAuthenticator:
         r1 = self.session.get(f"{IDENTITY_BASE}/oidc/authorize", params=params, timeout=self.timeout)
         r1.raise_for_status()
         # Min Forsyning 2 may already redirect to NemLog-in; Kredsløb shows ExternalLogin first.
-        if "nemlog-in.mitid.dk" in (r1.url or ""):
+        if (urlparse(r1.url or "").hostname or "").lower() == "nemlog-in.mitid.dk":
             r2 = r1
         else:
             soup1 = BeautifulSoup(r1.text, "html.parser")
@@ -719,7 +896,10 @@ class KMDMitIDAuthenticator:
             if not form1:
                 raise RuntimeError("KMD identity ExternalLogin form not found")
 
-            action1 = _form_action_url(form1, r1.url)
+            action1 = _validate_kmd_auth_url(
+                _form_action_url(form1, r1.url),
+                extra_hosts=self._allowed_auth_hosts(),
+            )
             rvt1_el = form1.find("input", {"name": "__RequestVerificationToken"})
             prov_el = form1.find("button", {"name": "provider"}) or form1.find("input", {"name": "provider"})
             form_data1 = _form_payload(form1)
@@ -769,35 +949,16 @@ class KMDMitIDAuthenticator:
                 raise RuntimeError(f"MitID APP authenticator not available for user ({authenticators})")
             self.mitid_client.start_app_authentication()
         except Exception as err:
-            err_text = str(err)
-            if "control.identity_not_found" in err_text:
-                raise RuntimeError(MSG_MITID_USER_NOT_FOUND) from err
-            if "parallel_sessions_detected" in err_text or "Parallel app sessions detected" in err_text:
-                raise RuntimeError(MSG_MITID_PARALLEL_SESSION) from err
+            translated = translate_mitid_start_error(err)
+            if translated is not err:
+                raise translated from err
             raise
 
     def poll_once(self) -> dict[str, Any]:
         """Poll MitID APP status once (blocking, run in executor)."""
-        if not self.mitid_client:
-            raise RuntimeError("MitID session not started")
-        try:
-            res = self.mitid_client.poll_app_authentication_status()
-        except Exception as err:
-            if _is_timeout_error(err):
-                _LOGGER.debug("MitID long-poll read timeout; continuing poll loop")
-                return {"status": "waiting", "message": "Waiting for response..."}
-            raise
-        if res.get("status") == "qr_ready":
-            qrs = self.mitid_client.get_current_qr_codes()
-            if qrs and all(qrs):
-                # MitID's animated QR is two frames (p=1 / p=2) that each carry
-                # half of the channel binding. The MitID app must see BOTH, so
-                # deliver both and let the card alternate them every second,
-                # independent of how long MitID's long-poll takes to answer.
-                frames = [_qr_to_svg(qr) for qr in qrs]
-                res["qr_frames"] = frames
-                res["qr_svg"] = frames[0]
-        return res
+        if not hasattr(self, "_qr_cache"):
+            self._qr_cache = {}
+        return poll_mitid_once(self.mitid_client, qr_cache=self._qr_cache, log_prefix="MitID")
 
     def finalize_and_exchange_token(self) -> str:
         """Complete MitID SRP, submit SAML/OIDC forms, and exchange OIDC code for JWT."""
@@ -828,7 +989,7 @@ class KMDMitIDAuthenticator:
         )
 
         # Handle multiple identities if NemLog-in presents /loginoption
-        if "/loginoption" in r_comp.url:
+        if "/loginoption" in (r_comp.url or ""):
             _LOGGER.info("Post-MitID: handling /loginoption multiple identity selection")
             soup_opt = BeautifulSoup(r_comp.text, "html.parser")
             data = {}
@@ -845,10 +1006,13 @@ class KMDMitIDAuthenticator:
             opts = soup_opt.select("a.list-link")
             if opts and opts[0].get("data-loginoptions"):
                 data["ChosenOptionJson"] = opts[0]["data-loginoptions"]
+            loginopt_url = _validate_kmd_auth_url(
+                r_comp.url, extra_hosts=self._allowed_auth_hosts()
+            )
             r_comp = self.session.post(
-                r_comp.url,
+                loginopt_url,
                 data=data,
-                headers={"Content-Type": "application/x-www-form-urlencoded", "Referer": r_comp.url},
+                headers={"Content-Type": "application/x-www-form-urlencoded", "Referer": loginopt_url},
                 timeout=self.timeout,
             )
             r_comp.raise_for_status()
@@ -860,11 +1024,25 @@ class KMDMitIDAuthenticator:
 
         # Multi-hop <form> submission loop (NemLog-in -> idpproxy -> identity.kmd.dk -> easy-energy-identity)
         cur = r_comp
+        expected_state = getattr(self, "_expected_state", "") or ""
+        expected_host = (urlparse(self._redirect_uri).hostname or "").lower()
         for hop in range(MAX_FORM_HOPS):
+            if getattr(self.session.redirect_handler, "state_error", False):
+                raise RuntimeError("OIDC state mismatch on callback")
             if self.session.redirect_handler.oidc_code:
                 break
-            qs = parse_qs(urlparse(cur.url).query)
+            parsed_cur = urlparse(cur.url or "")
+            qs = parse_qs(parsed_cur.query)
             if "code" in qs:
+                cur_host = (parsed_cur.hostname or "").lower()
+                if expected_host and cur_host != expected_host:
+                    raise RuntimeError(
+                        f"OIDC callback host mismatch: {redact_url(cur.url)[:120]}"
+                    )
+                if expected_state:
+                    ret_state = (qs.get("state") or [""])[0]
+                    if not ret_state or not hmac.compare_digest(ret_state, expected_state):
+                        raise RuntimeError("OIDC state mismatch on callback")
                 self.session.redirect_handler.oidc_code = qs["code"][0]
                 break
             soup = BeautifulSoup(cur.text, "html.parser")
@@ -880,7 +1058,10 @@ class KMDMitIDAuthenticator:
                 raise oidc_code_missing_error(cur.url, cur.text)
             if not _is_auto_post_form(form):
                 raise oidc_code_missing_error(cur.url, cur.text)
-            action_url = _form_action_url(form, cur.url)
+            action_url = _validate_kmd_auth_url(
+                _form_action_url(form, cur.url),
+                extra_hosts=self._allowed_auth_hosts(),
+            )
             payload = _form_payload(form)
             cur = self.session.post(action_url, data=payload, timeout=self.timeout)
             _LOGGER.debug(
@@ -892,6 +1073,8 @@ class KMDMitIDAuthenticator:
             if not self.session.redirect_handler.oidc_code and cur.status_code >= 400:
                 cur.raise_for_status()
 
+        if getattr(self.session.redirect_handler, "state_error", False):
+            raise RuntimeError("OIDC state mismatch on callback")
         oidc_code = self.session.redirect_handler.oidc_code
         if not oidc_code:
             raise oidc_code_missing_error(cur.url, getattr(cur, "text", "") or "")

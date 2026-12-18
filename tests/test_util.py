@@ -77,3 +77,72 @@ def test_delete_legacy_www_cache(tmp_path: Path) -> None:
     delete_legacy_www_cache([f])
     assert not f.exists()
     assert other.read_text() == "keep"
+
+
+def test_validate_public_https_url_and_ssrf_blocks() -> None:
+    from kmd_easy_energy.util import validate_public_https_url
+
+    assert validate_public_https_url("https://minvarme.kredslob.dk:443/min-varme") == (
+        "https://minvarme.kredslob.dk/min-varme"
+    )
+    assert validate_public_https_url(
+        "https://idpproxy.identity.kmd.dk/SAML", allow_hosts=(".kmd.dk",)
+    ) == "https://idpproxy.identity.kmd.dk/SAML"
+    assert validate_public_https_url(
+        "https://evil.example.com/SAML", allow_hosts=(".kmd.dk",)
+    ) is None
+
+    for bad in (
+        "",
+        "http://minvarme.kredslob.dk/",
+        "file:///etc/passwd",
+        "ftp://example.dk/a",
+        "https://localhost/login",
+        "https://127.0.0.1/login",
+        "https://169.254.169.254/latest/meta-data",
+        "https://192.168.1.10/api",
+        "https://[::1]/api",
+        "https://ha.local/api",
+        "https://service.internal/api",
+        "https://minvarme.kredslob.dk:8443/",
+        "https://user:pass@minvarme.kredslob.dk/",
+    ):
+        assert validate_public_https_url(bad) is None, f"should reject {bad}"
+
+
+def test_redact_url_verdo_token_cid_contract_and_eforsyning_cache_key() -> None:
+    from kmd_easy_energy.util import SENSITIVE_CACHE_KEYS
+
+    assert "eforsyning_password" in SENSITIVE_CACHE_KEYS
+    clean = sanitize_cache({"eforsyning_password": "pw", "annual": {"2026": 1}})
+    assert "eforsyning_password" not in clean
+
+    verdo_url = (
+        "https://selvbetjening.verdo.dk/services/api/rest/v1/dr-usercontracts"
+        "?pagesize=200&filter=token$eq:11111111-2222-3333-4444-555555555555$and:active$eq:1"
+    )
+    redacted = redact_url(verdo_url)
+    assert "11111111-2222" not in redacted
+    assert "token$eq:[REDACTED]$and:active$eq:1" in redacted
+
+    chart_url = "https://selvbetjening.verdo.dk/listchartdata.ashx?cid=900001_1&contract=4000012345&unit=kWh"
+    red_chart = redact_url(chart_url)
+    assert "900001_1" not in red_chart
+    assert "4000012345" not in red_chart
+    assert "cid=[REDACTED]" in red_chart
+    assert "contract=[REDACTED]" in red_chart
+
+
+def test_legacy_www_cache_paths_validates_utility_id(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from kmd_easy_energy.util import legacy_www_cache_paths
+
+    hass = SimpleNamespace(config=SimpleNamespace(path=lambda rel: str(tmp_path / rel)))
+    good = legacy_www_cache_paths(hass, "energi-ikast")
+    assert len(good) == 2
+    assert good[0].name == "kmd_easy_energy_cache_energi-ikast.json"
+
+    for bad_uid in ("../etc/passwd", "a/b", "foo bar", "kredslob;rm"):
+        paths = legacy_www_cache_paths(hass, bad_uid)
+        assert len(paths) == 1
+        assert paths[0].name == "kmd_easy_energy_cache.json"

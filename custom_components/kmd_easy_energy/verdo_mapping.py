@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from .capabilities import (
@@ -11,12 +11,17 @@ from .capabilities import (
     CAP_VOLUME,
     _has_cooling,
 )
-from .eforsyning_mapping import M_KEYS, apply_daily_readings
-from .webtools_mapping import CPH_TZ, HOURLY_KEEP_DAYS, KEEP_DAYS, _hourly_profile, _weighted_or_mean
-
-
-def _round_energy(val: float) -> int | float:
-    return int(val) if float(val).is_integer() else round(float(val), 2)
+from .mapping_common import (
+    CPH_TZ,
+    HOURLY_KEEP_DAYS,
+    KEEP_DAYS,
+    M_KEYS,
+    apply_daily_readings,
+    build_hourly_profile,
+    num_fmt as _round_energy,
+    prune_hourly_store,
+    weighted_temp as _weighted_or_mean,
+)
 
 
 def apply_verdo_data(
@@ -116,7 +121,10 @@ def apply_verdo_data(
         if not isinstance(mmap, dict):
             continue
         yr_s = str(yr)
-        if int(yr_s) < today.year - 1:
+        try:
+            if int(yr_s) < today.year - 1:
+                continue
+        except (TypeError, ValueError):
             continue
         bucket = monthly.setdefault(yr_s, {})
         for mo_num, val in mmap.items():
@@ -209,38 +217,24 @@ def apply_verdo_data(
         cooling_state["penalty_type"] = "cooling"
     state["cooling"] = cooling_state
 
-    # Hourly profile cache (keep state['hourly_kwh'] = [] so Energy dashboard uses daily_stat_kwh).
-    hr_cutoff = datetime(today.year, today.month, today.day, tzinfo=CPH_TZ) - timedelta(
-        days=HOURLY_KEEP_DAYS
+    # Hourly profile cache (statistics.build_hybrid_energy_buckets stitches daily_stat_kwh + verdo_hours).
+    pruned_store = prune_hourly_store(
+        state.get("verdo_hours"),
+        fetched.get("hourly_intervals"),
+        today,
+        keep_days=HOURLY_KEEP_DAYS,
     )
-    hr_ceil = datetime(today.year, today.month, today.day, tzinfo=CPH_TZ)
-    store: dict[str, float] = {}
-    for k, v in (state.get("verdo_hours") or {}).items():
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            store[str(k)] = float(v)
-    for it in fetched.get("hourly_intervals") or []:
-        if not isinstance(it, dict):
-            continue
-        start_s = it.get("start")
-        val = it.get("kwh")
-        if start_s and isinstance(val, (int, float)) and not isinstance(val, bool):
-            store[str(start_s)] = round(float(val), 4)
-
-    pruned_store: dict[str, float] = {}
-    for k, v in sorted(store.items()):
-        try:
-            dt = datetime.fromisoformat(k).astimezone(CPH_TZ)
-        except ValueError:
-            continue
-        if hr_cutoff <= dt < hr_ceil:
-            pruned_store[k] = v
 
     state["verdo_hours"] = pruned_store
     state["hourly_kwh"] = []
     state["hourly_m3"] = []
     state["hourly_temp"] = []
     state["hourly_kwh_points"] = len(pruned_store)
-    state["hourly"] = _hourly_profile(pruned_store, today) if pruned_store else {}
+    state["hourly"] = (
+        build_hourly_profile(pruned_store, today, clamp_zero=True, include_ret_temp=False)
+        if pruned_store
+        else {}
+    )
     state["has_direct_temp"] = False
     state["data_granularity"] = "hourly" if (state.get("hourly") or {}).get("kwh") else "daily"
 

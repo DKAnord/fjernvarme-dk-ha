@@ -22,9 +22,17 @@ from .capabilities import (
     has_expected_return,
     has_forward_temp,
 )
-from .eforsyning_mapping import M_FULL, M_KEYS, YEAR_START_SLACK_DAYS, _num, apply_daily_readings
+from .mapping_common import (
+    CPH_TZ,
+    M_FULL,
+    M_KEYS,
+    YEAR_START_SLACK_DAYS,
+    apply_daily_readings,
+    build_hourly_profile,
+    num_fmt as _num,
+    weighted_pairs as _weighted,
+)
 
-CPH_TZ = ZoneInfo("Europe/Copenhagen")
 KEEP_DAYS = 400
 HOURLY_TEMP_DAYS = 31
 PROFILE_DAYS = 30
@@ -32,20 +40,6 @@ PROFILE_DAYS = 30
 
 def _local_day(iso: str) -> str:
     return datetime.fromisoformat(iso).astimezone(CPH_TZ).date().isoformat()
-
-
-def _weighted(pairs: list[tuple[float, float | None]]) -> float | None:
-    """m³-weighted mean of temperatures, plain mean when no volume."""
-    num = den = 0.0
-    plain: list[float] = []
-    for temp, weight in pairs:
-        plain.append(temp)
-        if weight and weight > 0:
-            num += temp * weight
-            den += weight
-    if den > 0:
-        return round(num / den, 1)
-    return round(sum(plain) / len(plain), 1) if plain else None
 
 
 def apply_wattson_data(
@@ -374,50 +368,11 @@ def apply_wattson_data(
 
 
 def _hourly_profile(store: dict[str, list[Any]], today: date) -> dict[str, Any]:
-    """Average 24-hour kWh profile over recent complete days (as the KMD card expects)."""
-    by_day: dict[str, dict[int, float]] = {}
-    # Return temperature per (day, hour), so the card can draw its "Retur °C"
-    # line (it reads ``ret_temp``; without it only the axis is drawn).
-    ret_by_day: dict[str, dict[int, float]] = {}
-    first = (today - timedelta(days=PROFILE_DAYS)).isoformat()
-    month_prefix = today.strftime("%Y-%m-")
-    for start, values in store.items():
-        kwh = values[0]
-        if kwh is None:
-            continue
-        loc = datetime.fromisoformat(start).astimezone(CPH_TZ)
-        day = loc.date().isoformat()
-        if not (first <= day < today.isoformat()):
-            continue
-        by_day.setdefault(day, {})[loc.hour] = by_day.get(day, {}).get(loc.hour, 0.0) + kwh
-        t_ret = values[3] if len(values) > 3 else None
-        if t_ret is not None:
-            ret_by_day.setdefault(day, {})[loc.hour] = t_ret
-    complete = {d: h for d, h in by_day.items() if len(h) >= 23}
-    month_days = {d: h for d, h in complete.items() if d.startswith(month_prefix)}
-    use = month_days if len(month_days) >= 3 else complete
-    if not use:
-        return {}
-    buckets: list[list[float]] = [[] for _ in range(24)]
-    for hours in use.values():
-        for hr, val in hours.items():
-            buckets[hr].append(val)
-    if not all(buckets):
-        return {}
-    label = (
-        f"{M_KEYS[today.month - 1].lower()}-{today.year} MTD ({len(use)} dage)"
-        if use is month_days
-        else f"seneste {len(use)} dage"
+    """Average 24-hour kWh (and return temp) profile over recent complete days, DST-safe."""
+    return build_hourly_profile(
+        store,
+        today,
+        profile_days=PROFILE_DAYS,
+        clamp_zero=False,
+        include_ret_temp=True,
     )
-    profile: dict[str, Any] = {
-        "period": label,
-        "days_averaged": len(use),
-        "kwh": [round(sum(b) / len(b), 2) for b in buckets],
-    }
-    ret_buckets: list[list[float]] = [[] for _ in range(24)]
-    for day in use:
-        for hr, val in ret_by_day.get(day, {}).items():
-            ret_buckets[hr].append(val)
-    if any(ret_buckets):
-        profile["ret_temp"] = [round(sum(b) / len(b), 1) if b else None for b in ret_buckets]
-    return profile

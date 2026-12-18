@@ -1499,3 +1499,76 @@ def test_wattson_volume_sensor_month_rollover_no_spike() -> None:
     assert KMDVolumeSensor(coord, entry).native_value is None
 
 
+
+
+def test_wattson_varmt_vand_num_heuristic_and_dst_fallback_regressions() -> None:
+    from kmd_easy_energy.api.wattson_client import _num
+    from kmd_easy_energy.wattson_mapping import _hourly_profile
+
+    # "varmt vand" / "fjernvarmevand" must classify as water, not heat
+    assert classify_device({"utilityType": "Varmt vand"}) == "water"
+    assert classify_device({"utilityType": "Fjernvarmevand"}) == "water"
+    assert classify_device({"utilityType": "Fjernvarme"}) == "heat"
+
+    # _num handles Danish thousands and rejects inf/bool
+    assert _num("1.234,56") == 1234.56
+    assert _num(float("inf")) is None
+    assert _num(True) is None
+
+    # Conservative MWh heuristic keeps low summer standby (0.03 kWh/h) as kWh
+    standby = parse_heat_items(fx.heat_items(1, en=0.03), unit_hint="")
+    assert standby.energy_unit == "kWh"
+    assert standby.intervals[0]["kwh"] == 0.03
+
+    # DST autumn fall-back day (2026-10-25 has two 02:00 hours): hour=2 must average, not double!
+    store: dict[str, list] = {}
+    for h in range(24):
+        if h < 2:
+            store[f"2026-10-25T{h:02d}:00:00+02:00"] = [1.0, None, None, 32.0, 1.0]
+        elif h == 2:
+            store["2026-10-25T02:00:00+02:00"] = [2.0, None, None, 30.0, 1.0]
+            store["2026-10-25T02:00:00+01:00"] = [4.0, None, None, 34.0, 1.0]
+        else:
+            store[f"2026-10-25T{h:02d}:00:00+01:00"] = [1.0, None, None, 32.0, 1.0]
+    prof = _hourly_profile(store, date(2026, 10, 26))
+    assert prof["kwh"][2] == 3.0  # mean(2.0, 4.0), NOT 6.0!
+    assert prof["ret_temp"][2] == 32.0  # mean(30.0, 34.0)
+
+
+@pytest.mark.asyncio
+async def test_wattson_client_retries_429_with_retry_after() -> None:
+    from kmd_easy_energy.api.http_resilience import RetryPolicy
+
+    calls = {"n": 0}
+
+    class _FakeResp:
+        def __init__(self, status: int, body: dict, headers: dict | None = None):
+            self.status = status
+            self._body = body
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def json(self, content_type=None):
+            return self._body
+
+    class _Sess:
+        def get(self, url, **_kw):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return _FakeResp(429, {}, headers={"Retry-After": "0"})
+            return _FakeResp(200, {"id": "user-42"})
+
+    client = WattsOnClient(
+        _Sess(),
+        "refresh-tok",
+        access_token="acc-tok",
+        access_expires_in=3600,
+        retry_policy=RetryPolicy(max_attempts=3, base_delay=0.0, jitter=0.0),
+    )
+    assert await client.async_user_id() == "user-42"
+    assert calls["n"] == 2

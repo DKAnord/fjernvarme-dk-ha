@@ -474,7 +474,8 @@ async def test_client_fetch_and_january_prev_dec_cooling() -> None:
     assert "2026-11-25" not in daily_dates  # today excluded
     assert daily_dates["2026-11-01"]["kwh"] == pytest.approx(51.0)
     assert fetched["daily_cooling"]["2026-11-01"] == pytest.approx(20.5)
-    assert any(it["kwh"] < 0 for it in fetched["hourly_intervals"])  # -0.0019 MWh preserved raw
+    assert fetched["hourly_intervals"]
+    assert all(it["kwh"] >= 0 for it in fetched["hourly_intervals"])  # negative hourly meter corrections rejected
 
     # Verify January first_sync fetches (2027, 1) AND (2026, 12) for cooling/temp_months
     jan_calls: list[tuple[int, int]] = []
@@ -782,3 +783,94 @@ async def test_coordinator_webtools_sync_and_diagnostics_redaction(tmp_path: Pat
     redacted_headers = async_redact_data({"Session-Id": "secret-hdr", "userId": "u1"}, TO_REDACT)
     assert redacted_headers["Session-Id"] == "**REDACTED**"
     assert redacted_headers["userId"] == "**REDACTED**"
+
+
+def test_webtools_ssrf_url_validation_and_dst_fallback_averaging() -> None:
+    from kmd_easy_energy.webtools_mapping import _hourly_profile
+
+    for bad in (
+        "http://webtools.frb-forsyning.dk",
+        "https://localhost/",
+        "https://127.0.0.1/",
+        "https://10.0.0.1/",
+        "https://ha.local/",
+    ):
+        with pytest.raises(WebtoolsError):
+            normalize_webtools_url(bad)
+
+    # Autumn DST fall-back (2026-10-25 has two 02:00 hours): hour=2 must average, not double
+    store: dict[str, float] = {}
+    for h in range(24):
+        if h < 2:
+            store[f"2026-10-25T{h:02d}:00:00+02:00"] = 1.0
+        elif h == 2:
+            store["2026-10-25T02:00:00+02:00"] = 2.0
+            store["2026-10-25T02:00:00+01:00"] = 4.0
+        else:
+            store[f"2026-10-25T{h:02d}:00:00+01:00"] = 1.0
+    prof = _hourly_profile(store, date(2026, 10, 26))
+    assert prof["kwh"][2] == 3.0
+
+
+@pytest.mark.asyncio
+async def test_webtools_retries_502_and_volume_stops_early_after_2_empty_months() -> None:
+    from kmd_easy_energy.api.http_resilience import RetryPolicy
+
+    vol_months: list[int] = []
+    flaky_calls = {"n": 0}
+    base_handler = _sample_handler()
+
+    def handler(method: str, url: str, call: dict):
+        if url.endswith("/wts/itemGroups"):
+            flaky_calls["n"] += 1
+            if flaky_calls["n"] == 1:
+                return (502, {"error": "bad gateway"})
+        if url.endswith("/wts/consumptionView/list/"):
+            status, views = base_handler(method, url, call)
+            views = list(views) + [
+                {
+                    "id": 9099,
+                    "name": "Volumen",
+                    "visible": True,
+                    "unit": {"id": "none@cubic_meter", "prescale": "NONE", "unit": "CUBIC_METER"},
+                    "zoomLevels": [{"id": "month_by_days"}],
+                    "series": [{"seriesType": "usageConsumption"}],
+                }
+            ]
+            return (status, views)
+        if url.endswith("/wts/consumptionView/data") and str((call["data"] or {}).get("viewId")) == "9099":
+            s_ms = int(call["data"]["start"])
+            mo = datetime.fromtimestamp(s_ms / 1000.0, tz=CPH_TZ).date().month
+            vol_months.append(mo)
+            if mo == 11:
+                return (
+                    200,
+                    {
+                        "series": [
+                            {
+                                "serieData": {
+                                    "datapoints": [
+                                        {"start": local_midnight_ms(date(2026, 11, 1)), "value": 1.2, "complete": True, "null": False}
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                )
+            return (200, {"series": [{"serieData": {"datapoints": []}}]})
+        return base_handler(method, url, call)
+
+    sess = FakeWebtoolsSession(handler)
+    client = WebtoolsClient(
+        PORTAL_URL,
+        USERNAME,
+        PASSWORD,
+        session=sess,
+        retry_policy=RetryPolicy(max_attempts=3, base_delay=0.0, jitter=0.0),
+    )
+    fetched = await client.async_fetch(TODAY, first_sync=True)
+    assert flaky_calls["n"] == 2
+    # Nov (hit), Oct (empty #1), Sep (empty #2 -> early stop, never fetches Aug..Jan!)
+    assert vol_months == [11, 10, 9]
+    by_day = {r["date"]: r for r in fetched["daily_rows"]}
+    assert by_day["2026-11-01"]["m3"] == 1.2

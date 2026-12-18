@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -30,20 +32,83 @@ SENSITIVE_CACHE_KEYS = (
     "webtools_session_id",
     "verdo_password",
     "verdo_token",
+    "eforsyning_password",
 )
 
 _REDACT_QS = re.compile(
-    r"([?&#](?:code|access_token|id_token|refresh_token|token|client_secret)=)[^&]+",
+    r"([?&#](?:code|access_token|id_token|refresh_token|token|client_secret|cid|contract)=)[^&#\s]+",
     re.IGNORECASE,
 )
+_REDACT_VERDO_TOKEN = re.compile(r"(token\$eq:)[^&\s$]+", re.IGNORECASE)
 _REDACT_BEARER = re.compile(r"(Bearer )\S+", re.IGNORECASE)
+_SAFE_UTILITY_ID_RE = re.compile(r"[a-z0-9_-]+")
+_BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localhost", ".localdomain", ".home.arpa")
+
+
+def validate_public_https_url(
+    url: str | None,
+    *,
+    allow_hosts: Iterable[str] | None = None,
+) -> str | None:
+    """Validate that ``url`` is a public HTTPS URL on port 443.
+
+    Rejects non-HTTPS schemes (``http://``, ``file://``, ``ftp://``, ``data:``),
+    embedded credentials, non-443 ports, IP literals (IPv4/IPv6 including
+    loopback, RFC1918, link-local/metadata), single-label hostnames, and
+    ``.local``/``.internal``/``.localhost`` hosts.
+
+    When ``allow_hosts`` is supplied, the hostname must match one of the entries
+    (exact match, or suffix match if the entry starts with ``"."``).
+    Returns the normalized URL (with explicit ``:443`` stripped) or ``None``.
+    """
+    raw = str(url or "").strip()
+    if not raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() != "https":
+        return None
+    if parsed.username or parsed.password:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port not in (None, 443):
+        return None
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or "." not in host:
+        return None
+    if host == "localhost" or host.endswith(_BLOCKED_HOST_SUFFIXES):
+        return None
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return None
+    except ValueError:
+        pass
+    if allow_hosts is not None:
+        matched = False
+        for entry in allow_hosts:
+            allowed = str(entry or "").strip().lower().rstrip(".")
+            if not allowed:
+                continue
+            if allowed.startswith("."):
+                if host == allowed[1:] or host.endswith(allowed):
+                    matched = True
+                    break
+            elif host == allowed:
+                matched = True
+                break
+        if not matched:
+            return None
+    return urlunparse(("https", host, parsed.path, parsed.params, parsed.query, parsed.fragment))
 
 
 def redact_url(url: str | None) -> str:
-    """Redact OIDC codes and tokens in URLs before logging."""
+    """Redact OIDC codes, Verdo filter tokens, and sensitive query params in URLs before logging."""
     if not url:
         return ""
-    return _REDACT_QS.sub(r"\1[REDACTED]", str(url))
+    text = _REDACT_QS.sub(r"\1[REDACTED]", str(url))
+    return _REDACT_VERDO_TOKEN.sub(r"\1[REDACTED]", text)
 
 
 def redact_secret(value: str | None) -> str:
@@ -82,8 +147,8 @@ def store_for(hass: HomeAssistant, entry_id: str) -> Store:
 def legacy_www_cache_paths(hass: HomeAssistant, utility_id: str | None) -> list[Path]:
     """Historical (public) cache locations that must be migrated or deleted."""
     paths: list[Path] = []
-    uid = (utility_id or "").strip()
-    if uid:
+    uid = (utility_id or "").strip().lower()
+    if uid and _SAFE_UTILITY_ID_RE.fullmatch(uid):
         paths.append(Path(hass.config.path(f"www/varme/kmd_easy_energy_cache_{uid}.json")))
     paths.append(Path(hass.config.path("www/varme/kmd_easy_energy_cache.json")))
     # Unique-ify while keeping order

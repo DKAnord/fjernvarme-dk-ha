@@ -386,3 +386,14 @@ def test_format_no_heat_message_is_concise_and_pii_free() -> None:
     assert "ukendt målertype med enheder: kJ" in msg_unknown
     assert "cust-secret" not in msg_unknown
     assert len(msg_unknown) <= 190
+
+
+def test_classify_kmd_meter_fixes_endswith_c_and_brugsvand_regression() -> None:
+    # "cubic" / "sec" ends with "c" but is NOT temperature -> untyped kWh + "sec" must not classify as heat
+    assert classify_kmd_meter({"Units": _unit("kWh", "sec")}) == "unknown"
+    assert classify_kmd_meter({"Units": _unit("kWh", "cubic")}) == "unknown"
+    # Combined district-heating + domestic hot water label classifies as heat
+    assert classify_kmd_meter({"Type": "Fjernvarme / brugsvand", "Units": _unit("MWh", "m3")}) == "heat"
+    # Dedicated hot-water / fjernvarmevand meter classifies as water
+    assert classify_kmd_meter({"Type": "Fjernvarmevand", "Units": _unit("m3")}) == "water"
+    assert classify_kmd_meter({"Type": "Varmt vand", "Units": _unit("m3")}) == "water"

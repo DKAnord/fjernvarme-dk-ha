@@ -54,6 +54,15 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 
+from .base import BackendAuthError, BackendError, BackendRateLimitError
+from .http_resilience import (
+    DEFAULT_TIMEOUT,
+    RetryPolicy,
+    compute_backoff,
+    parse_retry_after,
+)
+from .parsing import energy_to_kwh_factor, parse_danish_number
+
 _CPH_TZ = ZoneInfo("Europe/Copenhagen")
 
 # --- Public identifiers of the Watts On app registration (Azure AD B2C). ---
@@ -89,18 +98,25 @@ HEAT_ENDPOINT_CANDIDATES: tuple[str, ...] = (
 )
 HEAT_UTILISATIONS_ENDPOINT = "heating/api/v1/devices/{device_id}/utilisations"
 
-_TIMEOUT = aiohttp.ClientTimeout(total=45)
+_TIMEOUT = DEFAULT_TIMEOUT
+_DEFAULT_WATTS_RETRY = RetryPolicy(max_attempts=3, base_delay=0.25, max_delay=4.0, jitter=0.1)
+_TRANSIENT_EXC = (
+    aiohttp.ServerDisconnectedError,
+    aiohttp.ClientConnectionError,
+    aiohttp.ClientPayloadError,
+    TimeoutError,
+)
 
 
-class WattsOnError(Exception):
+class WattsOnError(BackendError):
     """Any failure talking to Watts On."""
 
 
-class WattsOnAuthError(WattsOnError):
+class WattsOnAuthError(WattsOnError, BackendAuthError):
     """The refresh token (or the login code) was rejected: log in again."""
 
 
-class WattsOnRateLimited(WattsOnError):
+class WattsOnRateLimited(WattsOnError, BackendRateLimitError):
     """HTTP 429 from Watts On."""
 
 
@@ -218,23 +234,51 @@ def _expires_at(body: dict[str, Any]) -> str | None:
     return (datetime.now(timezone.utc) + timedelta(seconds=secs)).isoformat(timespec="seconds")
 
 
-async def _token_request(session: aiohttp.ClientSession, form: dict[str, str]) -> dict[str, Any]:
-    try:
-        async with session.post(WATTS_TOKEN_URL, data=form, timeout=_TIMEOUT) as resp:
-            try:
-                body = await resp.json(content_type=None)
-            except (ValueError, aiohttp.ContentTypeError):
-                body = {}
-            if resp.status in (400, 401):
-                # Do not echo the body: it can contain hints about the token.
-                raise WattsOnAuthError(f"token endpoint refused ({resp.status})")
-            if resp.status == 429:
-                raise WattsOnRateLimited("token endpoint rate limited")
-            if resp.status >= 400 or not isinstance(body, dict):
-                raise WattsOnError(f"token endpoint HTTP {resp.status}")
-    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-        raise WattsOnError(f"token endpoint unreachable: {type(err).__name__}") from err
-    if not body.get("access_token") or not body.get("refresh_token"):
+async def _token_request(
+    session: aiohttp.ClientSession,
+    form: dict[str, str],
+    *,
+    retry_policy: RetryPolicy = _DEFAULT_WATTS_RETRY,
+) -> dict[str, Any]:
+    max_attempts = max(1, int(retry_policy.max_attempts))
+    body: Any = {}
+    for attempt in range(max_attempts):
+        try:
+            async with session.post(WATTS_TOKEN_URL, data=form, timeout=retry_policy.timeout) as resp:
+                try:
+                    body = await resp.json(content_type=None)
+                except (ValueError, aiohttp.ContentTypeError):
+                    body = {}
+                if resp.status in (400, 401):
+                    # Do not echo the body: it can contain hints about the token.
+                    raise WattsOnAuthError(f"token endpoint refused ({resp.status})")
+                if resp.status in retry_policy.retry_statuses and attempt + 1 < max_attempts:
+                    hdrs = getattr(resp, "headers", None) or {}
+                    ra_raw = (
+                        hdrs.get("Retry-After") or hdrs.get("retry-after")
+                        if hasattr(hdrs, "get")
+                        else None
+                    )
+                    ra = parse_retry_after(ra_raw, cap=retry_policy.retry_after_cap)
+                    delay = compute_backoff(attempt, retry_policy, retry_after=ra)
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    continue
+                if resp.status == 429:
+                    raise WattsOnRateLimited("token endpoint rate limited")
+                if resp.status >= 400 or not isinstance(body, dict):
+                    raise WattsOnError(f"token endpoint HTTP {resp.status}")
+                break
+        except _TRANSIENT_EXC as err:
+            if attempt + 1 < max_attempts:
+                delay = compute_backoff(attempt, retry_policy)
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                continue
+            raise WattsOnError(f"token endpoint unreachable: {type(err).__name__}") from err
+        except aiohttp.ClientError as err:
+            raise WattsOnError(f"token endpoint unreachable: {type(err).__name__}") from err
+    if not isinstance(body, dict) or not body.get("access_token") or not body.get("refresh_token"):
         raise WattsOnError("token endpoint returned no tokens")
     return body
 
@@ -295,6 +339,7 @@ def walk_dicts(data: Any):
 
 
 _HEAT_WORDS = ("districtheat", "district_heat", "district heat", "heating", "heat", "varme")
+_WATER_COMPOUNDS = ("fjernvarmevand", "varmt vand", "varmtvand", "hotwater", "hot water")
 _WATER_WORDS = ("water", "vand")
 _ELEC_WORDS = ("electric", "power", "elmåler", "electricity")
 
@@ -307,6 +352,8 @@ def classify_device(dev: dict[str, Any]) -> str | None:
     ).lower()
     if not text.strip():
         return None
+    if any(w in text for w in _WATER_COMPOUNDS):
+        return "water"
     if any(w in text for w in _HEAT_WORDS):
         return "heat"
     if any(w in text for w in _WATER_WORDS):
@@ -336,12 +383,14 @@ class WattsOnClient:
         on_refresh_token: Callable[[str, str | None], Awaitable[None] | None] | None = None,
         access_token: str | None = None,
         access_expires_in: int | None = None,
+        retry_policy: RetryPolicy = _DEFAULT_WATTS_RETRY,
     ) -> None:
         self._session = session
         self._refresh_token = refresh_token
         self._on_refresh_token = on_refresh_token
         self._access_token = access_token
         self._access_expires = time.monotonic() + int(access_expires_in or 0) if access_token else 0.0
+        self._retry_policy = retry_policy
         self._lock = asyncio.Lock()
         self.user_id: str | None = None
         self.requests = 0
@@ -355,6 +404,17 @@ class WattsOnClient:
         self._access_token = None
         self._access_expires = 0.0
 
+    def discard_credentials(self) -> None:
+        """Alias for ``discard()`` to satisfy ``BackendAdapter``."""
+        self.discard()
+
+    async def _invalidate_access(self, rejected_token: str) -> None:
+        """Clear cached access token safely under ``self._lock``."""
+        async with self._lock:
+            if self._access_token == rejected_token:
+                self._access_token = None
+                self._access_expires = 0.0
+
     async def _access(self) -> str:
         async with self._lock:
             if self._access_token and time.monotonic() < self._access_expires - 120:
@@ -367,6 +427,7 @@ class WattsOnClient:
                     "refresh_token": self._refresh_token,
                     "scope": WATTS_SCOPE,
                 },
+                retry_policy=self._retry_policy,
             )
             self.requests += 1
             self._access_token = str(body["access_token"])
@@ -381,35 +442,57 @@ class WattsOnClient:
             return self._access_token
 
     async def get(self, path: str, params: dict[str, str] | None = None) -> Any:
-        """GET ``API_BASE + path``. One retry with a fresh token on 401."""
-        for attempt in (1, 2):
+        """GET ``API_BASE + path`` with bounded retries on 429/5xx/network errors and 401 refresh."""
+        policy = self._retry_policy
+        max_transient = max(1, int(policy.max_attempts))
+        for auth_attempt in (1, 2):
             token = await self._access()
-            self.requests += 1
-            try:
-                async with self._session.get(
-                    WATTS_API_BASE + path.lstrip("/"),
-                    params=params,
-                    headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                    timeout=_TIMEOUT,
-                ) as resp:
-                    if resp.status == 401:
-                        self._access_token = None
-                        if attempt == 1:
+            for t_attempt in range(max_transient):
+                self.requests += 1
+                try:
+                    async with self._session.get(
+                        WATTS_API_BASE + path.lstrip("/"),
+                        params=params,
+                        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                        timeout=policy.timeout,
+                    ) as resp:
+                        if resp.status == 401:
+                            await self._invalidate_access(token)
+                            if auth_attempt == 1:
+                                break  # retry outer loop with refreshed token
+                            raise WattsOnAuthError("API rejected a fresh access token")
+                        if resp.status == 403:
+                            raise WattsOnAuthError("API refused access (403)")
+                        if resp.status in policy.retry_statuses and t_attempt + 1 < max_transient:
+                            hdrs = getattr(resp, "headers", None) or {}
+                            ra_raw = (
+                                hdrs.get("Retry-After") or hdrs.get("retry-after")
+                                if hasattr(hdrs, "get")
+                                else None
+                            )
+                            ra = parse_retry_after(ra_raw, cap=policy.retry_after_cap)
+                            delay = compute_backoff(t_attempt, policy, retry_after=ra)
+                            if delay > 0:
+                                await asyncio.sleep(delay)
                             continue
-                        raise WattsOnAuthError("API rejected a fresh access token")
-                    if resp.status == 403:
-                        raise WattsOnAuthError("API refused access (403)")
-                    if resp.status == 429:
-                        raise WattsOnRateLimited("API rate limited (429)")
-                    if resp.status in (400, 404, 405):
-                        raise WattsOnNotFound(f"HTTP {resp.status}")
-                    if resp.status == 204:
-                        return []
-                    if resp.status >= 400:
-                        raise WattsOnError(f"API HTTP {resp.status}")
-                    return await resp.json(content_type=None)
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
-                raise WattsOnError(f"API unreachable: {type(err).__name__}") from err
+                        if resp.status == 429:
+                            raise WattsOnRateLimited("API rate limited (429)")
+                        if resp.status in (400, 404, 405):
+                            raise WattsOnNotFound(f"HTTP {resp.status}")
+                        if resp.status == 204:
+                            return []
+                        if resp.status >= 400:
+                            raise WattsOnError(f"API HTTP {resp.status}")
+                        return await resp.json(content_type=None)
+                except _TRANSIENT_EXC as err:
+                    if t_attempt + 1 < max_transient:
+                        delay = compute_backoff(t_attempt, policy)
+                        if delay > 0:
+                            await asyncio.sleep(delay)
+                        continue
+                    raise WattsOnError(f"API unreachable: {type(err).__name__}") from err
+                except (aiohttp.ClientError, ValueError) as err:
+                    raise WattsOnError(f"API unreachable: {type(err).__name__}") from err
         raise WattsOnAuthError("API rejected a fresh access token")
 
     async def async_user_id(self) -> str:
@@ -538,30 +621,15 @@ _INVALID_QUALITIES = frozenset(
     }
 )
 
-_ENERGY_UNITS = {"kwh": 1.0, "mwh": 1000.0, "gj": 1 / 0.0036}
-
-
 def energy_factor(unit: str | None) -> float | None:
-    u = str(unit or "").strip().lower().replace(" ", "").replace("kilowatthour", "kwh")
-    u = u.replace("megawatthour", "mwh").replace("gigajoule", "gj")
-    return _ENERGY_UNITS.get(u)
+    factor = energy_to_kwh_factor(unit)
+    if factor in (1.0, 1000.0, 1.0 / 0.0036):
+        return factor
+    return None
 
 
 def _num(value: Any) -> float | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        out = float(value)
-    elif isinstance(value, str):
-        try:
-            out = float(value.replace(",", "."))
-        except ValueError:
-            return None
-    else:
-        return None
-    if out != out or out < 0:  # NaN, or -1 meaning "no data"
-        return None
-    return out
+    return parse_danish_number(value, allow_negative=False)
 
 
 def _temp(value: Any) -> float | None:
@@ -727,7 +795,9 @@ def parse_heat_items(
     energies = [r["energy"] for r in raw if r["energy"]]
     if factor is None and energies:
         per_hour = [r["energy"] / max(r["hours"], 1e-6) for r in raw if r["energy"]]
-        if statistics.median(per_hour) < 0.05:
+        # Conservative MWh heuristic: only infer MWh when both median (< 0.01) and peak
+        # (< 0.05) are unambiguously sub-kWh (avoids 1000x corruption on ~0.03 kWh/h summer standby).
+        if statistics.median(per_hour) < 0.01 and max(per_hour) < 0.05:
             factor, out.energy_unit = 1000.0, "MWh"
             out.assumptions.append("energy_unit_assumed_mwh")
         else:

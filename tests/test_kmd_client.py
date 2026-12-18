@@ -112,11 +112,14 @@ async def test_consumption_payload_shape() -> None:
         "inst", "mp", unit, 3, datetime(2026, 11, 1), datetime(2026, 11, 2)
     )
     payload = session.calls[0][2]["json"]
-    assert payload["IncludeUnits"] if "IncludeUnits" in payload else True
+    assert payload["MeasurementPointId"] == "mp"
+    assert payload["Unit"] == unit
+    assert payload["Interval"] == "PT1H"
     assert payload["PriceData"] is False
     assert payload["ZoomLevel"] == 3
     assert payload["InstallationId"] == "inst"
     assert payload["DateFrom"].endswith("Z")
+    assert payload["DateTo"].endswith("Z")
 
 
 @pytest.mark.asyncio
@@ -321,8 +324,8 @@ async def test_get_cooling_info_payload_shape() -> None:
     assert payload["MeasurementPointId"] == "mp-1"
     assert payload["MetertypeId"] == "10"
     assert payload["ZoomLevel"] == 2
-    assert payload["DateFrom"] == "2026-01-01T00:00:00.000Z"
-    assert payload["DateTo"] == "2026-12-31T23:59:59.000Z"
+    assert payload["DateFrom"] == "2025-12-31T23:00:00.000Z"
+    assert payload["DateTo"] == "2026-12-31T22:59:59.000Z"
 
     await client.get_cooling_info(
         "mp-1", None, 3, datetime(2026, 11, 1), datetime(2026, 11, 30)
@@ -402,3 +405,58 @@ async def test_get_hourly_with_fallback_reraises_401() -> None:
             "inst", "mp", unit, datetime(2026, 11, 1), datetime(2026, 11, 3)
         )
     assert err.value.status == 401
+
+
+@pytest.mark.asyncio
+async def test_kmd_client_retries_429_and_sorts_mixed_tz_chronologically() -> None:
+    """KMDClient sets explicit timeout, retries 429 (no dropped days), and sorts by UTC instant."""
+    from kmd_easy_energy.api.http_resilience import RetryPolicy
+
+    session = FakeSession()
+    attempts = {"count": 0}
+
+    def handler(_method: str, _url: str, **kwargs):
+        assert kwargs["timeout"].total == 30
+        assert kwargs["timeout"].connect == 10
+        assert kwargs["timeout"].sock_read == 25
+        attempts["count"] += 1
+        # Simulate transient 429 on first call, then return mixed-offset timestamps
+        if attempts["count"] == 1:
+            return FakeResp(429, {"error": "rate_limit"}, headers={"Retry-After": "0"})
+        return FakeResp(
+            200,
+            {
+                "Series": [
+                    {
+                        "Data": [
+                            {"DateFrom": "2026-10-25T02:00:00+02:00", "Value": 1.0, "IsComplete": True},
+                            {"DateFrom": "2026-10-25T01:00:00Z", "Value": 2.0, "IsComplete": True},
+                            {"DateFrom": "2026-10-25T02:00:00+01:00", "Value": 3.0, "IsComplete": True},
+                            {"DateFrom": "2026-10-25T03:00:00+01:00", "Value": "bad", "IsComplete": True},
+                        ]
+                    }
+                ]
+            },
+        )
+
+    session.set("POST", "/api/consumption/consumptionTimeSeries", handler)
+    policy = RetryPolicy(max_attempts=3, base_delay=0.0, jitter=0.0)
+    client = KMDClient(
+        session, "tok", customer_id="c", customer_number="n", retry_policy=policy
+    )
+    unit = {"Id": 1, "Name": "kWh", "Decimals": 0}
+    pts = await client.get_hourly_with_fallback(
+        "inst", "mp", unit, datetime(2026, 10, 25), datetime(2026, 10, 26)
+    )
+    # 02:00+02:00 (00:00Z) < 01:00Z (01:00Z, same instant as 02:00+01:00 -> deduplicated, higher score wins) < 03:00+01:00 (02:00Z)
+    assert attempts["count"] >= 2
+    assert len(pts) == 3
+    assert pts[0]["DateFrom"] == "2026-10-25T02:00:00+02:00"
+    assert pts[1]["Value"] == 3.0
+    assert pts[2]["DateFrom"] == "2026-10-25T03:00:00+01:00"
+
+
+def test_find_energy_unit_never_falls_back_to_volume_or_temp() -> None:
+    assert KMDClient.find_energy_unit([{"Name": "m3"}, {"Name": "°C"}]) is None
+    assert KMDClient.find_energy_unit([{"Name": "m3"}, {"Name": "GJ"}]) == {"Name": "GJ"}
+    assert KMDClient.energy_factor("GJ") == pytest.approx(1.0 / 0.0036)

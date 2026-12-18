@@ -425,7 +425,9 @@ def test_statistics_import_uses_daily_rows_without_hourly() -> None:
     assert res == {"energy": 3, "volume": 3, "cost": 0}
     rows = list(add.call_args_list[0].args[2])
     assert [r["sum"] for r in rows] == [25.0, 55.0, 75.0]
-    assert rows[0]["start"].hour == 0
+    from zoneinfo import ZoneInfo
+
+    assert rows[0]["start"].astimezone(ZoneInfo("Europe/Copenhagen")).hour == 0
 
 
 # ---------------------------------------------------------------- coordinator
@@ -1120,7 +1122,6 @@ def test_translations_cover_eforsyning_steps() -> None:
             "cannot_connect",
             "eforsyning_supplier_required",
             "eforsyning_supplier_lookup_failed",
-            "eforsyning_directory_failed",
         } <= set(data["config"]["error"])
         assert {"auto_sync", "auto_sync_hour"} <= set(data["options"]["step"]["init"]["data"])
         raw_dump = json.dumps(data)
@@ -2110,7 +2111,9 @@ def test_benchmark_sensor_supports_m3_unit(tmp_path: Path) -> None:
 async def test_timeout_wrapped_as_eforsyning_error_and_optional_calls_fail_soft() -> None:
     from kmd_easy_energy.api import eforsyning_client as ec
 
-    assert ec._TIMEOUT.total == 45
+    assert ec._TIMEOUT.total == 30
+    assert ec._TIMEOUT.connect == 10
+    assert ec._TIMEOUT.sock_read == 25
 
     def _raise_timeout(*_args, **_kwargs):
         raise TimeoutError()
@@ -2414,3 +2417,132 @@ def test_issue_156_eforsyning_auto_sync_spreads_schedule_deterministically(tmp_p
     assert 2 <= kw1_a["minute"] <= 57 and 0 <= kw1_a["second"] <= 59
     assert 2 <= kw2["minute"] <= 57 and 0 <= kw2["second"] <= 59
     assert (kw1_a["minute"], kw1_a["second"]) != (kw2["minute"], kw2["second"])
+
+
+def test_eforsyning_parsing_meter_swap_and_multiday_temp_regressions() -> None:
+    # Dot-decimal "34.5" must NOT inflate 10x to 345.0; bool & non-finite rejected
+    assert parse_number("34.5") == 34.5
+    assert parse_number("1.234,56") == 1234.56
+    assert parse_number(True) is None
+    assert parse_number(False) is None
+    assert parse_number(float("nan")) is None
+    assert parse_number(float("inf")) is None
+
+    # Negative Forbrug rejected in parse_readings
+    rows = parse_readings(
+        {
+            "ForbrugsLinjer": {
+                "TForbrugsLinje": [
+                    {
+                        "FraDatoStr": "01-11-2026",
+                        "TilDatoStr": "02-11-2026",
+                        "TForbrugsTaellevaerk": [
+                            {"IndexNavn": "ENG1", "Enhed_Txt": "kWh", "Forbrug": "-15,5"},
+                            {"IndexNavn": "M3", "Forbrug": "-0,4"},
+                        ],
+                    }
+                ]
+            }
+        }
+    )
+    assert rows[0]["kwh"] is None
+    assert rows[0]["m3"] is None
+
+    # Same-day meter swap rows accumulate instead of overwriting, and multi-day temp spreads across all days
+    state = apply_eforsyning_data(
+        {},
+        {
+            "readings": [
+                {"date": "2026-11-01", "days": 1, "kwh": 20.0, "m3": 0.5, "temp_return": 30.0},
+                {"date": "2026-11-01", "days": 1, "kwh": 15.0, "m3": 0.5, "temp_return": 32.0},
+                {
+                    "date": "2026-11-02",
+                    "date_from": "2026-11-02",
+                    "days": 3,
+                    "kwh": 90.0,
+                    "m3": 3.0,
+                    "temp_return": 40.0,
+                    "temp_forward": 70.0,
+                },
+            ]
+        },
+        date(2026, 11, 10),
+    )
+    assert state["daily_kwh_history"]["2026-11-01"] == 35.0
+    assert state["daily_m3_history"]["2026-11-01"] == 1.0
+    # 3-day reading attaches temp_return=40.0 to Nov 2, 3, 4 (total m3=3.0 vs Nov 1 m3=1.0 -> weighted avg = (32*1 + 40*3)/4 = 38.0)
+    assert state["daily_return_temp"]["2026-11-02"] == 40.0
+    assert state["daily_return_temp"]["2026-11-03"] == 40.0
+    assert state["daily_return_temp"]["2026-11-04"] == 40.0
+    assert state["return_temp"]["monthly_2026"]["Nov"] == 38.0
+
+
+@pytest.mark.asyncio
+async def test_eforsyning_vaerker_ttl_cache_and_ssrf_redirect_block() -> None:
+    import aiohttp
+    from kmd_easy_energy.api import eforsyning_client as ec
+
+    ec.clear_vaerker_cache()
+    calls = {"vaerker": 0}
+
+    def handler(_method, url, _kwargs):
+        calls["vaerker"] += 1
+        if calls["vaerker"] == 1:
+            return (
+                200,
+                [
+                    {
+                        "forsyningId": fx.SUPPLIER_ID,
+                        "appServerUri": "https://app.eforsyning.dk/demo/",
+                        "eforsyningFirmanavn": "Demo Varme",
+                        "siteUrl": "https://eforsyning.dk/demo/",
+                    }
+                ],
+            )
+        return (503, {"error": "down"})
+
+    shared_session = fx.FakeSession({"GetVaerkerMedEforsyningerForTekniker": handler})
+    c1 = EforsyningClient(shared_session, "1", "2", fx.SUPPLIER_ID, retry_delays=(0.0,))
+    assert await c1.async_get_app_server() == "https://app.eforsyning.dk/demo/"
+    assert calls["vaerker"] == 1
+
+    # Second client on the same session hits 6h TTL cache (0 new HTTP calls)
+    c2 = EforsyningClient(shared_session, "1", "2", fx.SUPPLIER_ID, retry_delays=(0.0,))
+    assert await c2.async_get_app_server() == "https://app.eforsyning.dk/demo/"
+    assert calls["vaerker"] == 1
+
+    # Force refresh fails with 503 -> falls back to cached AppServerUri gracefully
+    assert await c2.async_get_app_server(force_refresh=True) == "https://app.eforsyning.dk/demo/"
+    assert calls["vaerker"] >= 2
+
+    # Private / HTTP AppServerUri rejected by _normalize_vaerk_entry
+    assert ec._normalize_vaerk_entry(
+        {"forsyningId": fx.SUPPLIER_ID, "appServerUri": "https://127.0.0.1/app/"}
+    ) is None
+    assert ec._normalize_vaerk_entry(
+        {"forsyningId": fx.SUPPLIER_ID, "appServerUri": "http://app.eforsyning.dk/app/"}
+    ) is None
+
+    # 302 redirect to internal IP blocked in async_resolve_supplier_input
+    class _RedirectResp:
+        status = 302
+        headers = {"Location": "http://127.0.0.1/admin"}
+        url = "https://example-varme.dk/"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def text(self):
+            return ""
+
+    class _RedirectSession:
+        def get(self, url, **_kw):
+            if "GetVaerkerMedEforsyningerForTekniker" in url:
+                raise aiohttp.ClientError("skip")
+            return _RedirectResp()
+
+    with pytest.raises(EforsyningError):
+        await ec.async_resolve_supplier_input(_RedirectSession(), "https://example-varme.dk/")

@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 import aiohttp
 
 from ..const import KMD_API_BASE
+from .http_resilience import DEFAULT_RETRY_POLICY, RetryPolicy, async_request_json
+from .parsing import energy_to_kwh_factor, parse_danish_number
 
 _LOGGER = logging.getLogger(__name__)
 DK_TZ = ZoneInfo("Europe/Copenhagen")
@@ -57,6 +59,7 @@ class KMDClient:
         customer_number: str | None = None,
         referer: str | None = "https://minvarme.kredslob.dk/",
         extra_headers: dict[str, str] | None = None,
+        retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
     ) -> None:
         self._session = session
         token = access_token.strip()
@@ -65,7 +68,17 @@ class KMDClient:
         self._customer_number = customer_number.strip() if customer_number else None
         self._referer = referer.strip() if referer else None
         self._extra_headers = dict(extra_headers) if extra_headers else {}
+        self._retry_policy = retry_policy
         self._profile: dict[str, Any] | None = None
+
+    async def _req_json(self, method: str, url: str, **kwargs: Any) -> Any:
+        return await async_request_json(
+            self._session,
+            method,
+            url,
+            policy=self._retry_policy,
+            **kwargs,
+        )
 
     def _headers(self) -> dict[str, str]:
         headers = {
@@ -97,36 +110,35 @@ class KMDClient:
         from ..kmd_supply import customer_identity, extract_customers
 
         url = f"{KMD_API_BASE}/api/profile/get"
-        async with self._session.get(url, headers=self._headers()) as resp:
-            resp.raise_for_status()
-            data = await resp.json()
-            self._profile = data if isinstance(data, dict) else None
-            customers = extract_customers(data if isinstance(data, dict) else {})
-            if customers:
-                _LOGGER.info(
-                    "KMD profile kundeforhold=%d, first keys=%s",
-                    len(customers),
-                    sorted(customers[0].keys()),
-                )
-            if len(customers) == 1 and not self._customer_id and not self._customer_number:
-                cid, cnum = customer_identity(customers[0])
-                self.set_customer(cid, cnum)
-            return data
+        data = await self._req_json("GET", url, headers=self._headers())
+        self._profile = data if isinstance(data, dict) else None
+        customers = extract_customers(data if isinstance(data, dict) else {})
+        if customers:
+            _LOGGER.info(
+                "KMD profile kundeforhold=%d, first keys=%s",
+                len(customers),
+                sorted(customers[0].keys()),
+            )
+        if len(customers) == 1 and not self._customer_id and not self._customer_number:
+            cid, cnum = customer_identity(customers[0])
+            self.set_customer(cid, cnum)
+        return data
 
     async def _fetch_active_meters(self) -> list[dict[str, Any]]:
         """POST /api/meter/customerActiveMeters with the current customer headers."""
         url = f"{KMD_API_BASE}/api/meter/customerActiveMeters"
         hdrs = self._headers()
-        async with self._session.post(url, headers=hdrs, json={"IncludeUnits": True}) as resp:
-            if resp.status in (401, 403):
+        try:
+            data = await self._req_json("POST", url, headers=hdrs, json={"IncludeUnits": True})
+        except aiohttp.ClientResponseError as err:
+            if err.status in (401, 403):
                 _LOGGER.info(
                     "KMD customerActiveMeters HTTP %s; sent header names=%s",
-                    resp.status,
+                    err.status,
                     sorted(hdrs.keys()),
                 )
-            resp.raise_for_status()
-            data = await resp.json()
-            return data if isinstance(data, list) else data.get("Meters") or data.get("meters") or []
+            raise
+        return data if isinstance(data, list) else (data or {}).get("Meters") or (data or {}).get("meters") or []
 
     async def get_active_meters(self) -> list[dict[str, Any]]:
         """Meters for the currently selected kundeforhold (or the token default)."""
@@ -250,9 +262,7 @@ class KMDClient:
             "DateFrom": _format_api_dt(date_from),
             "DateTo": _format_api_dt(date_to),
         }
-        async with self._session.post(url, headers=self._headers(), json=payload) as resp:
-            resp.raise_for_status()
-            return await resp.json()
+        return await self._req_json("POST", url, headers=self._headers(), json=payload)
 
     async def get_hourly_with_fallback(
         self,
@@ -274,12 +284,12 @@ class KMDClient:
             timezone.utc
         )
 
-        multi_day_error: int | None = None
+        multi_day_error: int | str | None = None
         try:
             raw = await self.get_consumption_timeseries(
                 installation_id, measurement_point_id, unit, 3, range_start_utc, range_end_utc
             )
-            series_list = raw.get("Series") or []
+            series_list = (raw or {}).get("Series") or []
             series = (series_list[0] or {}).get("Data") or [] if series_list else []
         except aiohttp.ClientResponseError as err:
             if err.status in (401, 403):
@@ -293,15 +303,30 @@ class KMDClient:
                 err.status,
             )
             series = []
+        except (aiohttp.ClientError, TimeoutError) as err:
+            multi_day_error = type(err).__name__
+            _LOGGER.warning(
+                "KMD multi-day hourly fetch (%s, %s..%s) failed (%s); trying per-day fallback",
+                unit.get("Name") or "unit",
+                start_d.isoformat(),
+                end_d.isoformat(),
+                multi_day_error,
+            )
+            series = []
 
         expected_min = 24 * n_req_days
-        nonzero_pts = sum(1 for pt in series if (pt.get("Value") or 0) > 0)
+        nonzero_pts = sum(
+            1
+            for pt in series
+            if (parse_danish_number(pt.get("Value"), allow_negative=False) or 0.0) > 0
+        )
 
         hour_nonzero_ok = True
         if n_req_days >= 3 and series:
             hr_nonzero = [0] * 24
             for pt in series:
-                if (pt.get("Value") or 0) <= 0:
+                pt_val = parse_danish_number(pt.get("Value"), allow_negative=False) or 0.0
+                if pt_val <= 0:
                     continue
                 dt_obj = _parse_iso_dt(pt.get("DateFrom"))
                 if not dt_obj:
@@ -341,7 +366,7 @@ class KMDClient:
                     r = await self.get_consumption_timeseries(
                         installation_id, measurement_point_id, unit, 3, d_start_utc, d_end_utc
                     )
-                    s_list = r.get("Series") or []
+                    s_list = (r or {}).get("Series") or []
                     return d_date.isoformat(), (s_list[0] or {}).get("Data") or [] if s_list else []
                 except aiohttp.ClientResponseError as err:
                     if err.status in (401, 403):
@@ -363,7 +388,7 @@ class KMDClient:
                 r = await self.get_consumption_timeseries(
                     installation_id, measurement_point_id, unit, 3, d_start_utc, d_end_utc
                 )
-                s_list = r.get("Series") or []
+                s_list = (r or {}).get("Series") or []
                 batches.append(
                     (probe_day.isoformat(), (s_list[0] or {}).get("Data") or [] if s_list else [])
                 )
@@ -377,11 +402,25 @@ class KMDClient:
                     err.status,
                 )
                 return []
+            except (aiohttp.ClientError, TimeoutError) as err:
+                _LOGGER.warning(
+                    "KMD per-day hourly probe (%s, %s) failed (%s); skipping hourly fetch",
+                    unit.get("Name") or "unit",
+                    probe_day.isoformat(),
+                    type(err).__name__,
+                )
+                return []
             remaining_days = days[1:]
 
         if remaining_days:
             batches.extend(await asyncio.gather(*[fetch_day(d) for d in remaining_days]))
-        merged: dict[str, tuple[tuple[int, int, int, float], dict[str, Any]]] = {}
+
+        # Key by normalized UTC instant when parseable so mixed offsets (+01:00/+02:00/Z)
+        # deduplicate and sort chronologically instead of lexicographically.
+        merged: dict[
+            tuple[int, float, str],
+            tuple[tuple[int, int, int, float], dict[str, Any]],
+        ] = {}
         extra: list[dict[str, Any]] = []
         for target_day_iso, batch in batches:
             for item in batch:
@@ -395,13 +434,18 @@ class KMDClient:
                     if (dt_obj and dt_obj.tzinfo)
                     else (dt_obj.replace(tzinfo=DK_TZ) if dt_obj else None)
                 )
-                val = float(item.get("Value") or 0)
-                has_val = 1 if val > 0 else 0
+                if dt_loc is not None:
+                    sort_key = (0, dt_loc.astimezone(timezone.utc).timestamp(), "")
+                else:
+                    sort_key = (1, 0.0, df)
+                val = parse_danish_number(item.get("Value"), allow_negative=False)
+                val_num = val if val is not None else 0.0
+                has_val = 1 if val_num > 0 else 0
                 is_comp = 1 if item.get("IsComplete") else 0
                 matches_day = 1 if (dt_loc and dt_loc.date().isoformat() == target_day_iso) else 0
-                score = (has_val, is_comp, matches_day, val)
-                if df not in merged or score > merged[df][0]:
-                    merged[df] = (score, item)
+                score = (has_val, is_comp, matches_day, val_num)
+                if sort_key not in merged or score > merged[sort_key][0]:
+                    merged[sort_key] = (score, item)
 
         results = [entry[1] for _, entry in sorted(merged.items(), key=lambda kv: kv[0])]
         results.extend(extra)
@@ -410,9 +454,7 @@ class KMDClient:
     async def get_current_settlement_period(self) -> dict[str, Any]:
         """GET /api/customer/getcurrentsettlementperiod"""
         url = f"{KMD_API_BASE}/api/customer/getcurrentsettlementperiod"
-        async with self._session.get(url, headers=self._headers()) as resp:
-            resp.raise_for_status()
-            return await resp.json()
+        return await self._req_json("GET", url, headers=self._headers())
 
     async def get_consumption_overview(
         self,
@@ -424,33 +466,29 @@ class KMDClient:
     ) -> dict[str, Any]:
         """POST /api/consumption-overview/consumptionOverviewSeries"""
         url = f"{KMD_API_BASE}/api/consumption-overview/consumptionOverviewSeries"
+        start_utc, _ = _local_day_utc_bounds(date_from)
+        _, end_utc = _local_day_utc_bounds(date_to)
         payload = {
             "InstallationId": installation_id,
             "MeasurementPointId": measurement_point_id,
-            "DateFrom": date_from.strftime("%Y-%m-%dT00:00:00.000Z"),
-            "DateTo": date_to.strftime("%Y-%m-%dT00:00:00.000Z"),
+            "DateFrom": _format_api_dt(start_utc),
+            "DateTo": _format_api_dt(end_utc),
             "UnitId": unit.get("Id"),
             "UnitName": unit.get("Name"),
             "UnitDecimals": unit.get("Decimals", 0),
         }
-        async with self._session.post(url, headers=self._headers(), json=payload) as resp:
-            resp.raise_for_status()
-            return await resp.json()
+        return await self._req_json("POST", url, headers=self._headers(), json=payload)
 
     async def get_balance(self) -> dict[str, Any]:
         """GET /api/balancestatement/getbalance"""
         url = f"{KMD_API_BASE}/api/balancestatement/getbalance"
-        async with self._session.get(url, headers=self._headers()) as resp:
-            resp.raise_for_status()
-            return await resp.json()
+        return await self._req_json("GET", url, headers=self._headers())
 
     async def get_balance_statement(self, from_idx: int = 0, to_idx: int = 10) -> list[dict[str, Any]]:
         """GET /api/balancestatement/getbalancestatement?from=&to="""
         url = f"{KMD_API_BASE}/api/balancestatement/getbalancestatement?from={from_idx}&to={to_idx}"
-        async with self._session.get(url, headers=self._headers()) as resp:
-            resp.raise_for_status()
-            data = await resp.json()
-            return data if isinstance(data, list) else []
+        data = await self._req_json("GET", url, headers=self._headers())
+        return data if isinstance(data, list) else []
 
     async def get_cooling_info(
         self,
@@ -462,18 +500,18 @@ class KMDClient:
     ) -> dict[str, Any]:
         """POST /api/cooling/getcoolinginfo (return/supply temps and volume flow)."""
         url = f"{KMD_API_BASE}/api/cooling/getcoolinginfo"
+        start_utc, _ = _local_day_utc_bounds(date_from)
+        _, end_utc = _local_day_utc_bounds(date_to)
         payload: dict[str, Any] = {
             "MeasurementPointId": measurement_point_id,
-            "DateFrom": date_from.strftime("%Y-%m-%dT00:00:00.000Z"),
-            "DateTo": date_to.strftime("%Y-%m-%dT23:59:59.000Z"),
+            "DateFrom": _format_api_dt(start_utc),
+            "DateTo": _format_api_dt(end_utc - timedelta(seconds=1)),
             "ZoomLevel": zoom_level,
         }
         if meter_type_id is not None:
             payload["MetertypeId"] = meter_type_id
-        async with self._session.post(url, headers=self._headers(), json=payload) as resp:
-            resp.raise_for_status()
-            data = await resp.json()
-            return data if isinstance(data, dict) else {}
+        data = await self._req_json("POST", url, headers=self._headers(), json=payload)
+        return data if isinstance(data, dict) else {}
 
     @staticmethod
     def find_unit(units: list[dict[str, Any]], name: str = "kWh") -> dict[str, Any] | None:
@@ -486,7 +524,7 @@ class KMDClient:
 
     @staticmethod
     def find_energy_unit(units: list[dict[str, Any]]) -> dict[str, Any] | None:
-        """Return first district-heating energy unit (kWh, MWh, or GJ)."""
+        """Return first district-heating energy unit (kWh, MWh, or GJ); never m3/°C."""
         for name in ("kWh", "MWh", "GJ"):
             found = KMDClient.find_unit(units, name)
             if found is not None:
@@ -494,24 +532,15 @@ class KMDClient:
         for u in units or []:
             if not isinstance(u, dict):
                 continue
-            norm = str(u.get("Name") or "").strip().lower().replace("³", "3").replace("°", "")
-            if norm not in ("m3", "c", "l", "liter"):
+            if energy_to_kwh_factor(u) is not None:
                 return u
-        return units[0] if units else None
+        return None
 
     @staticmethod
     def energy_factor(unit: dict[str, Any] | str | None) -> float:
         """Multiplier converting raw API values in ``unit`` to kWh."""
-        if isinstance(unit, dict):
-            raw = unit.get("Name") or unit.get("Description") or ""
-        else:
-            raw = str(unit or "")
-        norm = str(raw).strip().lower().replace(" ", "")
-        if norm in ("mwh", "megawatthour", "megawatt-hour"):
-            return 1000.0
-        if norm in ("gj", "gigajoule"):
-            return 1.0 / 0.0036
-        return 1.0
+        factor = energy_to_kwh_factor(unit)
+        return factor if factor is not None else 1.0
 
     @staticmethod
     def find_unit_matching(

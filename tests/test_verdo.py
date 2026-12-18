@@ -730,7 +730,7 @@ async def test_verdo_reconfigure_mode_switching_and_options_auto_sync() -> None:
     assert res_mitid["type"] == "abort"
     assert res_mitid["data_updates"][CONF_VERDO_AUTH_METHOD] == VERDO_AUTH_MITID
     assert res_mitid["data_updates"][CONF_VERDO_PASSWORD] == ""
-    flow.hass.config_entries.async_update_entry.assert_called()
+    assert res_mitid["options"][CONF_SYNC_REMINDER] is True
 
     # OptionsFlow hides auto_sync in MitID mode
     mitid_entry = SimpleNamespace(**{**entry.__dict__, "data": {**entry.data, CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID}})
@@ -1425,24 +1425,34 @@ def test_urllib_and_verdo_session_build_opener_lazily() -> None:
     from kmd_easy_energy.api.kmd_mitid_auth import UrllibSession
     from kmd_easy_energy.api.verdo_client import VerdoSession, _VerdoRedirectHandler
 
-    fake_opener = MagicMock()
-    with patch("urllib.request.build_opener", return_value=fake_opener) as build_mock:
-        u_sess = UrllibSession()
-        v_sess = VerdoSession()
-        VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS)
-        assert build_mock.call_count == 0
-        assert u_sess._opener is None
-        assert v_sess._opener is None
+    u_sess = UrllibSession()
+    v_sess = VerdoSession()
+    VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS)
+    assert u_sess._opener is None
+    assert v_sess._opener is None
 
-        opener_first = v_sess.opener
-        opener_second = v_sess.opener
-        assert opener_first is fake_opener
-        assert opener_second is fake_opener
-        assert build_mock.call_count == 1
-        handlers = build_mock.call_args.args
-        assert any(isinstance(h, _VerdoRedirectHandler) for h in handlers)
-        header_names = {k for k, _ in fake_opener.addheaders}
-        assert {"User-Agent", "Accept-Language"} <= header_names
+    opener_first = v_sess.opener
+    opener_second = v_sess.opener
+    assert opener_first is opener_second
+    assert isinstance(opener_first, urllib.request.OpenerDirector)
+    handlers = opener_first.handlers
+    assert any(isinstance(h, urllib.request.HTTPSHandler) for h in handlers)
+    assert any(isinstance(h, _VerdoRedirectHandler) for h in handlers)
+    # Must NOT register local-scheme or cleartext handlers (SSRF / file:// hardening).
+    assert not any(
+        isinstance(
+            h,
+            (
+                urllib.request.FileHandler,
+                urllib.request.FTPHandler,
+                urllib.request.DataHandler,
+                urllib.request.HTTPHandler,
+            ),
+        )
+        for h in handlers
+    )
+    header_names = {k for k, _ in opener_first.addheaders}
+    assert {"User-Agent", "Accept-Language"} <= header_names
 
 
 @pytest.mark.asyncio
@@ -1958,3 +1968,173 @@ def test_coordinator_verdo_sync_flags_trigger_backfill_then_stay_incremental() -
         "verdo": {"history_v2": True},
     }
     assert KMDEasyEnergyCoordinator._verdo_sync_flags(complete, TODAY) == (False, False)
+
+
+def test_verdo_parsing_contracts_boundary_overlap_and_hardening_regressions() -> None:
+    import http.cookiejar
+
+    # 1. parse_heat_contracts filters heat BEFORE active (active el + inactive heat still finds heat)
+    contracts = parse_heat_contracts(
+        {
+            "result": {
+                "data": [
+                    {"id": 1, "contractnumber": "EL1", "types": "El", "active": "1"},
+                    {"id": 2, "contractnumber": "HEAT1", "types": "Varme", "active": "0"},
+                ]
+            }
+        }
+    )
+    assert len(contracts) == 1
+    assert contracts[0]["contract"] == "HEAT1"
+    assert contracts[0]["active"] is False
+
+    # 2. parse_chart_response rejects NaN, Inf, and negative values
+    pts, unit, _ = parse_chart_response(
+        {
+            "dynamic": [{"unit": "kWh"}],
+            "items": [
+                {"ident": "2026-11-01T00:00:00", "values": [{"value": float("nan")}]},
+                {"ident": "2026-11-02T00:00:00", "values": [{"value": float("inf")}]},
+                {"ident": "2026-11-03T00:00:00", "values": [{"value": -5.0}]},
+                {"ident": "2026-11-04T00:00:00", "values": [{"value": 12.5}]},
+            ],
+        }
+    )
+    assert unit == "kWh"
+    assert pts == [("2026-11-04T00:00:00", 12.5)]
+
+    # 3. normalize_verdo_url rejects cleartext HTTP and private/loopback IPs
+    for bad in ("http://selvbetjening.verdo.dk/", "https://127.0.0.1/", "https://ha.local/"):
+        with pytest.raises(VerdoError):
+            normalize_verdo_url(bad)
+
+    # 4. discard_credentials clears cookie jar too
+    client = VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, user_token=DEMO_TOKEN)
+    cookie = http.cookiejar.Cookie(
+        version=0, name="sid", value="secret", port=None, port_specified=False,
+        domain="selvbetjening.verdo.dk", domain_specified=True, domain_initial_dot=False,
+        path="/", path_specified=True, secure=True, expires=None, discard=True,
+        comment=None, comment_url=None, rest={}, rfc2109=False,
+    )
+    client.session.cj.set_cookie(cookie)
+    assert len(list(client.session.cj)) == 1
+    client.discard_credentials()
+    assert len(list(client.session.cj)) == 0
+    assert client.password == "" and client.user_token == ""
+
+    # 5. verdo_mapping safely ignores non-integer year keys in monthly_energy
+    state = apply_verdo_data({}, {"monthly_energy": {"not-a-year": {1: 100.0}, "2026": {11: 500.0}}}, TODAY)
+    assert "not-a-year" not in state["monthly"]
+    assert state["monthly"]["2026"]["Nov"] == 500.0
+
+
+def test_verdo_fetch_oldest_to_newest_so_newer_month_wins_overlap() -> None:
+    """When two monthly queries overlap on a boundary day, the newer month's value must win."""
+    def handler(method: str, url: str, call: dict) -> _FakeHttpResp:  # noqa: ARG001
+        if "dr-usercontracts" in url:
+            return _FakeHttpResp(
+                url,
+                {"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}},
+            )
+        if url == f"{PORTAL_URL}mit-forbrug":
+            return _FakeHttpResp(url, f'<meta name="me" content="{DEMO_TOKEN}">')
+        p = call["params"]
+        res, measure = p["resolution"], p["measure"]
+        if res == "year":
+            return _FakeHttpResp(url, _chart_payload([("2026-01-01T00:00:00", 1000.0 if measure == "energy" else 20.0)], unit="kWh" if measure == "energy" else "m3"))
+        if res == "month":
+            return _FakeHttpResp(url, _chart_payload([("2026-11-01T00:00:00", 500.0 if measure == "energy" else 10.0)], unit="kWh" if measure == "energy" else "m3"))
+        if res == "week":
+            if measure == "energy":
+                # October query returns stale 10.0 for Nov 1; November query returns authoritative 42.0
+                if p["inclusivefrom"].startswith("2026-09-30") or p["inclusivefrom"].startswith("2026-10-01"):
+                    return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 1)), 10.0)], unit="kWh"))
+                return _FakeHttpResp(url, _chart_payload([(_cph_iso(date(2026, 11, 1)), 42.0)], unit="kWh"))
+            return _FakeHttpResp(url, _chart_payload([], unit="m3", nodata_code=2))
+        return _FakeHttpResp(url, _chart_payload([], unit="kWh", nodata_code=2))
+
+    sess = FakeVerdoHttpSession(handler)
+    client = VerdoClient(PORTAL_URL, session=sess, user_token=DEMO_TOKEN, retry_delay=0)
+    fetched = client.fetch(date(2026, 11, 10), first_sync=False)
+    by_day = {r["date"]: r["kwh"] for r in fetched["daily_rows"]}
+    assert by_day["2026-11-01"] == 42.0
+
+
+@pytest.mark.asyncio
+async def test_verdo_client_async_fetch_uses_aiohttp_and_transfers_cookies() -> None:
+    """VerdoClient.async_fetch works natively with async aiohttp & asyncio.sleep contract polling."""
+    import http.cookiejar
+    from kmd_easy_energy.api.http_resilience import RetryPolicy
+
+    contract_calls = {"n": 0}
+
+    class _FakeAioResp:
+        def __init__(self, status: int, body: str, url: str) -> None:
+            self.status = status
+            self._body = body
+            self.url = url
+            self.headers: dict[str, str] = {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def text(self) -> str:
+            return self._body
+
+    class _FakeAioSession:
+        def get(self, url: str, **kw):
+            params = kw.get("params") or {}
+            if "dr-usercontracts" in url:
+                contract_calls["n"] += 1
+                if contract_calls["n"] == 1:
+                    return _FakeAioResp(200, json.dumps({"result": {"count": 0, "data": []}}), url)
+                return _FakeAioResp(
+                    200,
+                    json.dumps({"result": {"count": 1, "data": [{"id": 900001, "contractnumber": DEMO_CONTRACT, "types": "Varme", "active": "1"}]}}),
+                    url,
+                )
+            if url == f"{PORTAL_URL}mit-forbrug":
+                return _FakeAioResp(200, f'<meta name="me" content="{DEMO_TOKEN}">', url)
+            res = params.get("resolution")
+            measure = params.get("measure")
+            if res == "year":
+                return _FakeAioResp(200, json.dumps(_chart_payload([("2026-01-01T00:00:00", 5000.0 if measure == "energy" else 100.0)], unit="kWh" if measure == "energy" else "m3")), url)
+            if res == "month":
+                return _FakeAioResp(200, json.dumps(_chart_payload([("2026-11-01T00:00:00", 500.0 if measure == "energy" else 10.0)], unit="kWh" if measure == "energy" else "m3")), url)
+            if res == "week" and measure == "energy":
+                return _FakeAioResp(200, json.dumps(_chart_payload([(_cph_iso(date(2026, 11, 27)), 33.5)], unit="kWh")), url)
+            return _FakeAioResp(200, json.dumps(_chart_payload([], unit="kWh", nodata_code=2)), url)
+
+    client = VerdoClient(
+        PORTAL_URL,
+        user_token=DEMO_TOKEN,
+        retry_delay=0.0,
+        contract_poll_interval=0.0,
+    )
+    cookie = http.cookiejar.Cookie(
+        version=0, name="ASP.NET_SessionId", value="s123", port=None, port_specified=False,
+        domain="selvbetjening.verdo.dk", domain_specified=True, domain_initial_dot=False,
+        path="/", path_specified=True, secure=True, expires=None, discard=True,
+        comment=None, comment_url=None, rest={}, rfc2109=False,
+    )
+    client.session.cj.set_cookie(cookie)
+    # Verify cookie transfer helper populates aiohttp CookieJar
+    import aiohttp as _aiohttp
+    from yarl import URL as _URL
+
+    jar = _aiohttp.CookieJar()
+    client._transfer_cookies_to_jar(jar)
+    assert jar.filter_cookies(_URL(PORTAL_URL))["ASP.NET_SessionId"].value == "s123"
+
+    fetched = await client.async_fetch(
+        _FakeAioSession(),
+        TODAY,
+        first_sync=False,
+        retry_policy=RetryPolicy(max_attempts=2, base_delay=0.0, jitter=0.0),
+    )
+    assert contract_calls["n"] == 2
+    assert fetched["energy_source"] == "direct"
+    assert fetched["daily_rows"] == [{"date": "2026-11-27", "kwh": 33.5}]

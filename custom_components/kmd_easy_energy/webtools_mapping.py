@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from .capabilities import (
     CAP_COOLING,
@@ -15,80 +14,28 @@ from .capabilities import (
     _has_cooling,
     _has_return_temp,
 )
-from .eforsyning_mapping import M_KEYS, apply_daily_readings
-
-CPH_TZ = ZoneInfo("Europe/Copenhagen")
-KEEP_DAYS = 800
-HOURLY_KEEP_DAYS = 45
-PROFILE_DAYS = 30
-
-
-def _weighted_or_mean(days: list[str], temps: dict[str, float], weights: dict[str, float]) -> float | None:
-    num = 0.0
-    den = 0.0
-    plain: list[float] = []
-    for d in days:
-        val = temps.get(d)
-        if val is None or val <= 0:
-            continue
-        plain.append(val)
-        w = weights.get(d)
-        if w and w > 0:
-            num += val * w
-            den += w
-    if den > 0:
-        return round(num / den, 1)
-    if plain:
-        return round(sum(plain) / len(plain), 1)
-    return None
+from .mapping_common import (
+    CPH_TZ,
+    HOURLY_KEEP_DAYS,
+    KEEP_DAYS,
+    M_KEYS,
+    PROFILE_DAYS,
+    apply_daily_readings,
+    build_hourly_profile,
+    prune_hourly_store,
+    weighted_temp as _weighted_or_mean,
+)
 
 
 def _hourly_profile(store: dict[str, float], today: date) -> dict[str, Any]:
-    """Average 24-hour kWh profile over recent complete days (>= 23 hours)."""
-    by_day: dict[str, dict[int, float]] = {}
-    first = (today - timedelta(days=PROFILE_DAYS)).isoformat()
-    today_s = today.isoformat()
-    month_prefix = today.strftime("%Y-%m-")
-
-    for start_iso, kwh in store.items():
-        if not isinstance(kwh, (int, float)) or isinstance(kwh, bool):
-            continue
-        try:
-            loc = datetime.fromisoformat(start_iso).astimezone(CPH_TZ)
-        except ValueError:
-            continue
-        day = loc.date().isoformat()
-        if not (first <= day < today_s):
-            continue
-        day_map = by_day.setdefault(day, {})
-        day_map[loc.hour] = day_map.get(loc.hour, 0.0) + float(kwh)
-
-    complete = {d: hrs for d, hrs in by_day.items() if len(hrs) >= 23}
-    month_days = {d: hrs for d, hrs in complete.items() if d.startswith(month_prefix)}
-    use = month_days if len(month_days) >= 3 else complete
-    if not use:
-        return {}
-
-    buckets: list[list[float]] = [[] for _ in range(24)]
-    for hrs in use.values():
-        for hr, val in hrs.items():
-            if 0 <= hr < 24:
-                buckets[hr].append(val)
-    if not all(buckets):
-        return {}
-
-    label = (
-        f"{M_KEYS[today.month - 1].lower()}-{today.year} MTD ({len(use)} dage)"
-        if use is month_days
-        else f"seneste {len(use)} dage"
+    """Average 24-hour kWh profile over recent complete days (>= 23 hours), DST-safe."""
+    return build_hourly_profile(
+        store,
+        today,
+        profile_days=PROFILE_DAYS,
+        clamp_zero=True,
+        include_ret_temp=False,
     )
-    return {
-        "period": label,
-        "days_averaged": len(use),
-        # Clamp individual bucket averages at 0.0 so a minor meter correction hour
-        # never produces a negative SVG bar on the card.
-        "kwh": [round(max(0.0, sum(b) / len(b)), 2) for b in buckets],
-    }
 
 
 def apply_webtools_data(
@@ -212,31 +159,13 @@ def apply_webtools_data(
     else:
         state.pop("forecast", None)
 
-    # Hourly profile cache (keep state['hourly_kwh'] = [] so Energy dashboard uses full daily_stat_kwh)
-    hr_cutoff = datetime(today.year, today.month, today.day, tzinfo=CPH_TZ) - timedelta(
-        days=HOURLY_KEEP_DAYS
+    # Hourly profile cache (statistics.build_hybrid_energy_buckets stitches daily_stat_kwh + webtools_hours).
+    pruned_store = prune_hourly_store(
+        state.get("webtools_hours"),
+        fetched.get("hourly_intervals"),
+        today,
+        keep_days=HOURLY_KEEP_DAYS,
     )
-    hr_ceil = datetime(today.year, today.month, today.day, tzinfo=CPH_TZ)
-    store: dict[str, float] = {}
-    for k, v in (state.get("webtools_hours") or {}).items():
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            store[str(k)] = float(v)
-    for it in fetched.get("hourly_intervals") or []:
-        if not isinstance(it, dict):
-            continue
-        start_s = it.get("start")
-        val = it.get("kwh")
-        if start_s and isinstance(val, (int, float)) and not isinstance(val, bool):
-            store[str(start_s)] = round(float(val), 4)
-
-    pruned_store: dict[str, float] = {}
-    for k, v in sorted(store.items()):
-        try:
-            dt = datetime.fromisoformat(k).astimezone(CPH_TZ)
-        except ValueError:
-            continue
-        if hr_cutoff <= dt < hr_ceil:
-            pruned_store[k] = v
     state["webtools_hours"] = pruned_store
     state["hourly_kwh"] = []
     state["hourly_m3"] = []

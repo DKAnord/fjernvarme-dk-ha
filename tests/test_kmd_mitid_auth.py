@@ -632,3 +632,186 @@ def test_fors_root_url_follows_login_path_to_plugin_js() -> None:
     assert cfg["utility_code"] == "0626000"
     assert cfg["login_type"] == "plugin"
     assert cfg["redirect_uri"] == "https://fors.dk/login/min-side/"
+
+
+def test_custom_srp_deterministic_roundtrip_and_rfc5054_guards() -> None:
+    """Deterministic CustomSRP tests: RFC 5054 u==0/B%N==0, constant-time M2, AESGCM 16B IV."""
+    import base64
+    import hashlib
+    from kmd_easy_energy.mitid_browserclient.CustomSRP import (
+        CustomSRP,
+        bytes_to_hex,
+    )
+
+    srp = CustomSRP()
+    with patch("kmd_easy_energy.mitid_browserclient.CustomSRP.secrets.randbits", return_value=0x123456789ABCDEF):
+        A_hex = srp.SRPStage1()
+    assert A_hex == format(pow(2, 0x123456789ABCDEF, srp.N), "x")
+
+    # Reject B == 0 or B % N == 0
+    with pytest.raises(ValueError, match="randomB"):
+        srp.SRPStage3("salt", "0", "pw", "sid")
+    with pytest.raises(ValueError, match="randomB"):
+        srp.SRPStage3("salt", format(srp.N, "x"), "pw", "sid")
+
+    # Reject RFC 5054 u == 0
+    with patch.object(srp, "computeU", return_value=0):
+        with pytest.raises(ValueError, match="RFC 5054"):
+            srp.SRPStage3("salt", "2a", "pw", "sid")
+
+    # Valid roundtrip + M2 verification
+    m1 = srp.SRPStage3("deadbeef", "1234567890abcdef", "secret-pass", "session-42")
+    assert len(m1) == 64
+    expected_m2 = hashlib.sha256(
+        (str(srp.A) + str(int(m1, 16)) + bytes_to_hex(srp.K_bits)).encode("utf-8")
+    ).hexdigest()
+    assert srp.SRPStage5(expected_m2) is True
+    assert srp.SRPStage5("0" * 64) is False
+
+    # AES-GCM encrypt/decrypt with 16-byte IV from secrets.token_bytes
+    plaintext = b"mitid-response-signature-bytes"
+    enc = srp.AuthEnc(plaintext)
+    assert len(enc) == 16 + len(plaintext) + 16
+    assert srp.AuthDec(base64.b64encode(enc)) == plaintext
+    # Tampered ciphertext/tag must fail authentication
+    tampered = bytearray(enc)
+    tampered[-1] ^= 0xFF
+    with pytest.raises(Exception):
+        srp.AuthDec(base64.b64encode(bytes(tampered)))
+
+
+def test_browser_client_cleanup_transient_poll_retries_and_reasons() -> None:
+    """BrowserClient requires session, has no requests/dead methods, retries transient 429/5xx."""
+    import base64
+    from kmd_easy_energy.mitid_browserclient import BrowserClient as bc_mod
+    from kmd_easy_energy.mitid_browserclient.BrowserClient import BrowserClient, _b64decode_padded
+
+    assert not hasattr(bc_mod, "requests")
+    for dead in ("authenticate_with_app", "authenticate_with_password", "authenticate_with_token"):
+        assert not hasattr(BrowserClient, dead)
+
+    with pytest.raises(ValueError, match="requests_session is required"):
+        BrowserClient("hash", "sid")
+
+    # Unpadded base64 decodes cleanly without PKCS#7 control-byte corruption
+    raw_sig = b"hello-mitid-sig!"
+    unpadded = base64.b64encode(raw_sig).decode("ascii").rstrip("=")
+    assert _b64decode_padded(unpadded) == raw_sig
+
+    # Poll retries 429/503 transiently and recovers
+    responses = [
+        SimpleNamespace(status_code=429, json=lambda: {}),
+        SimpleNamespace(status_code=503, json=lambda: {}),
+        SimpleNamespace(status_code=200, json=lambda: {"status": "channel_verified"}),
+    ]
+    idx = {"n": 0}
+
+    def post_fn(*_a, **_k):
+        r = responses[idx["n"]]
+        idx["n"] += 1
+        return r
+
+    client = BrowserClient.__new__(BrowserClient)
+    client.poll_url = "https://www.mitid.dk/poll"
+    client.ticket = "t"
+    client._poll_max_retries = 2
+    client._poll_retry_delay = 0.0
+    client.session = SimpleNamespace(post=post_fn)
+    assert client.poll_app_authentication_status()["status"] == "verified"
+    assert idx["n"] == 3
+
+    # Structured error classification
+    for status_code, payload, expected_reason in (
+        (503, {}, "transient_http"),
+        (404, {}, "session_expired"),
+        (200, {"status": "REJECTED"}, "user_cancelled"),
+        (200, {"status": "OK", "confirmation": False}, "user_cancelled"),
+        (200, {"status": "EXPIRED"}, "session_expired"),
+        (200, {"status": "WEIRD_NEW_STATUS"}, "protocol_changed"),
+    ):
+        client._poll_max_retries = 0
+        client.session = SimpleNamespace(
+            post=lambda *_a, sc=status_code, pl=payload, **_k: SimpleNamespace(
+                status_code=sc, json=lambda: pl
+            )
+        )
+        res = client.poll_app_authentication_status()
+        assert res["status"] == "error"
+        assert res["reason"] == expected_reason
+
+
+def test_urllib_session_security_oidc_state_and_utility_code_bypass() -> None:
+    """UrllibSession blocks file://, enforces response cap, redacts errors; OIDC verifies state/host."""
+    from kmd_easy_energy.api.kmd_mitid_auth import (
+        UrllibSession,
+        _CaptureCodeRedirectHandler,
+        _Resp,
+    )
+
+    # _Resp.raise_for_status redacts Verdo token$eq: and query secrets
+    bad_resp = _Resp(
+        500,
+        b"err",
+        "https://selvbetjening.verdo.dk/api?filter=token$eq:SECRET-GUID-1234&cid=999",
+        {},
+    )
+    with pytest.raises(RuntimeError) as exc:
+        bad_resp.raise_for_status()
+    assert "SECRET-GUID-1234" not in str(exc.value)
+    assert "999" not in str(exc.value)
+
+    # UrllibSession rejects file:// and http://
+    u = UrllibSession()
+    for unsafe in ("file:///etc/passwd", "http://example.dk/", "https://127.0.0.1/"):
+        with pytest.raises(ValueError, match="Blocked unsafe"):
+            u.get(unsafe)
+
+    # _CaptureCodeRedirectHandler enforces expected host and state
+    rh = _CaptureCodeRedirectHandler(
+        expected_host="minforsyning-2.kmd.dk", expected_state="good-state"
+    )
+    with pytest.raises(RuntimeError, match="OIDC state mismatch"):
+        rh.redirect_request(
+            MagicMock(), None, 302, "Found", {},
+            "https://minforsyning-2.kmd.dk/login?code=abc&state=wrong-state",
+        )
+    assert rh.state_error is True
+
+    rh2 = _CaptureCodeRedirectHandler(
+        expected_host="minforsyning-2.kmd.dk", expected_state="good-state"
+    )
+    assert rh2.redirect_request(
+        MagicMock(), None, 302, "Found", {},
+        "https://minforsyning-2.kmd.dk/login?code=abc&state=good-state",
+    ) is None
+    assert rh2.oidc_code == "abc"
+
+    # Confirmed utility_code bypasses marketing-site crawl completely
+    session = FakeSession({})
+    auth = _auth_with(session)
+    cfg = auth._discover_oidc_config(
+        "https://struerenergi.dk/selvbetjening/",
+        utility_code="0460000",
+        login_type="mf",
+    )
+    assert cfg["utility_code"] == "0460000"
+    assert cfg["login_type"] == "mf"
+    assert session.gets == []
+
+    # Auto-POST refuses cleartext http:// or attacker-controlled form action
+    evil_form = '<form method="post" action="http://evil.example.com/steal"><input type="hidden" name="SAMLResponse" value="x"/></form>'
+    session_evil = FakeSession({})
+    session_evil.post = lambda url, **kw: FakeResp(  # type: ignore[method-assign]
+        status_code=200,
+        text=evil_form,
+        url="https://nemlog-in.mitid.dk/login/mitid",
+    )
+    auth_evil = _auth_with(session_evil)
+    auth_evil._client_id = MF2_CLIENT
+    auth_evil._redirect_uri = DEFAULT_MINFORSYNING2["redirect_uri"]
+    auth_evil._code_verifier = "v"
+    auth_evil._verification_token = "t"
+    auth_evil.mitid_client = MagicMock()
+    auth_evil.mitid_client.finalize_authentication_and_get_authorization_code.return_value = "ac"
+    with pytest.raises(RuntimeError, match="Blocked untrusted auth form target"):
+        auth_evil.finalize_and_exchange_token()

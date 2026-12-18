@@ -9,14 +9,16 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .capabilities import CAP_DAILY, CAP_REMINDER, CAP_TEMPERATURES
+from .capabilities import CAP_COOLING, CAP_DAILY, CAP_REMINDER, CAP_TEMPERATURES
 from .const import DOMAIN
 from .coordinator import KMDEasyEnergyCoordinator
 from .insights import STATUS_PENALTY
+from .sensor import device_info_for, effective_motivation_info
 
 
 async def async_setup_entry(
@@ -27,12 +29,13 @@ async def async_setup_entry(
     """Set up KMD Easy Energy binary sensors."""
     coordinator: KMDEasyEnergyCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[BinarySensorEntity] = []
+    caps = coordinator.backend_capabilities
     # Only create what the backend can fill (no permanently "unknown" entities).
-    if CAP_TEMPERATURES in coordinator.backend_capabilities:
+    if CAP_TEMPERATURES in caps or CAP_COOLING in caps:
         entities.append(KMDMotivationPenaltyBinarySensor(coordinator, entry))
-    if CAP_DAILY in coordinator.backend_capabilities:
+    if CAP_DAILY in caps:
         entities.append(KMDAbnormalConsumptionBinarySensor(coordinator, entry))
-    if CAP_REMINDER in coordinator.backend_capabilities:
+    if CAP_REMINDER in caps:
         entities.append(KMDSyncReminderBinarySensor(coordinator, entry))
     async_add_entities(entities)
 
@@ -43,19 +46,29 @@ class KMDBaseBinarySensor(
     """Base binary sensor on the KMD Easy Energy device."""
 
     _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset(
+        {
+            "message",
+            "short",
+            "days_since_sync",
+            "last_sync",
+            "target",
+            "actual_kwh",
+            "expected_kwh",
+            "ratio",
+            "samples",
+            "reason",
+        }
+    )
 
     def __init__(self, coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
         self._entry = entry
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, entry.entry_id)},
-            "name": entry.title or "KMD Easy Energy",
-            "manufacturer": "KMD",
-        }
+        self._attr_device_info = device_info_for(coordinator, entry)
 
 
 class KMDMotivationPenaltyBinarySensor(KMDBaseBinarySensor):
-    """On when the return temperature is in the motivation-tariff penalty band."""
+    """On when return temperature or ΔT cooling is in the motivation-tariff penalty band."""
 
     _attr_translation_key = "motivation_penalty"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
@@ -65,8 +78,11 @@ class KMDMotivationPenaltyBinarySensor(KMDBaseBinarySensor):
         self._attr_unique_id = f"{entry.entry_id}_motivation_penalty"
 
     @property
-    def is_on(self) -> bool:
-        return (self.coordinator.data or {}).get("motivation_status") == STATUS_PENALTY
+    def is_on(self) -> bool | None:
+        status = effective_motivation_info(self.coordinator.data)["status"]
+        if status is None:
+            return None
+        return status == STATUS_PENALTY
 
 
 class KMDAbnormalConsumptionBinarySensor(KMDBaseBinarySensor):
@@ -84,8 +100,12 @@ class KMDAbnormalConsumptionBinarySensor(KMDBaseBinarySensor):
         self._attr_unique_id = f"{entry.entry_id}_abnormal_consumption"
 
     @property
-    def is_on(self) -> bool:
-        flag = (self.coordinator.data or {}).get("abnormal_consumption") or {}
+    def is_on(self) -> bool | None:
+        flag = (self.coordinator.data or {}).get("abnormal_consumption")
+        if not isinstance(flag, dict) or not flag:
+            return None
+        if flag.get("reason") in ("no_data", "insufficient_history"):
+            return None
         return bool(flag.get("abnormal"))
 
     @property
@@ -102,6 +122,7 @@ class KMDSyncReminderBinarySensor(KMDBaseBinarySensor):
     """
 
     _attr_translation_key = "sync_reminder"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:calendar-sync-outline"
 
     def __init__(self, coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> None:

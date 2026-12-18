@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -11,11 +12,16 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfEnergy, UnitOfTemperature, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfEnergy,
+    UnitOfTemperature,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .capabilities import (
@@ -33,7 +39,13 @@ from .capabilities import (
     CAP_VOLUME,
 )
 from .coordinator import KMDEasyEnergyCoordinator
-from .insights import DK_TZ
+from .insights import (
+    DK_TZ,
+    cooling_motivation_dkk_per_kwh,
+    cooling_motivation_status,
+    copenhagen_today,
+    motivation_margin_c,
+)
 
 
 async def async_setup_entry(
@@ -58,28 +70,68 @@ async def async_setup_entry(
     async_add_entities(sensors_for(coordinator, entry))
 
 
-# Sensors that need a specific backend capability (others are always created).
-SENSOR_CAPABILITY: dict[str, str] = {
+# Sensors that need a specific backend capability (or any of a tuple of capabilities).
+SENSOR_CAPABILITY: dict[str, str | tuple[str, ...]] = {
     "KMDLatestDayEnergySensor": CAP_DAILY,
     "KMDVolumeSensor": CAP_VOLUME,
     "KMDLatestDayVolumeSensor": CAP_VOLUME,
     "KMDLatestDayExpectedEnergySensor": CAP_EXPECTED_ENERGY,
     "KMDLatestDayExpectedVolumeSensor": CAP_EXPECTED_VOLUME,
     "KMDReturnTempSensor": CAP_TEMPERATURES,
+    "KMDAnnualReturnTempSensor": CAP_TEMPERATURES,
     "KMDForwardTempSensor": CAP_FORWARD_TEMP,
     "KMDExpectedReturnTempSensor": CAP_EXPECTED_RETURN,
     "KMDCoolingSensor": CAP_COOLING,
     "KMDBalanceSensor": CAP_BILLING,
     "KMDSettlementSensor": CAP_SETTLEMENT,
-    "KMDMotivationStatusSensor": CAP_TEMPERATURES,
-    "KMDMotivationAdjustmentSensor": CAP_TEMPERATURES,
+    "KMDMotivationStatusSensor": (CAP_TEMPERATURES, CAP_COOLING),
+    "KMDMotivationAdjustmentSensor": (CAP_TEMPERATURES, CAP_COOLING),
+    "KMDMotivationBonusSensor": (CAP_TEMPERATURES, CAP_COOLING),
     "KMDEnergyPriceSensor": CAP_COST,
     "KMDEffectivePriceSensor": CAP_COST,
     "KMDLatestDayCostSensor": CAP_COST,
     "KMDMonthCostSensor": CAP_COST,
     "KMDYearCostSensor": CAP_COST,
+    "KMDHeatLossSlopeSensor": CAP_DAILY,
+    "KMDMarginalColdCostSensor": CAP_DAILY,
+    "KMDSummerBaseloadSensor": CAP_DAILY,
     "KMDBenchmarkSensor": CAP_BENCHMARK,
 }
+
+
+def _cap_satisfied(req: str | tuple[str, ...] | None, caps: frozenset[str]) -> bool:
+    if req is None:
+        return True
+    if isinstance(req, tuple):
+        return any(c in caps for c in req)
+    return req in caps
+
+
+def device_info_for(
+    coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry
+) -> DeviceInfo:
+    """Return unified DeviceInfo shared across sensor, binary_sensor, and button."""
+    no_mitid = getattr(coordinator, "uses_mitid", True) is False
+    source = getattr(coordinator, "data_source", None)
+    manufacturer = (
+        source.strip()
+        if isinstance(source, str) and source.strip()
+        else ("Dansk Fjernvarme" if no_mitid else "KMD")
+    )
+    info: dict[str, Any] = {
+        "identifiers": {(DOMAIN, entry.entry_id)},
+        "name": entry.title or "KMD Easy Energy",
+        "manufacturer": manufacturer,
+    }
+    data = getattr(coordinator, "data", None)
+    if isinstance(data, Mapping):
+        portal_url = data.get("portal_url")
+        if isinstance(portal_url, str) and portal_url.startswith(("http://", "https://")):
+            info["configuration_url"] = portal_url
+        ver = data.get("integration_version")
+        if isinstance(ver, str) and ver.strip():
+            info["sw_version"] = ver.strip()
+    return DeviceInfo(**info)
 
 
 def sensors_for(coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> list[SensorEntity]:
@@ -95,6 +147,7 @@ def sensors_for(coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> li
         KMDLatestDayVolumeSensor,
         KMDLatestDayExpectedVolumeSensor,
         KMDReturnTempSensor,
+        KMDAnnualReturnTempSensor,
         KMDForwardTempSensor,
         KMDExpectedReturnTempSensor,
         KMDCoolingSensor,
@@ -108,16 +161,20 @@ def sensors_for(coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> li
         KMDYearCostSensor,
         KMDMotivationStatusSensor,
         KMDMotivationAdjustmentSensor,
+        KMDMotivationBonusSensor,
         KMDKwhPerHddSensor,
         KMDNormalizedAnnualSensor,
         KMDForecastAnnualSensor,
+        KMDHeatLossSlopeSensor,
+        KMDMarginalColdCostSensor,
+        KMDSummerBaseloadSensor,
         KMDBenchmarkSensor,
         KMDLastSyncSensor,
     ]
     return [
         cls(coordinator, entry)
         for cls in classes
-        if SENSOR_CAPABILITY.get(cls.__name__) in (None, *caps)
+        if _cap_satisfied(SENSOR_CAPABILITY.get(cls.__name__), caps)
     ]
 
 
@@ -186,17 +243,43 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "verdo_hours",
             "cost_estimate",
             "monthly_dkk",
+            "sync_message",
+            "mitid_username_masked",
+            "notify_service",
+            "capabilities",
+            "backend_capabilities",
+            "benchmark",
+            "portal_url",
+            "location",
+            "utility",
+            "data_source",
+            "login_expires_at",
+            "days_since_sync",
+            "entry_id",
+            "sync_reminder_message",
+            "sync_reminder_short",
+            "last_sync",
+            "updated",
+            "source_note",
+            "kwh_per_hdd",
+            "normal_hdd_year",
+            "elapsed_hdd_estimate",
+            "remaining_hdd_estimate",
+            "normalized_annual_kwh",
+            "forecast_annual_kwh",
+            "ytd_kwh",
+            "as_of_date",
+            "forecast_annual_dkk",
+            "dhw_baseload_kwh_day",
+            "est_annual_bonus_penalty_kr",
+            "margin_to_threshold_c",
         }
     )
 
     def __init__(self, coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
         self._entry = entry
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, entry.entry_id)},
-            "name": entry.title or "KMD Easy Energy",
-            "manufacturer": "KMD",
-        }
+        self._attr_device_info = device_info_for(coordinator, entry)
 
 
 _OUTDOOR_ATTR_KEYS = (
@@ -232,6 +315,124 @@ def _sum_complete(series: list[dict[str, Any]] | None) -> float | None:
     return round(sum(vals), 2) if vals else None
 
 
+def _annual_pos_temp(mapping: Any, yr: int) -> float | None:
+    """Return positive temperature/cooling for ``yr``, falling back to ``yr - 1`` on Jan 1–2 lag."""
+    if not isinstance(mapping, Mapping):
+        return None
+    for candidate in (str(yr), str(yr - 1)):
+        val = mapping.get(candidate)
+        if _is_sensor_num(val) and float(val) > 0:
+            return round(float(val), 1)
+    return None
+
+
+def effective_motivation_info(data: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return unified motivation status/adjustment/margin/bonus across return-temp and ΔT cooling."""
+    d = data if isinstance(data, Mapping) else {}
+    tariff = d.get("tariff") if isinstance(d.get("tariff"), Mapping) else {}
+    est = d.get("cost_estimate") if isinstance(d.get("cost_estimate"), Mapping) else {}
+    cool = d.get("cooling") if isinstance(d.get("cooling"), Mapping) else {}
+
+    mode = tariff.get("motivation_mode")
+    if mode is None and cool.get("penalty_type") == "cooling" and (
+        tariff.get("cooling_min_temp")
+        or tariff.get("cooling_bonus_temp")
+        or tariff.get("cooling_tiers")
+        or cool.get("low_limit")
+    ):
+        mode = "cooling"
+
+    if mode == "cooling":
+        yr = copenhagen_today().year
+        cool_ann = cool.get("annual") if isinstance(cool.get("annual"), Mapping) else {}
+        ann_cool = _annual_pos_temp(cool_ann, yr)
+        latest_cool = (
+            round(float(cool["latest"]), 1)
+            if _is_sensor_num(cool.get("latest")) and float(cool["latest"]) > 0
+            else None
+        )
+        ref_cool = ann_cool if ann_cool is not None else latest_cool
+        min_c = tariff.get("cooling_min_temp") or cool.get("low_limit")
+        bonus_c = tariff.get("cooling_bonus_temp") or cool.get("high_limit")
+        tiers = tariff.get("cooling_tiers")
+        allow_bonus = bool(tariff.get("motivation_bonus", False))
+        base_price = tariff.get("price_dkk_per_kwh") or d.get("energy_price_dkk_per_kwh")
+        max_pct = tariff.get("motivation_max_pct")
+        max_adj = (
+            float(base_price) * float(max_pct) / 100.0
+            if (_is_sensor_num(base_price) and _is_sensor_num(max_pct) and float(max_pct) > 0)
+            else None
+        )
+        status = cooling_motivation_status(
+            ref_cool,
+            bonus_min_c=bonus_c,
+            penalty_max_c=min_c,
+            tiers=tiers,
+            allow_bonus=allow_bonus,
+        )
+        adj = cooling_motivation_dkk_per_kwh(
+            ref_cool,
+            bonus_min_c=bonus_c,
+            penalty_max_c=min_c,
+            rate=tariff.get("motivation_dkk_per_kwh_per_k"),
+            max_dkk_per_kwh=max_adj,
+            allow_bonus=allow_bonus,
+            bonus_rate=tariff.get("motivation_bonus_dkk_per_kwh_per_k"),
+            penalty_rate=tariff.get("motivation_penalty_dkk_per_kwh_per_k"),
+            tiers=tiers,
+            base_price=base_price,
+        )
+        margin = motivation_margin_c(
+            mode="cooling",
+            cooling_c=ref_cool,
+            cooling_min_c=min_c,
+            cooling_tiers=tiers,
+        )
+        fc_kwh = est.get("forecast_annual_kwh") or ((d.get("degree_day") or {}).get("forecast_annual_kwh"))
+        est_kr = est.get("est_annual_bonus_penalty_kr")
+        if est_kr is None and adj is not None and _is_sensor_num(fc_kwh) and float(fc_kwh) > 0:
+            est_kr = int(round(float(fc_kwh) * float(adj)))
+        return {
+            "mode": "cooling",
+            "status": status,
+            "adjustment_dkk_per_kwh": adj,
+            "margin_to_threshold_c": margin,
+            "est_annual_bonus_penalty_kr": est_kr,
+            "cooling_min_temp": min_c,
+            "cooling_bonus_temp": bonus_c,
+            "ref_temp": ref_cool,
+            "basis": "annual" if ann_cool is not None else ("current" if latest_cool is not None else None),
+        }
+
+    status = d.get("motivation_status")
+    adj = d.get("motivation_dkk_per_kwh")
+    if adj is None and _is_sensor_num(est.get("adjustment_dkk_per_kwh")) and status is not None:
+        adj = est.get("adjustment_dkk_per_kwh")
+    ref_rt = d.get("motivation_return_temp")
+    if ref_rt is None:
+        ref_rt = est.get("annual_return_temp") if est.get("annual_return_temp") is not None else est.get("current_return_temp")
+    pen_temp = tariff.get("penalty_temp", d.get("penalty_temp"))
+    margin = est.get("margin_to_threshold_c")
+    if margin is None:
+        margin = motivation_margin_c(mode="return_temp", return_temp=ref_rt, penalty_temp=pen_temp)
+    est_kr = est.get("est_annual_bonus_penalty_kr")
+    if est_kr is None and adj is not None:
+        fc_kwh = est.get("forecast_annual_kwh") or ((d.get("degree_day") or {}).get("forecast_annual_kwh"))
+        if _is_sensor_num(fc_kwh) and float(fc_kwh) > 0:
+            est_kr = int(round(float(fc_kwh) * float(adj)))
+    return {
+        "mode": mode or ("return_temp" if (status is not None or pen_temp) else None),
+        "status": status,
+        "adjustment_dkk_per_kwh": adj,
+        "margin_to_threshold_c": margin,
+        "est_annual_bonus_penalty_kr": est_kr,
+        "cooling_min_temp": None,
+        "cooling_bonus_temp": None,
+        "ref_temp": ref_rt,
+        "basis": d.get("motivation_return_temp_basis") or est.get("return_temp_basis"),
+    }
+
+
 class KMDOverviewSensor(KMDBaseSensor):
     """Full dashboard sensor exposing annual/monthly/daily/hourly/weather/insights/billing."""
 
@@ -239,6 +440,7 @@ class KMDOverviewSensor(KMDBaseSensor):
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 0
 
     @property
     def unique_id(self) -> str:
@@ -247,16 +449,24 @@ class KMDOverviewSensor(KMDBaseSensor):
     @property
     def native_value(self) -> float | None:
         data = self.coordinator.data or {}
-        yr_s = str(dt_util.now().year)
+        yr_s = str(copenhagen_today().year)
         annual = data.get("annual") or {}
         if yr_s in annual:
             return annual[yr_s]
-        daily = data.get("daily") or {}
-        return daily.get("total")
+        return None
+
+    @property
+    def last_reset(self) -> datetime | None:
+        yr = copenhagen_today().year
+        annual = (self.coordinator.data or {}).get("annual") or {}
+        if str(yr) not in annual or annual[str(yr)] is None:
+            return None
+        return datetime(yr, 1, 1, 0, 0, 0, tzinfo=DK_TZ)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         data = self.coordinator.data or {}
+        motiv = effective_motivation_info(data)
         return {
             "updated": data.get("updated"),
             "utility": data.get("utility"),
@@ -265,14 +475,16 @@ class KMDOverviewSensor(KMDBaseSensor):
             "portal_url": data.get("portal_url"),
             "location": data.get("location"),
             "initial_setup_complete": bool(data.get("initial_setup_complete", True)),
-            "bonus_temp": data.get("bonus_temp", 30.0),
-            "penalty_temp": data.get("penalty_temp", 40.0),
+            "bonus_temp": data.get("bonus_temp"),
+            "penalty_temp": data.get("penalty_temp"),
             "expected_return_temp": data.get("expected_return_temp"),
             "expected_return_auto": bool(data.get("expected_return_auto", False)),
             "forward_temp": data.get("forward_temp"),
             "forward_temp_source": data.get("forward_temp_source"),
             "energy_price_dkk_per_kwh": data.get("energy_price_dkk_per_kwh"),
             "tariff": data.get("tariff") or {},
+            "est_annual_bonus_penalty_kr": motiv["est_annual_bonus_penalty_kr"],
+            "margin_to_threshold_c": motiv["margin_to_threshold_c"],
             "has_mitid_username": bool(data.get("has_mitid_username", False)),
             "mitid_username_masked": data.get("mitid_username_masked", ""),
             "notify_service": data.get("notify_service", ""),
@@ -318,6 +530,7 @@ class KMDEnergySensor(KMDBaseSensor):
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_suggested_display_precision = 1
 
     @property
     def unique_id(self) -> str:
@@ -327,9 +540,9 @@ class KMDEnergySensor(KMDBaseSensor):
     def native_value(self) -> float | None:
         data = self.coordinator.data or {}
         daily = data.get("daily") or {}
-        if daily.get("total") is not None:
+        if "total" in daily:
             return daily["total"]
-        return _sum_complete(data.get("hourly_kwh"))
+        return None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -361,6 +574,7 @@ class KMDVolumeSensor(KMDBaseSensor):
     _attr_native_unit_of_measurement = UnitOfVolume.CUBIC_METERS
     _attr_device_class = SensorDeviceClass.WATER
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_suggested_display_precision = 2
 
     @property
     def unique_id(self) -> str:
@@ -400,10 +614,9 @@ class KMDReturnTempSensor(KMDBaseSensor):
         if isinstance(latest, (int, float)) and not isinstance(latest, bool) and latest > 0:
             return round(float(latest), 1)
         rt_ann = (data.get("return_temp") or {}).get("annual") or {}
-        yr_s = str(dt_util.now().year)
-        ann_val = rt_ann.get(yr_s)
-        if isinstance(ann_val, (int, float)) and not isinstance(ann_val, bool) and ann_val > 0:
-            return round(float(ann_val), 1)
+        ann_val = _annual_pos_temp(rt_ann, copenhagen_today().year)
+        if ann_val is not None:
+            return ann_val
         if data.get("has_direct_temp"):
             series = data.get("hourly_temp") or []
             complete = [p for p in series if p.get("IsComplete") and p.get("Value") is not None]
@@ -428,12 +641,52 @@ class KMDReturnTempSensor(KMDBaseSensor):
         return attrs
 
 
+class KMDAnnualReturnTempSensor(KMDBaseSensor):
+    """Opt-in annual weighted return temperature in °C (year-end billing figure)."""
+
+    _attr_translation_key = "annual_return_temperature"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_entity_registry_enabled_default = False
+    _attr_icon = "mdi:thermometer-auto"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_annual_return_temp"
+
+    @property
+    def native_value(self) -> float | None:
+        data = self.coordinator.data or {}
+        rt_ann = (data.get("return_temp") or {}).get("annual") or {}
+        ann_val = _annual_pos_temp(rt_ann, copenhagen_today().year)
+        if ann_val is not None:
+            return ann_val
+        est_ann = (data.get("cost_estimate") or {}).get("annual_return_temp")
+        if _is_sensor_num(est_ann) and float(est_ann) > 0:
+            return round(float(est_ann), 1)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        rt = data.get("return_temp") or {}
+        tariff = data.get("tariff") or {}
+        return {
+            "annual": rt.get("annual") or {},
+            "temp_weighting": tariff.get("temp_weighting"),
+        }
+
+
 class KMDCoolingSensor(KMDBaseSensor):
     """Cooling (ΔT) in °C for portals reporting ΔT or forward − return temperature."""
 
     _attr_translation_key = "cooling"
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_device_class = getattr(
+        SensorDeviceClass, "TEMPERATURE_DELTA", SensorDeviceClass.TEMPERATURE
+    )
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
 
@@ -447,12 +700,7 @@ class KMDCoolingSensor(KMDBaseSensor):
         latest = cool.get("latest")
         if isinstance(latest, (int, float)) and not isinstance(latest, bool) and latest > 0:
             return round(float(latest), 1)
-        ann = cool.get("annual") or {}
-        yr_s = str(dt_util.now().year)
-        val = ann.get(yr_s)
-        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
-            return round(float(val), 1)
-        return None
+        return _annual_pos_temp(cool.get("annual"), copenhagen_today().year)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -492,11 +740,7 @@ class KMDForwardTempSensor(KMDBaseSensor):
         if _is_sensor_num(latest) and float(latest) > 0:
             return round(float(latest), 1)
         rt_fwd_ann = (data.get("return_temp") or {}).get("forward_annual") or {}
-        yr_s = str(dt_util.now().year)
-        val = rt_fwd_ann.get(yr_s)
-        if _is_sensor_num(val) and float(val) > 0:
-            return round(float(val), 1)
-        return None
+        return _annual_pos_temp(rt_fwd_ann, copenhagen_today().year)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -535,11 +779,7 @@ class KMDExpectedReturnTempSensor(KMDBaseSensor):
             if _is_sensor_num(exp_t) and float(exp_t) > 0:
                 return round(float(exp_t), 1)
         rt_exp_ann = (data.get("return_temp") or {}).get("expected_annual") or {}
-        yr_s = str(dt_util.now().year)
-        val = rt_exp_ann.get(yr_s)
-        if _is_sensor_num(val) and float(val) > 0:
-            return round(float(val), 1)
-        return None
+        return _annual_pos_temp(rt_exp_ann, copenhagen_today().year)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -719,6 +959,7 @@ class KMDBalanceSensor(KMDBaseSensor):
     _attr_native_unit_of_measurement = "DKK"
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = None
+    _attr_suggested_display_precision = 0
 
     @property
     def unique_id(self) -> str:
@@ -784,6 +1025,7 @@ class KMDHDDSensor(KMDBaseSensor):
     _attr_translation_key = "heating_degree_days"
     _attr_native_unit_of_measurement = "°C·d"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
 
     @property
     def unique_id(self) -> str:
@@ -866,7 +1108,7 @@ class KMDEffectivePriceSensor(KMDBaseSensor):
 
 
 class KMDLatestDayCostSensor(KMDBaseSensor):
-    """Estimated variable heating cost for the latest complete day (excl. fixed fees)."""
+    """Estimated heating cost for the latest complete day (variable + prorated fixed fees when configured)."""
 
     _attr_translation_key = "latest_day_cost"
     _attr_native_unit_of_measurement = "DKK"
@@ -901,7 +1143,7 @@ class KMDLatestDayCostSensor(KMDBaseSensor):
 
 
 class KMDMonthCostSensor(KMDBaseSensor):
-    """Estimated variable heating cost for the current month (excl. fixed fees)."""
+    """Estimated heating cost for the current month (variable + prorated fixed fees when configured)."""
 
     _attr_translation_key = "month_cost"
     _attr_native_unit_of_measurement = "DKK"
@@ -935,7 +1177,7 @@ class KMDMonthCostSensor(KMDBaseSensor):
 
 
 class KMDYearCostSensor(KMDBaseSensor):
-    """Estimated variable heating cost year-to-date (excl. fixed fees)."""
+    """Estimated heating cost year-to-date (variable + prorated fixed fees when configured)."""
 
     _attr_translation_key = "year_cost"
     _attr_native_unit_of_measurement = "DKK"
@@ -995,23 +1237,29 @@ class KMDMotivationStatusSensor(KMDBaseSensor):
 
     @property
     def native_value(self) -> str | None:
-        return (self.coordinator.data or {}).get("motivation_status")
+        return effective_motivation_info(self.coordinator.data)["status"]
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         data = self.coordinator.data or {}
         tariff = data.get("tariff") or {}
+        motiv = effective_motivation_info(data)
         return {
+            "motivation_mode": motiv["mode"],
             "bonus_temp": tariff.get("bonus_temp", data.get("bonus_temp")),
             "penalty_temp": tariff.get("penalty_temp", data.get("penalty_temp")),
+            "cooling_min_temp": motiv["cooling_min_temp"],
+            "cooling_bonus_temp": motiv["cooling_bonus_temp"],
             "motivation_bonus": tariff.get("motivation_bonus", True),
             "motivation_bonus_dkk_per_kwh_per_k": tariff.get("motivation_bonus_dkk_per_kwh_per_k"),
             "motivation_penalty_dkk_per_kwh_per_k": tariff.get("motivation_penalty_dkk_per_kwh_per_k"),
             "expected_return_temp": data.get("expected_return_temp"),
             "forward_temp": data.get("forward_temp"),
             "annual_return_temp": data.get("motivation_return_temp"),
-            "return_temp_basis": data.get("motivation_return_temp_basis"),
-            "adjustment_dkk_per_kwh": data.get("motivation_dkk_per_kwh"),
+            "return_temp_basis": motiv["basis"],
+            "adjustment_dkk_per_kwh": motiv["adjustment_dkk_per_kwh"],
+            "margin_to_threshold_c": motiv["margin_to_threshold_c"],
+            "est_annual_bonus_penalty_kr": motiv["est_annual_bonus_penalty_kr"],
         }
 
 
@@ -1029,12 +1277,48 @@ class KMDMotivationAdjustmentSensor(KMDBaseSensor):
 
     @property
     def native_value(self) -> float | None:
-        value = (self.coordinator.data or {}).get("motivation_dkk_per_kwh")
+        value = effective_motivation_info(self.coordinator.data)["adjustment_dkk_per_kwh"]
         return float(value) if value is not None else None
 
 
+class KMDMotivationBonusSensor(KMDBaseSensor):
+    """Estimated annual motivation bonus/penalty in DKK (negative = bonus, positive = penalty)."""
+
+    _attr_translation_key = "motivation_annual_bonus_penalty"
+    _attr_native_unit_of_measurement = "DKK"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = None
+    _attr_suggested_display_precision = 0
+    _attr_icon = "mdi:cash-check"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_motivation_annual_bonus_penalty"
+
+    @property
+    def native_value(self) -> float | None:
+        val = effective_motivation_info(self.coordinator.data)["est_annual_bonus_penalty_kr"]
+        return float(val) if _is_sensor_num(val) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        est = data.get("cost_estimate") or {}
+        motiv = effective_motivation_info(data)
+        return {
+            "motivation_status": motiv["status"],
+            "motivation_mode": motiv["mode"],
+            "margin_to_threshold_c": motiv["margin_to_threshold_c"],
+            "adjustment_dkk_per_kwh": motiv["adjustment_dkk_per_kwh"],
+            "adjustment_pct": est.get("adjustment_pct"),
+            "forecast_annual_kwh": est.get("forecast_annual_kwh")
+            or ((data.get("degree_day") or {}).get("forecast_annual_kwh")),
+            "return_temp_basis": motiv["basis"],
+        }
+
+
 class KMDKwhPerHddSensor(KMDBaseSensor):
-    """Recent kWh per heating degree day (HDD17)."""
+    """Recent space-heating kWh per heating degree day (HDD17)."""
 
     _attr_translation_key = "kwh_per_hdd"
     _attr_native_unit_of_measurement = "kWh/HDD"
@@ -1052,12 +1336,12 @@ class KMDKwhPerHddSensor(KMDBaseSensor):
 
 
 class KMDNormalizedAnnualSensor(KMDBaseSensor):
-    """Degree-day-normalised annual consumption (kWh/HDD × normal-year HDD)."""
+    """Degree-day-normalised annual consumption estimate (measurement, not a meter total)."""
 
     _attr_translation_key = "normalized_annual_energy"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-    _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.TOTAL
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 0
 
     @property
@@ -1075,12 +1359,12 @@ class KMDNormalizedAnnualSensor(KMDBaseSensor):
 
 
 class KMDForecastAnnualSensor(KMDBaseSensor):
-    """Year forecast: year-to-date kWh plus remaining normal-year HDD × kWh/HDD."""
+    """Year forecast estimate: YTD kWh plus remaining normal-year HDD × kWh/HDD + DHW."""
 
     _attr_translation_key = "forecast_annual_energy"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-    _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.TOTAL
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 0
 
     @property
@@ -1096,6 +1380,134 @@ class KMDForecastAnnualSensor(KMDBaseSensor):
     def extra_state_attributes(self) -> dict[str, Any]:
         dd = dict((self.coordinator.data or {}).get("degree_day") or {})
         return dd
+
+
+class KMDHeatLossSlopeSensor(KMDBaseSensor):
+    """Opt-in Energisignatur: house heat-loss coefficient in W/K."""
+
+    _attr_translation_key = "heat_loss_slope"
+    _attr_native_unit_of_measurement = "W/K"
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+    _attr_entity_registry_enabled_default = False
+    _attr_icon = "mdi:home-thermometer-outline"
+
+    def _corr(self) -> Mapping[str, Any]:
+        ins = (self.coordinator.data or {}).get("insights") or {}
+        corr = ins.get("daily_temp_corr")
+        return corr if isinstance(corr, Mapping) else {}
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_heat_loss_slope"
+
+    @property
+    def native_value(self) -> float | None:
+        corr = self._corr()
+        if not corr.get("reliable"):
+            return None
+        w_per_k = corr.get("heat_loss_w_per_k")
+        if _is_sensor_num(w_per_k) and float(w_per_k) > 0:
+            return round(float(w_per_k), 1)
+        slope = corr.get("slope_kwh_per_c")
+        if _is_sensor_num(slope) and float(slope) > 0:
+            return round(float(slope) * 1000.0 / 24.0, 1)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        corr = self._corr()
+        return {
+            "slope_kwh_per_c": corr.get("slope_kwh_per_c"),
+            "r2_pct": corr.get("r2_pct"),
+            "days": corr.get("days"),
+            "heating_days": corr.get("heating_days"),
+            "intercept_at_0c": corr.get("intercept_at_0c"),
+            "reliable": corr.get("reliable"),
+        }
+
+
+class KMDMarginalColdCostSensor(KMDBaseSensor):
+    """Opt-in Energisignatur: marginal heating cost per °C colder outdoor temp (DKK/°C/day)."""
+
+    _attr_translation_key = "marginal_cold_cost"
+    _attr_native_unit_of_measurement = "DKK/°C/d"
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_entity_registry_enabled_default = False
+    _attr_icon = "mdi:thermometer-minus"
+
+    def _corr(self) -> Mapping[str, Any]:
+        ins = (self.coordinator.data or {}).get("insights") or {}
+        corr = ins.get("daily_temp_corr")
+        return corr if isinstance(corr, Mapping) else {}
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_marginal_cold_cost"
+
+    @property
+    def native_value(self) -> float | None:
+        corr = self._corr()
+        if not corr.get("reliable"):
+            return None
+        val = corr.get("dkk_per_deg_c")
+        if _is_sensor_num(val) and float(val) > 0:
+            return round(float(val), 2)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        corr = self._corr()
+        return {
+            "slope_kwh_per_c": corr.get("slope_kwh_per_c"),
+            "r2_pct": corr.get("r2_pct"),
+            "days": corr.get("days"),
+            "reliable": corr.get("reliable"),
+        }
+
+
+class KMDSummerBaseloadSensor(KMDBaseSensor):
+    """Opt-in Energisignatur: estimated summer domestic hot-water (DHW) baseload (kWh/day)."""
+
+    _attr_translation_key = "summer_dhw_baseload"
+    _attr_native_unit_of_measurement = "kWh/d"
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_entity_registry_enabled_default = False
+    _attr_icon = "mdi:water-boiler"
+
+    def _corr(self) -> Mapping[str, Any]:
+        ins = (self.coordinator.data or {}).get("insights") or {}
+        corr = ins.get("daily_temp_corr")
+        return corr if isinstance(corr, Mapping) else {}
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_summer_dhw_baseload"
+
+    @property
+    def native_value(self) -> float | None:
+        corr = self._corr()
+        val = corr.get("warm_baseload_kwh_day")
+        if _is_sensor_num(val) and float(val) >= 0:
+            return round(float(val), 1)
+        dd_base = ((self.coordinator.data or {}).get("degree_day") or {}).get("dhw_baseload_kwh_day")
+        if _is_sensor_num(dd_base) and float(dd_base) >= 0:
+            return round(float(dd_base), 1)
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        corr = self._corr()
+        return {
+            "days": corr.get("days"),
+            "heating_days": corr.get("heating_days"),
+            "reliable": corr.get("reliable"),
+        }
 
 
 class KMDBenchmarkSensor(KMDBaseSensor):
@@ -1114,7 +1526,10 @@ class KMDBenchmarkSensor(KMDBaseSensor):
         return f"{self._entry.entry_id}_benchmark_normtal"
 
     @property
-    def native_unit_of_measurement(self) -> str:
+    def native_unit_of_measurement(self) -> str | None:
+        bm = (self.coordinator.data or {}).get("benchmark") or {}
+        if not bm:
+            return None
         return "m³/m²" if self._is_m3() else "kWh/m²"
 
     @property
@@ -1147,10 +1562,11 @@ class KMDBenchmarkSensor(KMDBaseSensor):
 
 
 class KMDLastSyncSensor(KMDBaseSensor):
-    """Timestamp of the last successful MitID sync ("Sidst synkroniseret")."""
+    """Timestamp of the last successful sync ("Sidst synkroniseret")."""
 
     _attr_translation_key = "last_sync"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:cloud-check-outline"
 
     @property

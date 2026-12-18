@@ -396,3 +396,84 @@ def test_estimate_variable_costs_m3_volume_and_midyear_tariffs() -> None:
     # Forecast scales m³/kWh ratio (120 / 3000 = 0.04 m³/kWh -> 480 m³ * 6.48 = 3110.4 kr)
     assert est["forecast_annual_variable_dkk"] == int(round(12000.0 * 0.3375 + 480.0 * 6.48))
     assert est["forecast_annual_dkk"] == int(round(12000.0 * 0.3375 + 480.0 * 6.48 + 5000.0))
+
+
+def test_first_of_month_and_jan1_rollover_never_copies_previous_month_cost() -> None:
+    # Jan 1, 2027: monthly_cur_year is empty, daily still holds Dec 2026 (2200 kWh).
+    est = estimate_variable_costs(
+        price_dkk_per_kwh=0.7175,
+        bonus_temp=30.0,
+        penalty_temp=40.0,
+        motivation_rate=0.01,
+        current_return_temp=35.0,
+        daily={
+            "month": "December 2026",
+            "latest_date": "2026-12-31",
+            "latest_complete": True,
+            "total": 2200.0,
+            "days": {"31": 70.0},
+        },
+        monthly_cur_year={},
+        return_temp_monthly={},
+        today=date(2027, 1, 1),
+    )
+    # Must NOT copy Dec 2026's 2200 kWh as Jan 2027's month cost!
+    assert est["current_month_dkk"] is None
+    assert est["current_month_kwh"] is None
+    assert est["ytd_dkk"] is None
+
+
+def test_est_annual_bonus_penalty_margin_and_cooling_mode() -> None:
+    # Return-temp bonus: 28 °C vs bonus_temp=30, penalty_temp=40, rate=0.01 -> -0.02 DKK/kWh * 10000 = -200 kr
+    est_rt = estimate_variable_costs(
+        price_dkk_per_kwh=0.668,
+        bonus_temp=30.0,
+        penalty_temp=40.0,
+        motivation_rate=0.01,
+        current_return_temp=28.0,
+        daily={"days": {"10": 40.0}, "latest_complete": True, "month": "Nov", "latest_date": "2026-11-10"},
+        monthly_cur_year={"Nov": 400.0},
+        return_temp_monthly={"Nov": 28.0},
+        today=date(2026, 11, 11),
+        forecast_annual_kwh=10000.0,
+    )
+    assert est_rt["est_annual_bonus_penalty_kr"] == -200
+    assert est_rt["margin_to_threshold_c"] == 12.0  # 40.0 - 28.0
+
+    # ΔT cooling penalty: 22 °C < 25 °C min -> +0.03 DKK/kWh * 10000 = +300 kr, margin = -3.0 °C
+    est_cool = estimate_variable_costs(
+        price_dkk_per_kwh=0.60,
+        bonus_temp=None,
+        penalty_temp=None,
+        motivation_rate=0.01,
+        current_return_temp=None,
+        daily={"days": {"10": 40.0}, "latest_complete": True, "month": "Nov", "latest_date": "2026-11-10"},
+        monthly_cur_year={"Nov": 400.0},
+        return_temp_monthly={},
+        today=date(2026, 11, 11),
+        forecast_annual_kwh=10000.0,
+        motivation_mode="cooling",
+        annual_cooling_c=22.0,
+        cooling_min_temp=25.0,
+        allow_bonus=False,
+    )
+    assert est_cool["est_annual_bonus_penalty_kr"] == 300
+    assert est_cool["margin_to_threshold_c"] == -3.0
+    assert est_cool["effective_price_dkk_per_kwh"] == 0.63
+
+    # Fixed kr/kWh/K rate with scale_motivation_with_base=False does NOT scale across mid-year base price change
+    est_fixed_rate = estimate_variable_costs(
+        price_dkk_per_kwh=1.0,
+        bonus_temp=30.0,
+        penalty_temp=40.0,
+        motivation_rate=0.01,
+        current_return_temp=42.0,
+        daily={"days": {"10": 10.0}, "latest_complete": True, "month": "Nov", "latest_date": "2026-11-10"},
+        monthly_cur_year={"Jan": 100.0, "Nov": 100.0},
+        return_temp_monthly={"Jan": 42.0, "Nov": 42.0},
+        monthly_base_prices={"Jan": 0.50, "Nov": 1.0},
+        today=date(2026, 11, 11),
+        scale_motivation_with_base=False,
+    )
+    # Jan: 100 * (0.50 + 2 * 0.01) = 52 kr (NOT 51 kr)
+    assert est_fixed_rate["monthly_dkk"]["Jan"] == 52

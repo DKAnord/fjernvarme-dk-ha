@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -31,7 +32,7 @@ from .const import (
     CONF_PRICE_DKK_PER_M3,
     CONF_UTILITY_ID,
 )
-from .insights import DEFAULT_NORMAL_HDD_YEAR, copenhagen_today
+from .insights import DEFAULT_NORMAL_HDD_YEAR, MONTH_LABELS_DA, copenhagen_today
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,8 +47,8 @@ class ResolvedTariff:
     price_dkk_per_kwh: float | None
     price_dkk_per_m3: float | None
     motivation_dkk_per_kwh_per_k: float | None
-    bonus_temp: float
-    penalty_temp: float
+    bonus_temp: float | None
+    penalty_temp: float | None
     normal_hdd_year: float
     tariff_year: int
     source: str | None
@@ -73,6 +74,73 @@ class ResolvedTariff:
     aconto_dkk_per_year: float | None = None
     fixed_fees_complete: bool = False
     temp_weighting: str = "volume"
+    motivation_mode: str | None = None
+    cooling_min_temp: float | None = None
+    cooling_bonus_temp: float | None = None
+    cooling_tiers: list[dict[str, float]] | None = None
+    neutral_band_above_k: float = 0.0
+    neutral_band_below_k: float = 0.0
+    monthly_prices_dkk_per_kwh: dict[str, float] | None = None
+
+
+_MONTH_KEY_ALIASES: dict[str, str] = {
+    **{str(i): MONTH_LABELS_DA[i - 1] for i in range(1, 13)},
+    **{f"{i:02d}": MONTH_LABELS_DA[i - 1] for i in range(1, 13)},
+    **{lbl.lower(): lbl for lbl in MONTH_LABELS_DA},
+    "may": "Maj",
+    "oct": "Okt",
+}
+
+
+def _parse_monthly_prices(raw: Any) -> dict[str, float] | None:
+    """Parse optional seasonal/monthly-differentiated base prices (DKK/kWh)."""
+    out: dict[str, float] = {}
+    if isinstance(raw, Mapping):
+        for k, v in raw.items():
+            label = _MONTH_KEY_ALIASES.get(str(k).strip().lower())
+            if not label:
+                continue
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                fv = float(v)
+                if math.isfinite(fv) and fv > 0:
+                    out[label] = round(fv, 6)
+    elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)) and len(raw) == 12:
+        for idx, v in enumerate(raw):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                fv = float(v)
+                if math.isfinite(fv) and fv > 0:
+                    out[MONTH_LABELS_DA[idx]] = round(fv, 6)
+    return out or None
+
+
+def _parse_cooling_tiers(raw: Any) -> list[dict[str, float]] | None:
+    """Parse tiered ΔT cooling penalty brackets (sorted ascending by ``below_c``)."""
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return None
+    tiers: list[dict[str, float]] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        raw_below = item.get("below_c")
+        if not isinstance(raw_below, (int, float)) or isinstance(raw_below, bool):
+            continue
+        below_c = float(raw_below)
+        if not math.isfinite(below_c) or below_c <= 0:
+            continue
+        tier: dict[str, float] = {"below_c": round(below_c, 2)}
+        raw_dkk = item.get("dkk_per_kwh")
+        raw_pct = item.get("pct")
+        if isinstance(raw_dkk, (int, float)) and not isinstance(raw_dkk, bool) and math.isfinite(float(raw_dkk)) and float(raw_dkk) >= 0:
+            tier["dkk_per_kwh"] = round(float(raw_dkk), 6)
+        elif isinstance(raw_pct, (int, float)) and not isinstance(raw_pct, bool) and math.isfinite(float(raw_pct)) and float(raw_pct) >= 0:
+            tier["pct"] = round(float(raw_pct), 4)
+        else:
+            continue
+        tiers.append(tier)
+    if not tiers:
+        return None
+    tiers.sort(key=lambda t: t["below_c"])
+    return tiers
 
 
 def _parse_forward_curve(raw: Any) -> list[list[float]] | None:
@@ -272,6 +340,15 @@ def published_tariff(
                 active,
                 key=lambda t: (_tariff_effective_date(t), int(t.get("year") or 0)),
             )
+        # Never jump forward to a future same-year effective_from when on_date precedes it;
+        # fall back to earlier years only (or None if all tariffs are in the future).
+        prior = [t for t in tariffs if int(t.get("year") or 0) < on_date.year]
+        if prior:
+            return max(
+                prior,
+                key=lambda t: (_tariff_effective_date(t), int(t.get("year") or 0)),
+            )
+        return None
     exact = next((t for t in tariffs if int(t.get("year") or 0) == year), None)
     if exact:
         return exact
@@ -331,8 +408,18 @@ def resolve_tariff(
                 value = float(published[key])
             except (TypeError, ValueError):
                 return None
-            return value if value > 0 else None
+            return value if (math.isfinite(value) and value > 0) else None
         return None
+
+    def _published_nonneg(key: str) -> float:
+        if published and published.get(key) is not None:
+            try:
+                value = float(published[key])
+            except (TypeError, ValueError):
+                return 0.0
+            if math.isfinite(value) and value >= 0:
+                return value
+        return 0.0
 
     def _pick(option_key: str, published_key: str) -> float | None:
         option = _opt_float(entry, option_key, None)
@@ -371,36 +458,19 @@ def resolve_tariff(
     else:
         exp_rt = None
 
-    published_bonus = bool((published or {}).get("motivation_bonus", True))
-    if opt_bonus is not None and opt_bonus > 0:
-        motivation_bonus = True
-        bonus = opt_bonus
-    elif not published_bonus:
-        motivation_bonus = False
-        bonus = 0.0
-    else:
-        motivation_bonus = True
-        if exp_rt is not None:
-            bonus = exp_rt
-        elif published and published.get("bonus_temp") is not None:
-            bonus = float(published["bonus_temp"])
-        else:
-            bonus = 30.0
-
-    if opt_penalty is not None and opt_penalty > 0:
-        penalty = opt_penalty
-    elif exp_rt is not None:
-        penalty = exp_rt
-    elif published and published.get("penalty_temp") is not None:
-        penalty = float(published["penalty_temp"])
-    else:
-        penalty = 40.0
-
     normal = _opt_float(entry, CONF_NORMAL_HDD_YEAR, None)
     if normal is None or normal <= 0:
         normal = float((published or {}).get("normal_hdd_year") or DEFAULT_NORMAL_HDD_YEAR)
 
-    price = _pick(CONF_PRICE_DKK_PER_KWH, "price_dkk_per_kwh")
+    monthly_prices = _parse_monthly_prices((published or {}).get("monthly_prices_dkk_per_kwh"))
+    opt_price = _opt_float(entry, CONF_PRICE_DKK_PER_KWH, None)
+    if opt_price is not None and opt_price > 0:
+        price: float | None = opt_price
+    elif monthly_prices and MONTH_LABELS_DA[today.month - 1] in monthly_prices:
+        price = monthly_prices[MONTH_LABELS_DA[today.month - 1]]
+    else:
+        price = _published_pos("price_dkk_per_kwh")
+
     opt_motiv_pct = _opt_float(entry, CONF_MOTIVATION_PCT_PER_K, None)
     if opt_motiv_pct is not None and opt_motiv_pct <= 0:
         opt_motiv_pct = None
@@ -445,6 +515,79 @@ def resolve_tariff(
         if motivation_rate is None:
             motivation_rate = penalty_rate if penalty_rate is not None else bonus_rate
 
+    cooling_min_temp = _published_pos("cooling_min_temp") or _published_pos("cooling_low_limit")
+    cooling_bonus_temp = _published_pos("cooling_bonus_temp") or _published_pos("cooling_high_limit")
+    cooling_tiers = _parse_cooling_tiers((published or {}).get("cooling_tiers"))
+    raw_mode = str((published or {}).get("motivation_mode") or "").strip().lower()
+    neutral_above = _published_nonneg("neutral_band_above_k")
+    neutral_below = _published_nonneg("neutral_band_below_k")
+
+    has_published_cooling = bool(
+        raw_mode == "cooling"
+        or cooling_min_temp is not None
+        or cooling_bonus_temp is not None
+        or cooling_tiers
+    )
+    has_published_rt_thresholds = bool(
+        published
+        and (
+            published.get("bonus_temp") is not None
+            or published.get("penalty_temp") is not None
+        )
+    )
+    has_user_rt_opts = bool(
+        (opt_bonus is not None and opt_bonus > 0)
+        or (opt_penalty is not None and opt_penalty > 0)
+    )
+    has_any_motiv_rate = any(
+        r is not None and r > 0 for r in (motivation_rate, bonus_rate, penalty_rate)
+    )
+
+    published_bonus = bool((published or {}).get("motivation_bonus", True))
+    if has_published_cooling and not has_user_rt_opts and not has_published_rt_thresholds:
+        motivation_mode: str | None = "cooling"
+        motivation_bonus = published_bonus and (cooling_bonus_temp is not None)
+        bonus: float | None = None
+        penalty: float | None = None
+    elif (
+        has_user_rt_opts
+        or has_published_rt_thresholds
+        or exp_rt is not None
+        or has_any_motiv_rate
+        or has_user_motiv_override
+    ):
+        motivation_mode = "return_temp"
+        if opt_bonus is not None and opt_bonus > 0:
+            motivation_bonus = True
+            bonus = opt_bonus
+        elif not published_bonus:
+            motivation_bonus = False
+            bonus = 0.0
+        else:
+            motivation_bonus = True
+            if exp_rt is not None:
+                bonus = round(exp_rt - neutral_below, 1)
+            elif published and published.get("bonus_temp") is not None:
+                bonus = float(published["bonus_temp"])
+            else:
+                bonus = 30.0
+
+        if opt_penalty is not None and opt_penalty > 0:
+            penalty = opt_penalty
+        elif exp_rt is not None:
+            penalty = round(exp_rt + neutral_above, 1)
+        elif published and published.get("penalty_temp") is not None:
+            penalty = float(published["penalty_temp"])
+        else:
+            penalty = 40.0
+    else:
+        # Utility has no published or user-configured motivation tariff: never
+        # fabricate Kredsløb's 30/40 °C thresholds.
+        motivation_mode = None
+        motivation_bonus = False
+        bonus = None
+        penalty = None
+
     opt_fixed_m2 = _opt_float(entry, CONF_FIXED_FEE_DKK_PER_M2_YEAR, None)
     has_manual_fixed_m2 = opt_fixed_m2 is not None and opt_fixed_m2 > 0
     fixed_fee_per_m2 = (
@@ -467,10 +610,39 @@ def resolve_tariff(
         heated_area = None
         heated_area_source = None
 
+    opt_aconto = _opt_float(entry, CONF_ACONTO_DKK_PER_YEAR, None)
+    aconto_dkk_per_year = (
+        round(opt_aconto, 2) if (opt_aconto is not None and opt_aconto > 0) else None
+    )
+
     opt_flat_fixed = _opt_float(entry, CONF_FIXED_FEE_DKK_PER_YEAR, None)
     has_manual_flat_fixed = opt_flat_fixed is not None and opt_flat_fixed > 0
-    fixed_fee_year = opt_flat_fixed if has_manual_flat_fixed else None
     suggested_fixed_fee_year = _published_pos("fixed_fee_dkk_per_year")
+    has_missing_m2_area_pre = (
+        fixed_fee_per_m2 is not None and fixed_fee_per_m2 > 0 and heated_area is None
+    )
+    use_suggested_flat = (
+        not has_manual_flat_fixed
+        and suggested_fixed_fee_year is not None
+        and not has_missing_m2_area_pre
+        and (
+            (
+                opt_flat_fixed is not None
+                and (
+                    heated_area is not None
+                    or aconto_dkk_per_year is not None
+                    or fixed_fee_per_m2 is None
+                )
+            )
+            or (aconto_dkk_per_year is not None and fixed_fee_per_m2 is None)
+        )
+    )
+    if has_manual_flat_fixed:
+        fixed_fee_year: float | None = opt_flat_fixed
+    elif use_suggested_flat:
+        fixed_fee_year = suggested_fixed_fee_year
+    else:
+        fixed_fee_year = None
 
     has_any_manual_fixed = has_manual_fixed_m2 or has_manual_area or has_manual_flat_fixed
     portal_fixed_val = (
@@ -509,15 +681,14 @@ def resolve_tariff(
             and not has_missing_flat_fee
         )
         if annual_fixed_fee > 0.0:
-            fixed_fee_source = (
-                "portal" if (not has_any_manual_fixed and heated_area_source == "portal") else "manual"
-            )
+            if not has_any_manual_fixed and heated_area_source == "portal":
+                fixed_fee_source = "portal"
+            elif not has_any_manual_fixed and use_suggested_flat:
+                fixed_fee_source = "published"
+            else:
+                fixed_fee_source = "manual"
         else:
             fixed_fee_source = None
-    opt_aconto = _opt_float(entry, CONF_ACONTO_DKK_PER_YEAR, None)
-    aconto_dkk_per_year = (
-        round(opt_aconto, 2) if (opt_aconto is not None and opt_aconto > 0) else None
-    )
     raw_weight = str((published or {}).get("temp_weighting") or "volume").strip().lower()
     temp_weighting = "energy" if raw_weight == "energy" else "volume"
 
@@ -552,4 +723,11 @@ def resolve_tariff(
         aconto_dkk_per_year=aconto_dkk_per_year,
         fixed_fees_complete=fixed_fees_complete,
         temp_weighting=temp_weighting,
+        motivation_mode=motivation_mode,
+        cooling_min_temp=cooling_min_temp,
+        cooling_bonus_temp=cooling_bonus_temp,
+        cooling_tiers=cooling_tiers,
+        neutral_band_above_k=neutral_above,
+        neutral_band_below_k=neutral_below,
+        monthly_prices_dkk_per_kwh=monthly_prices,
     )

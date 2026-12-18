@@ -40,7 +40,38 @@ def test_abnormal_consumption_binary() -> None:
     assert sensor.extra_state_attributes["ratio"] if "ratio" in sensor.extra_state_attributes else True
     assert sensor.extra_state_attributes["actual_kwh"] == 30
     coord.data = {"abnormal_consumption": {"abnormal": False, "reason": "insufficient_history"}}
+    assert sensor.is_on is None
+    coord.data = {"abnormal_consumption": {"abnormal": False, "reason": "no_data"}}
+    assert sensor.is_on is None
+    coord.data = {"abnormal_consumption": {"abnormal": False, "reason": "hdd_adjusted"}}
     assert sensor.is_on is False
+
+
+def test_motivation_penalty_unmonitored_and_cooling_and_diagnostic() -> None:
+    from homeassistant.const import EntityCategory
+    from kmd_easy_energy.binary_sensor import KMDBaseBinarySensor, KMDSyncReminderBinarySensor
+
+    coord = MagicMock()
+    coord.data_source = "Verdo"
+    coord.uses_mitid = False
+    coord.data = {"motivation_status": None}
+    sensor = KMDMotivationPenaltyBinarySensor(coord, _entry())
+    assert sensor.is_on is None
+    assert sensor.device_info["manufacturer"] == "Verdo"
+
+    # ΔT cooling penalty activation
+    coord.data = {
+        "tariff": {"motivation_mode": "cooling", "cooling_min_temp": 25.0},
+        "cooling": {"latest": 21.5, "penalty_type": "cooling"},
+    }
+    assert sensor.is_on is True
+    coord.data["cooling"]["latest"] = 29.0
+    assert sensor.is_on is False
+
+    rem = KMDSyncReminderBinarySensor(coord, _entry())
+    assert rem.entity_category == EntityCategory.DIAGNOSTIC
+    assert "days_since_sync" in KMDBaseBinarySensor._unrecorded_attributes
+    assert "reason" in KMDBaseBinarySensor._unrecorded_attributes
 
 
 def test_sync_reminder_binary_sensor() -> None:

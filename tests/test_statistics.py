@@ -344,8 +344,14 @@ def test_cost_statistics_eforsyning_daily_buckets() -> None:
     ) as add:
         res = import_hourly_statistics(hass, entry, state)
     assert res == {"energy": 2, "volume": 2, "cost": 2}
+    energy_meta = add.call_args_list[0].args[1]
+    assert energy_meta["name"] == "Hjørring energy (daily)"
+    assert "has_mean" not in energy_meta
     cost_rows = list(add.call_args_list[2].args[2])
-    assert cost_rows[0]["start"].hour == 0
+    from kmd_easy_energy.insights import DK_TZ
+
+    assert cost_rows[0]["start"].tzinfo == timezone.utc
+    assert cost_rows[0]["start"].astimezone(DK_TZ).hour == 0
     assert [r["state"] for r in cost_rows] == [12.65625, 15.1875]
     assert [r["sum"] for r in cost_rows] == [12.65625, 27.84375]
 
@@ -455,3 +461,221 @@ def test_cost_statistics_include_volume_m3_price() -> None:
     assert len(cost) == 1
     # 10.0 kWh * 0.3375 + 0.5 m³ * 6.48 = 3.375 + 3.24 = 6.615 DKK
     assert cost[0][1] == pytest.approx(6.615)
+
+
+def test_metadata_omits_has_mean_when_mean_type_present_and_includes_on_legacy() -> None:
+    from homeassistant.components.recorder.models.statistics import StatisticMeanType
+    from kmd_easy_energy.statistics import _metadata
+
+    modern = _metadata(statistic_id="kmd_easy_energy:energy_a", name="A", unit="kWh", unit_class="energy")
+    assert modern["mean_type"] == StatisticMeanType.NONE
+    assert "has_mean" not in modern
+
+    with patch("kmd_easy_energy.statistics._mean_type_none", return_value=None):
+        legacy = _metadata(statistic_id="kmd_easy_energy:energy_a", name="A", unit="kWh", unit_class="energy")
+    assert legacy["has_mean"] is False
+    assert "mean_type" not in legacy
+
+
+def test_build_cost_buckets_uses_copenhagen_local_day_at_year_rollover() -> None:
+    # 2026-12-31T23:00:00Z is 2027-01-01 00:00 CET in Europe/Copenhagen -> MUST use 2027 Kredsløb tariff (0.7175)!
+    entry = SimpleNamespace(
+        entry_id="k1",
+        title="Kredsløb",
+        data={CONF_UTILITY_ID: "kredslob"},
+        options={},
+    )
+    buckets = [
+        (datetime(2026, 12, 31, 22, 0, tzinfo=timezone.utc), 10.0),  # 23:00 CET Dec 31 2026 -> 0.668
+        (datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc), 10.0),  # 00:00 CET Jan 1 2027  -> 0.7175
+    ]
+    cost = build_cost_buckets(entry, {}, buckets)
+    assert [round(v, 5) for _, v in cost] == [6.68, 7.175]
+
+
+def test_build_cost_buckets_prorates_daily_m3_fallback_and_handles_cooling_motivation() -> None:
+    greve_entry = SimpleNamespace(
+        entry_id="gr1",
+        title="Greve",
+        data={CONF_UTILITY_ID: "greve-fjernvarme"},
+        options={},
+    )
+    # Hourly m³ present ONLY for Nov 2; Nov 1 must fall back to daily_m3_history prorated by kWh share.
+    state = {
+        "hourly_m3": [
+            {"DateFrom": "2026-11-02T10:00:00Z", "Value": 0.5, "IsComplete": True},
+        ],
+        "daily_m3_history": {"2026-11-01": 1.0},
+    }
+    energy_buckets = [
+        (datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc), 10.0),  # 25% of Nov 1 kWh -> 0.25 m³
+        (datetime(2026, 11, 1, 11, 0, tzinfo=timezone.utc), 30.0),  # 75% of Nov 1 kWh -> 0.75 m³
+        (datetime(2026, 11, 2, 10, 0, tzinfo=timezone.utc), 10.0),  # hourly m³ 0.5
+    ]
+    cost = build_cost_buckets(greve_entry, state, energy_buckets)
+    assert cost[0][1] == pytest.approx(10.0 * 0.3375 + 0.25 * 6.48)
+    assert cost[1][1] == pytest.approx(30.0 * 0.3375 + 0.75 * 6.48)
+    assert cost[2][1] == pytest.approx(10.0 * 0.3375 + 0.5 * 6.48)
+
+    # ΔT cooling tiered motivation in build_cost_buckets
+    cool_utils = [
+        {
+            "id": "galten-sim",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.50,
+                    "motivation_mode": "cooling",
+                    "cooling_tiers": [
+                        {"below_c": 10.0, "dkk_per_kwh": 0.10},
+                        {"below_c": 20.0, "dkk_per_kwh": 0.05},
+                        {"below_c": 30.0, "dkk_per_kwh": 0.025},
+                    ],
+                }
+            ],
+        }
+    ]
+    cool_entry = SimpleNamespace(entry_id="g1", title="Galten", data={CONF_UTILITY_ID: "galten-sim"}, options={})
+    cool_state = {"daily_cooling": {"2026-11-01": 15.0, "2026-11-02": 32.0}}
+    cool_buckets = [
+        (datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc), 10.0),  # 15 °C < 20 -> +0.05 -> 0.55
+        (datetime(2026, 11, 2, 10, 0, tzinfo=timezone.utc), 10.0),  # 32 °C >= 30 -> 0.0 -> 0.50
+    ]
+    cool_cost = build_cost_buckets(cool_entry, cool_state, cool_buckets, utilities=cool_utils)
+    assert [round(v, 4) for _, v in cool_cost] == [5.5, 5.0]
+
+
+def test_hybrid_daily_and_hourly_statistics_stitching() -> None:
+    from kmd_easy_energy.statistics import build_hybrid_energy_buckets
+
+    hass = MagicMock()
+    hass.config.components = {"recorder"}
+    entry = SimpleNamespace(
+        entry_id="vd1",
+        title="Verdo",
+        data={CONF_UTILITY_ID: "verdo-randers"},
+        options={},
+    )
+    # 2 older daily points (Nov 1, Nov 2) + overlapping daily point (Nov 3) + 2 hourly points on Nov 3
+    state = {
+        "daily_stat_kwh": [
+            {"DateFrom": "2026-11-01T00:00:00+01:00", "Value": 20.0, "IsComplete": True},
+            {"DateFrom": "2026-11-02T00:00:00+01:00", "Value": 25.0, "IsComplete": True},
+            {"DateFrom": "2026-11-03T00:00:00+01:00", "Value": 999.0, "IsComplete": True},  # dropped (hourly covers Nov 3)
+        ],
+        "verdo_hours": {
+            "2026-11-03T00:00:00+01:00": 1.5,
+            "2026-11-03T01:00:00+01:00": 2.5,
+        },
+        "hourly_kwh": [],
+    }
+    buckets, is_hourly = build_hybrid_energy_buckets(state)
+    assert is_hourly is True
+    assert len(buckets) == 4  # Nov 1 daily + Nov 2 daily + 2 Nov 3 hours (NO duplicate Nov 3 daily!)
+    assert [v for _, v in buckets] == [20.0, 25.0, 1.5, 2.5]
+    # Strictly monotonic UTC timestamps
+    assert all(buckets[i][0] < buckets[i + 1][0] for i in range(len(buckets) - 1))
+
+    with patch(
+        "homeassistant.components.recorder.statistics.async_add_external_statistics"
+    ) as add:
+        res = import_hourly_statistics(hass, entry, state)
+    assert res["energy"] == 4
+    energy_meta = add.call_args_list[0].args[1]
+    assert energy_meta["name"] == "Verdo energy (hourly)"
+    rows = list(add.call_args_list[0].args[2])
+    assert [r["sum"] for r in rows] == [20.0, 45.0, 46.5, 49.0]
+
+
+def test_verdo_and_webtools_mappers_feed_hybrid_external_statistics_end_to_end() -> None:
+    from datetime import date
+
+    from kmd_easy_energy.coordinator import KMDEasyEnergyCoordinator
+    from kmd_easy_energy.verdo_mapping import apply_verdo_data
+    from kmd_easy_energy.webtools_mapping import apply_webtools_data
+
+    today = date(2026, 11, 5)
+    hass = MagicMock()
+    hass.config.components = {"recorder"}
+
+    # 1. Verdo: 800-day daily_stat_kwh + recent verdo_hours + daily_stat_m3
+    verdo_state: dict = {"tariff": {"price_dkk_per_kwh": 0.80}}
+    apply_verdo_data(
+        verdo_state,
+        {
+            "daily_rows": [
+                {"date": "2026-11-01", "kwh": 30.0, "m3": 0.9},
+                {"date": "2026-11-02", "kwh": 25.0, "m3": 0.7},
+                {"date": "2026-11-03", "kwh": 40.0, "m3": 1.1},  # replaced by hourly on Nov 3
+            ],
+            "hourly_intervals": [
+                {"start": "2026-11-03T00:00:00+01:00", "kwh": 1.5},
+                {"start": "2026-11-03T01:00:00+01:00", "kwh": 2.5},
+                {"start": "2026-11-04T00:00:00+01:00", "kwh": 3.0},
+            ],
+        },
+        today,
+    )
+    assert verdo_state["hourly_kwh"] == []
+    assert len(verdo_state["daily_stat_kwh"]) == 3
+    assert len(verdo_state["verdo_hours"]) == 3
+
+    verdo_entry = SimpleNamespace(
+        entry_id="verdo-e2e",
+        title="Verdo",
+        data={CONF_UTILITY_ID: "verdo-randers"},
+        options={"price_dkk_per_kwh": 0.80},
+    )
+    with patch(
+        "homeassistant.components.recorder.statistics.async_add_external_statistics"
+    ) as add_v:
+        res_v = import_hourly_statistics(hass, verdo_entry, verdo_state)
+    # 2 older daily buckets (Nov 1, Nov 2) + 3 hourly buckets (Nov 3-4) = 5 monotonic rows
+    assert res_v["energy"] == 5
+    assert res_v["volume"] == 3
+    assert res_v["cost"] == 5
+    energy_meta_v, energy_rows_v = add_v.call_args_list[0].args[1], list(add_v.call_args_list[0].args[2])
+    vol_meta_v = add_v.call_args_list[1].args[1]
+    assert energy_meta_v["name"] == "Verdo energy (hourly)"
+    assert vol_meta_v["name"] == "Verdo volume (daily)"
+    assert [r["sum"] for r in energy_rows_v] == [30.0, 55.0, 56.5, 59.0, 62.0]
+
+    # Coordinator cost signature reflects hybrid hourly updates
+    dummy_coord = KMDEasyEnergyCoordinator.__new__(KMDEasyEnergyCoordinator)
+    sig_before = dummy_coord._cost_statistics_signature(verdo_state)
+    verdo_state["verdo_hours"]["2026-11-04T01:00:00+01:00"] = 2.0
+    sig_after = dummy_coord._cost_statistics_signature(verdo_state)
+    assert sig_before != sig_after
+
+    # 2. Webtools: daily_stat_kwh + webtools_hours + daily_stat_m3
+    wt_state: dict = {"tariff": {"price_dkk_per_kwh": 0.90}}
+    apply_webtools_data(
+        wt_state,
+        {
+            "daily_rows": [
+                {"date": "2026-10-30", "kwh": 18.0, "m3": 0.5},
+                {"date": "2026-11-03", "kwh": 99.0, "m3": 2.0},  # replaced by hourly on Nov 3
+            ],
+            "hourly_intervals": [
+                {"start": "2026-11-03T06:00:00+01:00", "kwh": 2.0},
+                {"start": "2026-11-03T07:00:00+01:00", "kwh": 3.0},
+            ],
+        },
+        today,
+    )
+    wt_entry = SimpleNamespace(
+        entry_id="wt-e2e",
+        title="Frederiksberg",
+        data={CONF_UTILITY_ID: "frederiksberg-forsyning"},
+        options={"price_dkk_per_kwh": 0.90},
+    )
+    with patch(
+        "homeassistant.components.recorder.statistics.async_add_external_statistics"
+    ) as add_wt:
+        res_wt = import_hourly_statistics(hass, wt_entry, wt_state)
+    assert res_wt["energy"] == 3  # Oct 30 daily + 2 Nov 3 hours
+    assert res_wt["volume"] == 2
+    assert res_wt["cost"] == 3
+    energy_meta_wt, energy_rows_wt = add_wt.call_args_list[0].args[1], list(add_wt.call_args_list[0].args[2])
+    assert energy_meta_wt["name"] == "Frederiksberg energy (hourly)"
+    assert [r["sum"] for r in energy_rows_wt] == [18.0, 20.0, 23.0]

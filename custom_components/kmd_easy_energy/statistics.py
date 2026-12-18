@@ -23,9 +23,12 @@ from .const import (
     DOMAIN,
 )
 from .insights import (
+    DK_TZ,
     MONTH_LABELS_DA,
+    cooling_motivation_dkk_per_kwh,
     copenhagen_today,
     cumulative_statistic_rows,
+    hour_start_utc,
     hourly_points_to_buckets,
     motivation_dkk_per_kwh,
 )
@@ -73,7 +76,6 @@ def _metadata(
     unit_class: str | None,
 ) -> dict[str, Any]:
     meta: dict[str, Any] = {
-        "has_mean": False,
         "has_sum": True,
         "name": name,
         "source": DOMAIN,
@@ -84,7 +86,77 @@ def _metadata(
     mean_type = _mean_type_none()
     if mean_type is not None:
         meta["mean_type"] = mean_type
+    else:
+        meta["has_mean"] = False
     return meta
+
+
+def _hours_map_to_points(hours_map: Any) -> list[dict[str, Any]]:
+    """Convert a ``{iso_timestamp: value}`` cache map (Webtools/Verdo) to hourly points."""
+    if not isinstance(hours_map, Mapping):
+        return []
+    out: list[dict[str, Any]] = []
+    for k, v in hours_map.items():
+        num = _num(v)
+        if k and num is not None:
+            out.append({"DateFrom": str(k), "Value": num, "IsComplete": True})
+    return out
+
+
+def _stitch_daily_and_hourly(
+    daily_buckets: list[tuple[datetime, float]],
+    hourly_buckets: list[tuple[datetime, float]],
+) -> tuple[list[tuple[datetime, float]], bool]:
+    """Stitch older daily buckets strictly before the earliest hourly local day."""
+    if hourly_buckets and daily_buckets:
+        earliest_hourly_day = min(
+            (s.astimezone(DK_TZ) if s.tzinfo else s).date() for s, _ in hourly_buckets
+        )
+        older_daily = [
+            (s, v)
+            for s, v in daily_buckets
+            if (s.astimezone(DK_TZ) if s.tzinfo else s).date() < earliest_hourly_day
+        ]
+        combined = sorted(older_daily + hourly_buckets, key=lambda pair: pair[0])
+        return combined, True
+    if hourly_buckets:
+        return hourly_buckets, True
+    if daily_buckets:
+        return daily_buckets, False
+    return [], False
+
+
+def build_hybrid_energy_buckets(
+    state: Mapping[str, Any],
+) -> tuple[list[tuple[datetime, float]], bool]:
+    """Build monotonic (UTC start, kWh) buckets, stitching daily history + recent hours."""
+    hourly_raw = (
+        state.get("hourly_kwh")
+        or _hours_map_to_points(state.get("webtools_hours"))
+        or _hours_map_to_points(state.get("verdo_hours"))
+        or []
+    )
+    hourly_buckets = hourly_points_to_buckets(hourly_raw, complete_only=True)
+    daily_buckets = hourly_points_to_buckets(
+        state.get("daily_stat_kwh") or [],
+        complete_only=True,
+    )
+    return _stitch_daily_and_hourly(daily_buckets, hourly_buckets)
+
+
+def build_hybrid_volume_buckets(
+    state: Mapping[str, Any],
+) -> tuple[list[tuple[datetime, float]], bool]:
+    """Build monotonic (UTC start, m³) buckets, stitching daily history + recent hours."""
+    hourly_buckets = hourly_points_to_buckets(
+        state.get("hourly_m3") or [],
+        complete_only=True,
+    )
+    daily_buckets = hourly_points_to_buckets(
+        state.get("daily_stat_m3") or [],
+        complete_only=True,
+    )
+    return _stitch_daily_and_hourly(daily_buckets, hourly_buckets)
 
 
 def _num(val: Any) -> float | None:
@@ -161,7 +233,13 @@ def build_cost_buckets(
             flat_price = _pos_num(state.get("energy_price_dkk_per_kwh"))
         if flat_price is None:
             return []
-        return [(start, max(0.0, float(kwh) * flat_price)) for start, kwh in energy_buckets]
+        flat_out: list[tuple[datetime, float]] = []
+        for start, kwh in energy_buckets:
+            kwh_num = _num(kwh)
+            if kwh_num is None:
+                continue
+            flat_out.append((start, max(0.0, kwh_num) * flat_price))
+        return flat_out
 
     utilities = utilities if utilities is not None else load_utilities()
     data_map = entry_data if isinstance(entry_data, Mapping) else {}
@@ -175,6 +253,12 @@ def build_cost_buckets(
     current_year = copenhagen_today().year
 
     rt_map = state.get("return_temp") if isinstance(state.get("return_temp"), Mapping) else {}
+    cool_map = state.get("cooling") if isinstance(state.get("cooling"), Mapping) else {}
+    daily_cool = (
+        state.get("daily_cooling")
+        if isinstance(state.get("daily_cooling"), Mapping)
+        else {}
+    )
     daily_rt = (
         state.get("daily_return_temp")
         if isinstance(state.get("daily_return_temp"), Mapping)
@@ -199,24 +283,38 @@ def build_cost_buckets(
         cost_est.get("annual_return_temp"),
         cost_est.get("current_return_temp"),
     )
-    m3_by_start = dict(
-        hourly_points_to_buckets(
-            state.get("hourly_m3") or state.get("daily_stat_m3") or [],
-            complete_only=True,
-        )
-    )
+    vol_buckets, _ = build_hybrid_volume_buckets(state)
+    m3_by_start: dict[datetime, float] = {
+        (hour_start_utc(s) if s.tzinfo else s): v for s, v in vol_buckets
+    }
+    m3_days: set[str] = {
+        (s.astimezone(DK_TZ) if s.tzinfo else s).date().isoformat()
+        for s in m3_by_start
+    }
     daily_m3 = (
         state.get("daily_m3_history")
         if isinstance(state.get("daily_m3_history"), Mapping)
         else {}
     )
-    daily_m3_used: set[str] = set()
+    day_kwh_totals: dict[str, float] = {}
+    day_bucket_counts: dict[str, int] = {}
+    for start, kwh in energy_buckets:
+        kwh_num = _num(kwh)
+        if kwh_num is None:
+            continue
+        d_iso = (start.astimezone(DK_TZ) if start.tzinfo else start).date().isoformat()
+        day_kwh_totals[d_iso] = day_kwh_totals.get(d_iso, 0.0) + max(0.0, kwh_num)
+        day_bucket_counts[d_iso] = day_bucket_counts.get(d_iso, 0) + 1
 
     tariff_cache: dict[tuple[date, float | None, float | None], ResolvedTariff] = {}
     out: list[tuple[datetime, float]] = []
 
     for start, kwh in energy_buckets:
-        day = start.date()
+        kwh_num = _num(kwh)
+        if kwh_num is None:
+            continue
+        kwh_clean = max(0.0, kwh_num)
+        day = (start.astimezone(DK_TZ) if start.tzinfo else start).date()
         day_iso = day.isoformat()
         year = day.year
         year_s = str(year)
@@ -266,47 +364,77 @@ def build_cost_buckets(
         if base_price is None or base_price <= 0:
             continue
 
-        rt_monthly = rt_map.get(f"monthly_{year}")
-        rt_annual = rt_map.get("annual")
-        bucket_rt = _first_num(
-            rt_monthly.get(month_label) if isinstance(rt_monthly, Mapping) else None,
-            daily_rt.get(day_iso),
-            rt_annual.get(year_s) if isinstance(rt_annual, Mapping) else None,
-            current_rt if year == current_year else None,
-        )
-
         max_adj = (
             base_price * (tariff.motivation_max_pct / 100.0)
             if (tariff.motivation_max_pct is not None and tariff.motivation_max_pct > 0)
             else None
         )
-        adj = (
-            motivation_dkk_per_kwh(
-                bucket_rt,
-                tariff.bonus_temp,
-                tariff.penalty_temp,
-                tariff.motivation_dkk_per_kwh_per_k,
-                max_dkk_per_kwh=max_adj,
-                allow_bonus=tariff.motivation_bonus,
-                bonus_rate=tariff.motivation_bonus_dkk_per_kwh_per_k,
-                penalty_rate=tariff.motivation_penalty_dkk_per_kwh_per_k,
+        if tariff.motivation_mode == "cooling":
+            cool_monthly = cool_map.get(f"monthly_{year}")
+            cool_annual = cool_map.get("annual")
+            bucket_cool = _first_num(
+                cool_monthly.get(month_label) if isinstance(cool_monthly, Mapping) else None,
+                daily_cool.get(day_iso),
+                cool_annual.get(year_s) if isinstance(cool_annual, Mapping) else None,
+                cool_map.get("latest") if year == current_year else None,
             )
-            or 0.0
-        )
+            adj = (
+                cooling_motivation_dkk_per_kwh(
+                    bucket_cool,
+                    bonus_min_c=tariff.cooling_bonus_temp,
+                    penalty_max_c=tariff.cooling_min_temp,
+                    rate=tariff.motivation_dkk_per_kwh_per_k,
+                    max_dkk_per_kwh=max_adj,
+                    allow_bonus=tariff.motivation_bonus,
+                    bonus_rate=tariff.motivation_bonus_dkk_per_kwh_per_k,
+                    penalty_rate=tariff.motivation_penalty_dkk_per_kwh_per_k,
+                    tiers=tariff.cooling_tiers,
+                    base_price=base_price,
+                )
+                or 0.0
+            )
+        else:
+            rt_monthly = rt_map.get(f"monthly_{year}")
+            rt_annual = rt_map.get("annual")
+            bucket_rt = _first_num(
+                rt_monthly.get(month_label) if isinstance(rt_monthly, Mapping) else None,
+                daily_rt.get(day_iso),
+                rt_annual.get(year_s) if isinstance(rt_annual, Mapping) else None,
+                current_rt if year == current_year else None,
+            )
+            adj = (
+                motivation_dkk_per_kwh(
+                    bucket_rt,
+                    tariff.bonus_temp,
+                    tariff.penalty_temp,
+                    tariff.motivation_dkk_per_kwh_per_k,
+                    max_dkk_per_kwh=max_adj,
+                    allow_bonus=tariff.motivation_bonus,
+                    bonus_rate=tariff.motivation_bonus_dkk_per_kwh_per_k,
+                    penalty_rate=tariff.motivation_penalty_dkk_per_kwh_per_k,
+                )
+                or 0.0
+            )
         effective_price = max(0.0, float(base_price) + adj)
         m3_cost = 0.0
         m3_price = _pos_num(tariff.price_dkk_per_m3)
         if m3_price is not None:
             m3_val: float | None = None
-            if m3_by_start:
-                m3_val = _num(m3_by_start.get(start))
-            elif day_iso not in daily_m3_used:
-                m3_val = _num(daily_m3.get(day_iso))
-                if m3_val is not None:
-                    daily_m3_used.add(day_iso)
+            start_key = hour_start_utc(start) if start.tzinfo else start
+            if day_iso in m3_days:
+                m3_val = _num(m3_by_start.get(start_key))
+            else:
+                day_m3 = _num(daily_m3.get(day_iso))
+                if day_m3 is not None and day_m3 > 0.0:
+                    day_kwh = day_kwh_totals.get(day_iso, 0.0)
+                    if day_kwh > 0.0:
+                        m3_val = day_m3 * (kwh_clean / day_kwh)
+                    else:
+                        cnt = day_bucket_counts.get(day_iso, 1)
+                        m3_val = day_m3 / max(1, cnt)
             if m3_val is not None and m3_val > 0.0:
                 m3_cost = max(0.0, m3_val * m3_price)
-        out.append((start, max(0.0, float(kwh) * effective_price) + m3_cost))
+        out.append((start, max(0.0, kwh_clean * effective_price) + m3_cost))
 
     return out
 
@@ -334,10 +462,7 @@ async def async_get_statistics_base_sums(
 
     energy_buckets: list[tuple[datetime, float]] = []
     if "energy" in wanted or "cost" in wanted:
-        energy_buckets = hourly_points_to_buckets(
-            state.get("hourly_kwh") or state.get("daily_stat_kwh") or [],
-            complete_only=True,
-        )
+        energy_buckets, _ = build_hybrid_energy_buckets(state)
     if "energy" in wanted and energy_buckets:
         queries.append(
             (
@@ -347,10 +472,7 @@ async def async_get_statistics_base_sums(
             )
         )
     if "volume" in wanted:
-        volume_buckets = hourly_points_to_buckets(
-            state.get("hourly_m3") or state.get("daily_stat_m3") or [],
-            complete_only=True,
-        )
+        volume_buckets, _ = build_hybrid_volume_buckets(state)
         if volume_buckets:
             queries.append(
                 (
@@ -435,31 +557,27 @@ def import_hourly_statistics(
     title = entry.title or "KMD Easy Energy"
 
     energy_buckets: list[tuple[datetime, float]] = []
+    energy_is_hourly = True
     if "energy" in wanted or "cost" in wanted:
-        energy_buckets = hourly_points_to_buckets(
-            state.get("hourly_kwh") or state.get("daily_stat_kwh") or [],
-            complete_only=True,
-        )
-    volume_buckets = (
-        hourly_points_to_buckets(
-            state.get("hourly_m3") or state.get("daily_stat_m3") or [],
-            complete_only=True,
-        )
-        if "volume" in wanted
-        else []
-    )
+        energy_buckets, energy_is_hourly = build_hybrid_energy_buckets(state)
+    volume_buckets: list[tuple[datetime, float]] = []
+    volume_is_hourly = True
+    if "volume" in wanted:
+        volume_buckets, volume_is_hourly = build_hybrid_volume_buckets(state)
     cost_buckets = (
         build_cost_buckets(entry, state, energy_buckets)
         if ("cost" in wanted and energy_buckets)
         else []
     )
 
+    energy_suffix = "hourly" if energy_is_hourly else "daily"
+    volume_suffix = "hourly" if volume_is_hourly else "daily"
     series = (
         (
             "energy",
             energy_buckets,
             energy_statistic_id(entry.entry_id),
-            f"{title} energy (hourly)",
+            f"{title} energy ({energy_suffix})",
             UnitOfEnergy.KILO_WATT_HOUR,
             "energy",
         ),
@@ -467,7 +585,7 @@ def import_hourly_statistics(
             "volume",
             volume_buckets,
             volume_statistic_id(entry.entry_id),
-            f"{title} volume (hourly)",
+            f"{title} volume ({volume_suffix})",
             UnitOfVolume.CUBIC_METERS,
             "volume",
         ),

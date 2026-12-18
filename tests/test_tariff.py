@@ -3828,6 +3828,148 @@ def test_major_utilities_official_fixed_fees_and_portal_auto_fallback() -> None:
     assert manual_wins.fixed_fee_source == "manual"
 
 
+def test_tariff_no_fabricated_thresholds_midyear_no_future_jump_monthly_prices_and_cooling() -> None:
+    from kmd_easy_energy.const import (
+        CONF_ACONTO_DKK_PER_YEAR,
+        CONF_FIXED_FEE_DKK_PER_YEAR,
+        CONF_HEATED_AREA_M2,
+        CONF_PRICE_DKK_PER_KWH,
+    )
+    from kmd_easy_energy.tariff import load_utilities
+
+    utilities = load_utilities()
+
+    # 1. Unmotivated utilities must NOT fabricate Kredsløb 30/40 °C thresholds
+    enva = resolve_tariff(_entry(data={"utility_id": "envafors"}), today=date(2026, 11, 20), utilities=utilities)
+    assert enva.bonus_temp is None
+    assert enva.penalty_temp is None
+    assert enva.motivation_mode is None
+
+    custom = resolve_tariff(_entry(data={"utility_id": "custom"}), today=date(2026, 11, 20), utilities=utilities)
+    assert custom.bonus_temp is None
+    assert custom.penalty_temp is None
+    assert custom.motivation_mode is None
+
+    # 2. Mid-year effective_from must NOT retroactively jump forward before effective_from
+    midyear_utils = [
+        {
+            "id": "midyear-test",
+            "tariffs": [
+                {"year": 2025, "effective_from": "2025-01-01", "price_dkk_per_kwh": 0.60},
+                {"year": 2026, "effective_from": "2026-07-01", "price_dkk_per_kwh": 0.80},
+            ],
+        },
+        {
+            "id": "future-only-test",
+            "tariffs": [
+                {"year": 2026, "effective_from": "2026-11-01", "price_dkk_per_kwh": 0.85},
+            ],
+        },
+    ]
+    mar_2026 = published_tariff("midyear-test", 2026, midyear_utils, on_date=date(2026, 3, 15))
+    assert mar_2026 is not None and mar_2026["price_dkk_per_kwh"] == 0.60
+    aug_2026 = published_tariff("midyear-test", 2026, midyear_utils, on_date=date(2026, 8, 1))
+    assert aug_2026 is not None and aug_2026["price_dkk_per_kwh"] == 0.80
+    # Future-only tariff returns None before its effective_from (no retroactive jump)
+    assert published_tariff("future-only-test", 2026, midyear_utils, on_date=date(2026, 3, 15)) is None
+
+    # 3. Fixed-fee option semantics: OptionsFlow submitting fixed_fee_dkk_per_year=0 with area/aconto
+    # uses utility's suggested_fixed_fee_year so settlement isn't silently blocked.
+    with_zero_opt = resolve_tariff(
+        _entry(
+            data={"utility_id": "kredslob"},
+            options={CONF_HEATED_AREA_M2: 150.0, CONF_FIXED_FEE_DKK_PER_YEAR: 0.0},
+        ),
+        today=date(2026, 11, 20),
+        utilities=utilities,
+    )
+    assert with_zero_opt.fixed_fee_dkk_per_year == 1060.0
+    assert with_zero_opt.annual_fixed_fee_dkk == round(23.75 * 150.0 + 1060.0, 2)
+    assert with_zero_opt.fixed_fees_complete is True
+
+    # Flat-fee-only utility with aconto set automatically uses suggested_fixed_fee_year
+    glostrup_aconto = resolve_tariff(
+        _entry(
+            data={"utility_id": "glostrup-forsyning"},
+            options={CONF_ACONTO_DKK_PER_YEAR: 12000.0},
+        ),
+        today=date(2026, 11, 20),
+        utilities=utilities,
+    )
+    assert glostrup_aconto.fixed_fee_dkk_per_year == 1053.5
+    assert glostrup_aconto.fixed_fees_complete is True
+
+    # 4. Optional monthly_prices_dkk_per_kwh (seasonal tariffs) + user override
+    seasonal_utils = [
+        {
+            "id": "seasonal-varme",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.80,
+                    "monthly_prices_dkk_per_kwh": {
+                        "Jan": 1.01,
+                        "Jul": 0.71,
+                    },
+                    "motivation_pct_per_k": 1.0,
+                    "bonus_temp": 35.0,
+                    "penalty_temp": 40.0,
+                }
+            ],
+        }
+    ]
+    jan_t = resolve_tariff(_entry(data={"utility_id": "seasonal-varme"}), today=date(2026, 1, 15), utilities=seasonal_utils)
+    jul_t = resolve_tariff(_entry(data={"utility_id": "seasonal-varme"}), today=date(2026, 7, 15), utilities=seasonal_utils)
+    mar_t = resolve_tariff(_entry(data={"utility_id": "seasonal-varme"}), today=date(2026, 3, 15), utilities=seasonal_utils)
+    ovr_t = resolve_tariff(
+        _entry(data={"utility_id": "seasonal-varme"}, options={CONF_PRICE_DKK_PER_KWH: 0.90}),
+        today=date(2026, 1, 15),
+        utilities=seasonal_utils,
+    )
+    assert jan_t.price_dkk_per_kwh == 1.01
+    assert jul_t.price_dkk_per_kwh == 0.71
+    assert mar_t.price_dkk_per_kwh == 0.80  # falls back to annual default
+    assert ovr_t.price_dkk_per_kwh == 0.90  # manual override wins
+
+    # 5. Dynamic curve with neutral deadband & ΔT cooling tariff resolution
+    adv_utils = [
+        {
+            "id": "deadband-varme",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.70,
+                    "motivation_pct_per_k": 1.0,
+                    "expected_return_by_forward_temp": [[60.0, 35.0], [80.0, 30.0]],
+                    "neutral_band_above_k": 4.0,
+                    "neutral_band_below_k": 1.0,
+                }
+            ],
+        },
+        {
+            "id": "cooling-varme",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.50,
+                    "motivation_mode": "cooling",
+                    "cooling_min_temp": 25.0,
+                    "cooling_tiers": [{"below_c": 20.0, "dkk_per_kwh": 0.05}, {"below_c": 30.0, "dkk_per_kwh": 0.025}],
+                }
+            ],
+        },
+    ]
+    db = resolve_tariff(_entry(data={"utility_id": "deadband-varme"}), today=date(2026, 11, 20), utilities=adv_utils, forward_temp=60.0)
+    assert db.bonus_temp == 34.0  # 35.0 - 1.0 deadband
+    assert db.penalty_temp == 39.0  # 35.0 + 4.0 deadband
+
+    cl = resolve_tariff(_entry(data={"utility_id": "cooling-varme"}), today=date(2026, 11, 20), utilities=adv_utils)
+    assert cl.motivation_mode == "cooling"
+    assert cl.bonus_temp is None and cl.penalty_temp is None
+    assert cl.cooling_min_temp == 25.0
+    assert cl.cooling_tiers == [{"below_c": 20.0, "dkk_per_kwh": 0.05}, {"below_c": 30.0, "dkk_per_kwh": 0.025}]
+
+
 def test_hjorring_varmeforsyning_confirmed_2026_2027_and_custom_matching() -> None:
     from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
 

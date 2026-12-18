@@ -384,7 +384,7 @@ async def test_weather_from_sensor_only_needs_no_open_meteo(tmp_path) -> None:
     coord._fetch_open_meteo_recent.assert_not_awaited()
     coord._fetch_open_meteo_archive.assert_not_awaited()
     assert sm.await_count == 2
-    assert state["hdd_7d"] == round(8 * (17 - 5.0), 1)
+    assert state["hdd_7d"] == round(7 * (17 - 5.0), 1)
     coord._enrich_derived(state)
     assert state["temp_source"] == "ha_sensor"
     assert state["outdoor_temp"]["sensor_name"] == "Udetermometer"
@@ -412,7 +412,7 @@ async def test_weather_mixed_fetches_only_missing_range_from_home(tmp_path) -> N
     coord._fetch_open_meteo_recent.assert_not_awaited()  # 7 d window fully covered by the sensor
     args = coord._fetch_open_meteo_archive.await_args.args
     assert args[:2] == HOME  # HA home location, not the utility
-    assert args[2] == dt_mod.date(2022, 1, 1) and args[3] == since - dt_mod.timedelta(days=1)
+    assert args[2] == dt_mod.date(today.year - 1, 1, 1) and args[3] == since - dt_mod.timedelta(days=1)
     coord._enrich_derived(state)
     out = state["outdoor_temp"]
     assert state["temp_source"] == "mixed"
@@ -446,7 +446,7 @@ async def test_weather_open_meteo_location_precedence(tmp_path, options, home, e
     await coord._async_update_weather(state)
     assert coord._fetch_open_meteo_recent.await_args.args == expect_coords
     assert coord._fetch_open_meteo_archive.await_args.args[:2] == expect_coords
-    assert state["hdd_7d"] == 80.0
+    assert state["hdd_7d"] == 70.0
     coord._enrich_derived(state)
     assert state["temp_source"] == expect_src
     assert state["outdoor_temp"]["entity_id"] is None
@@ -582,3 +582,34 @@ async def test_diagnostics_redact_all_coordinates() -> None:
     assert result["coordinator"]["outdoor_temp"]["source"] == "mixed"
     assert result["coordinator"]["outdoor_temp"]["configured_location"] == "custom"
     assert result["entry"]["options"]["outdoor_temp_entity"] == "sensor.ude"
+
+
+def test_combine_parts_deduplicates_overlapping_day_sets() -> None:
+    loc = ot.Location(1.0, 2.0, "home")
+    archive = {
+        **ot.part_summary(
+            {"2026-11-18": "open_meteo", "2026-11-19": "ha_sensor", "2026-11-20": "ha_sensor"},
+            loc,
+        ),
+        "source_by_day": {
+            "2026-11-18": "open_meteo",
+            "2026-11-19": "ha_sensor",
+            "2026-11-20": "ha_sensor",
+        },
+    }
+    recent = {
+        **ot.part_summary(
+            {"2026-11-19": "ha_sensor", "2026-11-20": "ha_sensor", "2026-11-21": "ha_sensor"},
+            loc,
+        ),
+        "source_by_day": {
+            "2026-11-19": "ha_sensor",
+            "2026-11-20": "ha_sensor",
+            "2026-11-21": "ha_sensor",
+        },
+    }
+    combined = ot.combine_parts({"archive": archive, "recent": recent})
+    assert combined["ha_sensor_days"] == 3  # 19, 20, 21 (no double-counting!)
+    assert combined["open_meteo_days"] == 1  # 18
+    assert combined["sensor_since"] == "2026-11-19"
+    assert combined["source"] == "mixed"

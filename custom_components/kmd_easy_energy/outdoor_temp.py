@@ -271,14 +271,50 @@ def source_by_month(source_by_day: Mapping[str, str]) -> dict[str, str]:
 
 
 def combine_parts(parts: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """Overall source over the stored periods (``recent`` + ``archive``)."""
-    sensor = sum(int((p or {}).get("ha_sensor_days") or 0) for p in parts.values())
-    meteo = sum(int((p or {}).get("open_meteo_days") or 0) for p in parts.values())
+    """Overall source over the stored periods (``recent`` + ``archive``).
+
+    When parts include explicit ``sensor_days``/``meteo_days`` iterables (or
+    ``source_by_day`` mappings), deduplicates overlapping dates before counting;
+    otherwise sums counts (preferring ``archive`` when ``recent`` is a subset
+    covered by ``archive``).
+    """
+    sensor_set: set[str] = set()
+    meteo_set: set[str] = set()
+    has_day_sets = False
+    for p in parts.values():
+        if not isinstance(p, Mapping):
+            continue
+        by_day = p.get("source_by_day")
+        if isinstance(by_day, Mapping):
+            has_day_sets = True
+            for d, src in by_day.items():
+                if src == SOURCE_HA_SENSOR:
+                    sensor_set.add(str(d))
+                elif src == SOURCE_OPEN_METEO:
+                    meteo_set.add(str(d))
+        if isinstance(p.get("sensor_days"), (list, tuple, set, frozenset)):
+            has_day_sets = True
+            sensor_set.update(str(d) for d in p["sensor_days"])
+        if isinstance(p.get("meteo_days"), (list, tuple, set, frozenset)):
+            has_day_sets = True
+            meteo_set.update(str(d) for d in p["meteo_days"])
+
+    if has_day_sets:
+        # Sensor wins over Open-Meteo on overlapping dates
+        meteo_set -= sensor_set
+        sensor = len(sensor_set)
+        meteo = len(meteo_set)
+    else:
+        sensor = sum(int((p or {}).get("ha_sensor_days") or 0) for p in parts.values())
+        meteo = sum(int((p or {}).get("open_meteo_days") or 0) for p in parts.values())
+
     loc = next(
         (p.get("open_meteo_location") for p in parts.values() if p and p.get("open_meteo_location")),
         None,
     )
     firsts = [p.get("sensor_first_day") for p in parts.values() if p and p.get("sensor_first_day")]
+    if sensor_set:
+        firsts.append(min(sensor_set))
     return {
         "source": overall_source(sensor, meteo, loc),
         "ha_sensor_days": sensor,

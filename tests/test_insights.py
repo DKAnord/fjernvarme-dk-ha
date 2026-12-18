@@ -202,4 +202,158 @@ def test_analyze_temp_consumption_correlation() -> None:
     pos_res = analyze_temp_consumption_correlation(pos_kwh, pos_temp, today=today)
     assert pos_res["reliable"] is False
     assert pos_res["slope_kwh_per_c"] is None
+    assert pos_res["heat_loss_w_per_k"] is None
     assert pos_res["fit_line"] == []
+
+
+def test_dst_spring_forward_and_fall_back_utc_buckets_and_merge() -> None:
+    from datetime import timezone
+    from kmd_easy_energy.insights import DK_TZ
+
+    # 1. DST spring-forward: 2026-03-29 in Europe/Copenhagen has 23 hours (02:00 skipped)
+    spring_start = datetime(2026, 3, 29, 0, 0, tzinfo=DK_TZ).astimezone(timezone.utc)
+    spring_end = datetime(2026, 3, 30, 0, 0, tzinfo=DK_TZ).astimezone(timezone.utc)
+    spring_hours = []
+    cur = spring_start
+    while cur < spring_end:
+        spring_hours.append({"DateFrom": cur.isoformat(), "Value": 1.5, "IsComplete": True})
+        cur += timedelta(hours=1)
+    assert len(spring_hours) == 23
+    spring_buckets = hourly_points_to_buckets(spring_hours)
+    assert len(spring_buckets) == 23
+    assert all(b[0].tzinfo == timezone.utc for b in spring_buckets)
+
+    # 2. DST fall-back: 2026-10-25 in Europe/Copenhagen has 25 hours (02:00+02:00 & 02:00+01:00!)
+    # Explicitly pass local offsets (+02:00 fold=0 and +01:00 fold=1) to catch PEP 495 collision!
+    fall_start = datetime(2026, 10, 25, 0, 0, tzinfo=DK_TZ).astimezone(timezone.utc)
+    fall_end = datetime(2026, 10, 26, 0, 0, tzinfo=DK_TZ).astimezone(timezone.utc)
+    fall_hours = []
+    cur = fall_start
+    idx = 1
+    while cur < fall_end:
+        local_iso = cur.astimezone(DK_TZ).isoformat()
+        fall_hours.append({"DateFrom": local_iso, "Value": float(idx), "IsComplete": True})
+        cur += timedelta(hours=1)
+        idx += 1
+    assert len(fall_hours) == 25
+    # Verify the two 02:00 local hours exist with distinct offsets
+    assert any("T02:00:00+02:00" in h["DateFrom"] for h in fall_hours)
+    assert any("T02:00:00+01:00" in h["DateFrom"] for h in fall_hours)
+
+    fall_buckets = hourly_points_to_buckets(fall_hours)
+    assert len(fall_buckets) == 25  # Neither 02:00 hour collapsed!
+    assert sum(v for _, v in fall_buckets) == sum(range(1, 26))
+
+    # merge_hourly_points sorts +02:00 BEFORE +01:00 chronologically and dedups Z vs +02:00
+    merged = merge_hourly_points(
+        [
+            {"DateFrom": "2026-10-25T02:00:00+01:00", "Value": 4.0, "IsComplete": True},
+            {"DateFrom": "2026-10-25T02:00:00+02:00", "Value": 3.0, "IsComplete": True},
+            {"DateFrom": "2026-10-25T00:00:00Z", "Value": 3.0, "IsComplete": True},
+        ]
+    )
+    assert len(merged) == 2
+    assert merged[0]["Value"] == 3.0
+    assert merged[1]["Value"] == 4.0
+
+
+def test_non_finite_and_negative_values_guarded() -> None:
+    from datetime import timezone
+
+    series = [
+        {"DateFrom": "2026-11-01T00:00:00Z", "Value": float("nan"), "IsComplete": True},
+        {"DateFrom": "2026-11-01T01:00:00Z", "Value": float("inf"), "IsComplete": True},
+        {"DateFrom": "2026-11-01T02:00:00Z", "Value": -3.5, "IsComplete": True},
+        {"DateFrom": "2026-11-01T03:00:00Z", "Value": 5.0, "IsComplete": True},
+    ]
+    buckets = hourly_points_to_buckets(series)
+    assert len(buckets) == 2
+    assert buckets[0][1] == 0.0  # negative clamped to 0.0
+    assert buckets[1][1] == 5.0
+    rows = cumulative_statistic_rows(
+        [
+            (datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc), float("nan")),
+            (datetime(2026, 11, 1, 1, 0, tzinfo=timezone.utc), -2.0),
+            (datetime(2026, 11, 1, 2, 0, tzinfo=timezone.utc), 4.0),
+        ]
+    )
+    assert [r["state"] for r in rows] == [0.0, 4.0]
+    assert [r["sum"] for r in rows] == [0.0, 4.0]
+
+
+def test_cooling_motivation_and_dhw_aware_prognose_and_energisignatur() -> None:
+    from kmd_easy_energy.insights import (
+        cooling_motivation_dkk_per_kwh,
+        cooling_motivation_status,
+        motivation_margin_c,
+    )
+
+    # Unmotivated utility (None/0 thresholds) -> None (not neutral/penalty)
+    assert motivation_status(45.0, None, None) is None
+    assert motivation_status(45.0, 0.0, 0.0) is None
+
+    # ΔT cooling linear + deadband
+    assert cooling_motivation_status(22.0, bonus_min_c=36.0, penalty_max_c=25.0) == STATUS_PENALTY
+    assert cooling_motivation_status(30.0, bonus_min_c=36.0, penalty_max_c=25.0) == STATUS_NEUTRAL
+    assert cooling_motivation_status(39.0, bonus_min_c=36.0, penalty_max_c=25.0) == STATUS_BONUS
+    assert cooling_motivation_dkk_per_kwh(22.0, bonus_min_c=36.0, penalty_max_c=25.0, rate=0.01) == 0.03
+    assert cooling_motivation_dkk_per_kwh(39.0, bonus_min_c=36.0, penalty_max_c=25.0, rate=0.01) == -0.03
+    assert motivation_margin_c(mode="cooling", cooling_c=30.0, cooling_min_c=25.0) == 5.0
+    assert motivation_margin_c(mode="cooling", cooling_c=22.0, cooling_min_c=25.0) == -3.0
+
+    # ΔT cooling tiered brackets (Galten style: <30, <20, <10 °C)
+    tiers = [
+        {"below_c": 10.0, "dkk_per_kwh": 0.10},
+        {"below_c": 20.0, "dkk_per_kwh": 0.05},
+        {"below_c": 30.0, "dkk_per_kwh": 0.025},
+    ]
+    assert cooling_motivation_status(25.0, tiers=tiers) == STATUS_PENALTY
+    assert cooling_motivation_status(32.0, tiers=tiers) == STATUS_NEUTRAL
+    assert cooling_motivation_dkk_per_kwh(8.0, tiers=tiers) == 0.10
+    assert cooling_motivation_dkk_per_kwh(18.0, tiers=tiers) == 0.05
+    assert cooling_motivation_dkk_per_kwh(25.0, tiers=tiers) == 0.025
+    assert cooling_motivation_dkk_per_kwh(32.0, tiers=tiers) == 0.0
+
+    # DHW-aware kwh_per_hdd & forecast_annual:
+    # 1) Mild shoulder season (<60 HDD over 28d) -> returns None (prevents 5x spike)
+    end = date(2026, 9, 28)
+    mild_kwh = {end - timedelta(days=i): 8.0 for i in range(28)}
+    mild_hdd = {end - timedelta(days=i): 1.0 for i in range(28)}  # 28 HDD < 60
+    assert kwh_per_hdd(mild_kwh, mild_hdd, end=end) is None
+
+    # 2) Heating + warm summer baseload (5 kWh/day DHW + 2.0 kWh/HDD space heating)
+    end_w = date(2026, 11, 20)
+    dhw_kwh = {}
+    dhw_hdd = {}
+    for i in range(10):
+        d = date(2026, 7, 1) + timedelta(days=i)
+        dhw_kwh[d] = 5.0
+        dhw_hdd[d] = 0.0
+    for i in range(20):
+        d = end_w - timedelta(days=i)
+        dhw_kwh[d] = 5.0 + 2.0 * 10.0  # 25 kWh/day (5 DHW + 20 space heating)
+        dhw_hdd[d] = 10.0
+    # Space-heating kWh/HDD is cleanly 2.0 (NOT inflated to 2.5!)
+    assert kwh_per_hdd(dhw_kwh, dhw_hdd, end=end_w) == 2.0
+    fc = forecast_annual(8000.0, 2.0, 3100.0, date(2026, 11, 20), baseload_kwh_day=5.0)
+    assert fc["dhw_baseload_kwh_day"] == 5.0
+    assert fc["normalized_annual_kwh"] == round(2.0 * 3100.0 + 5.0 * 365, 1)
+    assert fc["forecast_annual_kwh"] > 8000.0
+
+    # Energisignatur heat_loss_w_per_k = slope_kwh_per_c * 1000 / 24
+    today = date(2026, 12, 6)
+    sig_kwh = {today - timedelta(days=21 - i): round(60.0 - 2.4 * (-2.0 + i * 0.6), 2) for i in range(1, 20)}
+    sig_temp = {(today - timedelta(days=21 - i)).isoformat(): round(-2.0 + i * 0.6, 1) for i in range(1, 20)}
+    sig = analyze_temp_consumption_correlation(sig_kwh, sig_temp, today=today, price_dkk_per_kwh=0.75)
+    assert sig["reliable"] is True
+    assert sig["slope_kwh_per_c"] == 2.4
+    assert sig["heat_loss_w_per_k"] == 100.0  # 2.4 kWh/°C/day = 100 W/K
+    assert sig["dkk_per_deg_c"] == 1.8
+
+    # Leak detection: summer low-kWh noise (4.5 vs 2.5 kWh) must NOT trigger (<5 kWh excess)
+    t_sum = date(2026, 7, 20)
+    sum_kwh = {t_sum: 4.5, **{t_sum - timedelta(days=7 * w): 2.5 for w in range(1, 6)}}
+    sum_hdd = {t_sum: 0.5, **{t_sum - timedelta(days=7 * w): 0.5 for w in range(1, 6)}}
+    sum_res = detect_abnormal_consumption(sum_kwh, sum_hdd, t_sum)
+    assert sum_res["abnormal"] is False
+    assert sum_res["reason"] == "weekday_average"  # below 3.0 HDD scaling floor

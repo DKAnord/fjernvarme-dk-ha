@@ -313,7 +313,9 @@ def test_issue_124_daily_eforsyning_sensors_and_ha_state_classes() -> None:
 
     cool = KMDCoolingSensor(coord, entry)
     assert cool.native_value == 36.5
-    assert cool.device_class == SensorDeviceClass.TEMPERATURE
+    assert cool.device_class == getattr(
+        SensorDeviceClass, "TEMPERATURE_DELTA", SensorDeviceClass.TEMPERATURE
+    )
     assert cool.state_class == SensorStateClass.MEASUREMENT
 
     day_e = KMDLatestDayEnergySensor(coord, entry)
@@ -373,3 +375,187 @@ def test_issue_124_daily_eforsyning_sensors_and_ha_state_classes() -> None:
     assert ov.extra_state_attributes["latest_reading"]["temp_forward"] == 69.5
     assert ov.extra_state_attributes["daily_m3"]["total"] == 1.8
     assert {"daily_m3", "daily_expected_kwh_history", "daily_expected_m3_history"} <= KMDOverviewSensor._unrecorded_attributes
+
+
+def test_tier0_energy_no_spike_and_overview_last_reset() -> None:
+    from datetime import date, datetime
+    from unittest.mock import patch
+    from kmd_easy_energy.insights import DK_TZ
+
+    entry = _entry()
+    # 1st of month / Jan 1: daily has no "total" (or None) while hourly_kwh holds 12-month 10,000 kWh backfill.
+    coord = _coord(
+        {
+            "annual": {"2026": 12500.0},
+            "daily": {"month": "Januar 2027", "days": {}},
+            "hourly_kwh": [{"DateFrom": "2026-11-01T00:00:00Z", "Value": 10500.0, "IsComplete": True}],
+            "entry_id": "test-entry",
+        }
+    )
+    with patch("kmd_easy_energy.sensor.copenhagen_today", return_value=date(2027, 1, 1)):
+        energy = KMDEnergySensor(coord, entry)
+        overview = KMDOverviewSensor(coord, entry)
+        # Never falls back to 12-month hourly_kwh (+10,500 kWh spike eliminated!)
+        assert energy.native_value is None
+        # Jan 1 with no 2027 annual key yet -> returns None (never falls back to MTD daily["total"])
+        assert overview.native_value is None
+        assert overview.last_reset is None
+
+    # Once 2027 annual arrives -> last_reset is 2027-01-01 00:00 Europe/Copenhagen
+    coord.data["annual"]["2027"] = 42.0
+    with patch("kmd_easy_energy.sensor.copenhagen_today", return_value=date(2027, 1, 2)):
+        overview = KMDOverviewSensor(coord, entry)
+        assert overview.native_value == 42.0
+        assert overview.last_reset == datetime(2027, 1, 1, 0, 0, 0, tzinfo=DK_TZ)
+
+
+def test_tier1_2_hygiene_unrecorded_metadata_diagnostic_and_device_info() -> None:
+    from homeassistant.const import EntityCategory
+    from kmd_easy_energy.binary_sensor import KMDSyncReminderBinarySensor
+    from kmd_easy_energy.button import KMDSyncButton
+    from kmd_easy_energy.sensor import (
+        KMDBaseSensor,
+        KMDBenchmarkSensor,
+        KMDForecastAnnualSensor,
+        KMDHDDSensor,
+        KMDLastSyncSensor,
+        KMDNormalizedAnnualSensor,
+    )
+
+    coord = _coord({"portal_url": "https://eforsyning.dk/test/", "integration_version": "1.9.0"})
+    coord.data_source = "E|Forsyning"
+    coord.uses_mitid = False
+    entry = _entry()
+
+    # Forecast/normalized sensors must NOT pollute HA Energy Dashboard consumption picker
+    norm = KMDNormalizedAnnualSensor(coord, entry)
+    fc = KMDForecastAnnualSensor(coord, entry)
+    assert norm.device_class is None
+    assert norm.state_class == SensorStateClass.MEASUREMENT
+    assert norm.native_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+    assert fc.device_class is None
+    assert fc.state_class == SensorStateClass.MEASUREMENT
+    assert fc.native_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+
+    # Expanded _unrecorded_attributes
+    required_unrecorded = {
+        "sync_message",
+        "mitid_username_masked",
+        "notify_service",
+        "capabilities",
+        "benchmark",
+        "portal_url",
+        "location",
+        "days_since_sync",
+        "entry_id",
+    }
+    assert required_unrecorded <= KMDBaseSensor._unrecorded_attributes
+
+    # Diagnostic category on sync entities
+    assert KMDLastSyncSensor(coord, entry).entity_category == EntityCategory.DIAGNOSTIC
+    assert KMDSyncReminderBinarySensor(coord, entry).entity_category == EntityCategory.DIAGNOSTIC
+
+    # Suggested display precision
+    assert KMDOverviewSensor(coord, entry).suggested_display_precision == 0
+    assert KMDEnergySensor(coord, entry).suggested_display_precision == 1
+    assert KMDVolumeSensor(coord, entry).suggested_display_precision == 2
+    assert KMDBalanceSensor(coord, entry).suggested_display_precision == 0
+    assert KMDHDDSensor(coord, entry).suggested_display_precision == 1
+
+    # Unified DeviceInfo across sensor, binary_sensor, and button
+    s_info = KMDEnergySensor(coord, entry).device_info
+    b_info = KMDSyncReminderBinarySensor(coord, entry).device_info
+    btn_info = KMDSyncButton(coord, entry).device_info
+    assert s_info == b_info == btn_info
+    assert s_info["manufacturer"] == "E|Forsyning"
+    assert s_info["configuration_url"] == "https://eforsyning.dk/test/"
+    assert s_info["sw_version"] == "1.9.0"
+
+    # Empty benchmark returns None unit (avoids recorder unit-mismatch repair)
+    assert KMDBenchmarkSensor(_coord({"benchmark": {}}), entry).native_unit_of_measurement is None
+
+
+def test_tier3_motivation_bonus_annual_rt_and_energisignatur_sensors() -> None:
+    from kmd_easy_energy.sensor import (
+        KMDAnnualReturnTempSensor,
+        KMDHeatLossSlopeSensor,
+        KMDMarginalColdCostSensor,
+        KMDMotivationAdjustmentSensor,
+        KMDMotivationBonusSensor,
+        KMDMotivationStatusSensor,
+        KMDSummerBaseloadSensor,
+    )
+
+    entry = _entry()
+    # 1. Return-temp bonus projection + opt-in annual return temp + Energisignatur
+    coord = _coord(
+        {
+            "return_temp": {"annual": {"2026": 27.5}},
+            "motivation_status": "bonus",
+            "motivation_dkk_per_kwh": -0.025,
+            "motivation_return_temp": 27.5,
+            "motivation_return_temp_basis": "annual",
+            "tariff": {"bonus_temp": 30.0, "penalty_temp": 40.0, "temp_weighting": "volume"},
+            "cost_estimate": {
+                "adjustment_dkk_per_kwh": -0.025,
+                "adjustment_pct": -3.7,
+                "est_annual_bonus_penalty_kr": -300,
+                "margin_to_threshold_c": 12.5,
+                "forecast_annual_kwh": 12000.0,
+            },
+            "insights": {
+                "daily_temp_corr": {
+                    "reliable": True,
+                    "r2_pct": 91.2,
+                    "days": 45,
+                    "heating_days": 38,
+                    "slope_kwh_per_c": 2.4,
+                    "heat_loss_w_per_k": 100.0,
+                    "dkk_per_deg_c": 1.68,
+                    "intercept_at_0c": 58.0,
+                    "warm_baseload_kwh_day": 5.2,
+                }
+            },
+        }
+    )
+    bonus = KMDMotivationBonusSensor(coord, entry)
+    assert bonus.native_value == -300.0
+    assert bonus.native_unit_of_measurement == "DKK"
+    assert bonus.device_class == SensorDeviceClass.MONETARY
+    assert bonus.extra_state_attributes["margin_to_threshold_c"] == 12.5
+    assert KMDOverviewSensor(coord, entry).extra_state_attributes["est_annual_bonus_penalty_kr"] == -300
+    assert KMDOverviewSensor(coord, entry).extra_state_attributes["margin_to_threshold_c"] == 12.5
+
+    ann_rt = KMDAnnualReturnTempSensor(coord, entry)
+    assert ann_rt.entity_registry_enabled_default is False
+    assert ann_rt.native_value == 27.5
+
+    hl = KMDHeatLossSlopeSensor(coord, entry)
+    mc = KMDMarginalColdCostSensor(coord, entry)
+    sb = KMDSummerBaseloadSensor(coord, entry)
+    assert hl.entity_registry_enabled_default is False
+    assert mc.entity_registry_enabled_default is False
+    assert sb.entity_registry_enabled_default is False
+    assert hl.native_value == 100.0 and hl.native_unit_of_measurement == "W/K"
+    assert mc.native_value == 1.68 and mc.native_unit_of_measurement == "DKK/°C/d"
+    assert sb.native_value == 5.2 and sb.native_unit_of_measurement == "kWh/d"
+
+    # 2. ΔT cooling motivation across status, adjustment, and annual bonus/penalty sensors
+    cool_coord = _coord(
+        {
+            "tariff": {
+                "motivation_mode": "cooling",
+                "cooling_min_temp": 25.0,
+                "motivation_dkk_per_kwh_per_k": 0.01,
+                "motivation_bonus": False,
+                "price_dkk_per_kwh": 0.60,
+            },
+            "cooling": {"latest": 21.0, "annual": {"2026": 21.0}, "penalty_type": "cooling"},
+            "degree_day": {"forecast_annual_kwh": 10000.0},
+        }
+    )
+    assert KMDMotivationStatusSensor(cool_coord, entry).native_value == "penalty"
+    assert KMDMotivationAdjustmentSensor(cool_coord, entry).native_value == 0.04
+    cool_bonus = KMDMotivationBonusSensor(cool_coord, entry)
+    assert cool_bonus.native_value == 400.0  # +400 kr penalty
+    assert cool_bonus.extra_state_attributes["margin_to_threshold_c"] == -4.0

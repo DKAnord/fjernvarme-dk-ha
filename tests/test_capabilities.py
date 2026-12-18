@@ -106,7 +106,14 @@ def test_sensors_only_created_when_backend_can_fill_them() -> None:
     entry = SimpleNamespace(entry_id="e1", title="T")
     kmd = {type(s).__name__ for s in sensors_for(_coord("kmd"), entry)}
     ef = {type(s).__name__ for s in sensors_for(_coord("eforsyning"), entry)}
-    assert len(kmd) == 19
+    assert len(kmd) == 24
+    assert {
+        "KMDMotivationBonusSensor",
+        "KMDAnnualReturnTempSensor",
+        "KMDHeatLossSlopeSensor",
+        "KMDMarginalColdCostSensor",
+        "KMDSummerBaseloadSensor",
+    } <= kmd
     assert "KMDBalanceSensor" in kmd and "KMDBalanceSensor" not in ef
     assert "KMDSettlementSensor" not in kmd and "KMDSettlementSensor" not in ef
     assert {
@@ -130,8 +137,16 @@ def test_sensors_only_created_when_backend_can_fill_them() -> None:
     kmd_stl = {type(s).__name__ for s in sensors_for(_coord("kmd", ["settlement"]), entry)}
     ef_stl = {type(s).__name__ for s in sensors_for(_coord("eforsyning", ["settlement"]), entry)}
     w_stl = {type(s).__name__ for s in sensors_for(_coord("wattson", ["settlement"]), entry)}
-    assert len(kmd_stl) == 20 and "KMDSettlementSensor" in kmd_stl
+    assert len(kmd_stl) == 25 and "KMDSettlementSensor" in kmd_stl
     assert "KMDSettlementSensor" in ef_stl and "KMDSettlementSensor" in w_stl
+
+    # Motivation sensors are also gated on CAP_COOLING for ΔT-only backends (e.g. Verdo)
+    verdo_cool = {type(s).__name__ for s in sensors_for(_coord("verdo", ["cooling"]), entry)}
+    assert {
+        "KMDMotivationStatusSensor",
+        "KMDMotivationAdjustmentSensor",
+        "KMDMotivationBonusSensor",
+    } <= verdo_cool
 
 
 def test_issue_124_detected_capabilities_and_sensors() -> None:

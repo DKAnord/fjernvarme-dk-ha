@@ -1,0 +1,42 @@
+name: Bekræft eller tilføj varmeværk / Utility report
+description: Rapporter live-test af et varmeværk eller ønsk et nyt dansk fjernvarmeværk
+title: "[Værk]: "
+labels: ["utility"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Har du testet et varmeværk live, eller mangler dit værk i listen?
+        Udfyld felterne herunder (del **ingen** adgangskoder, tokens eller kundenumre).
+  - type: input
+    id: utility_name
+    attributes:
+      label: Værkets navn & by
+      placeholder: "Fx Hjørring Varmeforsyning (Hjørring)"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Portal / platform
+      options:
+        - "KMD Easy Energy / Min Forsyning"
+        - "E|Forsyning"
+        - "Verdo Selvbetjening"
+        - "KMD EnergyKey / Webtools 3"
+        - "Watts On"
+        - "Anden / Ved ikke"
+    validations:
+      required: true
+  - type: input
+    id: portal_url
+    attributes:
+      label: Portal-URL (hvis kendt)
+      placeholder: "https://..."
+  - type: textarea
+    id: details
+    attributes:
+      label: Hvad virker / teknisk kompatibilitet
+      description: Fx hvilke enheder der hentes (kWh, m³, fremløb/retur °C, regninger), eller link til værkets officielle takstblad.
+    validations:
+      required: true

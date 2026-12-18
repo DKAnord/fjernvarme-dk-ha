@@ -60,6 +60,9 @@ Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Pl
 
 ### ✅ Bekræftet live (82 værker)
 
+<details>
+<summary>Vis alle 82 live-bekræftede varmeværker (KMD, Verdo, Webtools, Watts On &amp; E|Forsyning)</summary>
+
 | Værk | By | Platform | Portal |
 |---|---|---|---|
 | **Kredsløb** | Aarhus / Brabrand | KMD Easy Energy | https://minvarme.kredslob.dk/ |
@@ -144,6 +147,8 @@ Komplet, **100 % lokal** Home Assistant-integration (`kmd_easy_energy`) med **Pl
 | **Give Fjernvarme A.m.b.a.** | Give | E\|Forsyning | https://eforsyning.dk/give-fjernvarme/ |
 | **Billund Varmeværk a.m.b.a.** | Billund | E\|Forsyning | https://eforsyning.dk/billundvarmevaerk/ |
 | **Hjørring Varmeforsyning** | Hjørring | E\|Forsyning | https://eforsyning.dk/hjvarme/ |
+
+</details>
 
 <details>
 <summary>Øvrige 19 forudfyldte værker (🧪 afventer 1. live-test) + 300+ E|Forsyning-værker</summary>

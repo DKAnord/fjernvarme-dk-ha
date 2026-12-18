@@ -1,0 +1,39 @@
+name: Fejlrapport / Bug report
+description: Rapportér en fejl i Dansk Fjernvarme-integrationen eller dashboard-kortet
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Tak fordi du hjælper med at forbedre **Dansk Fjernvarme**!
+        Del **aldrig** MitID-koder, adgangskoder, tokens eller kundenumre.
+        Indbygget diagnostik fra Home Assistant redigerer automatisk persondata.
+  - type: input
+    id: utility
+    attributes:
+      label: Fjernvarmeværk & platform
+      description: Fx Kredsløb (KMD), Hjørring (E|Forsyning), Verdo (Herning), Aalborg (Watts On), Frederiksberg (Webtools)
+      placeholder: "Fx Kredsløb (KMD Easy Energy)"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Integrations- og Home Assistant-version
+      placeholder: "Fx Dansk Fjernvarme 1.x.y / HA 2026.12"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Hvad skete der?
+      description: Beskriv fejlen kort, hvad du forventede, og hvordan den kan genskabes.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevante HA-logs eller diagnostik (valgfrit)
+      description: Indsæt evt. loglinjer fra Indstillinger → System → Logfiler (uden persondata).
+      render: text

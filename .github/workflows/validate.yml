@@ -5,12 +5,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   hacs:
     name: HACS validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa
         with:
           category: integration
@@ -19,19 +22,19 @@ jobs:
     name: Hassfest validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Pinned to home-assistant/actions main (2026-11-19) instead of floating @master.
       - uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c
 
   syntax:
-    name: Syntax & privacy checks
+    name: Syntax, JS tests & privacy checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
-      - uses: actions/setup-node@v4
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Python syntax check
@@ -41,9 +44,35 @@ jobs:
         run: |
           node --check dist/kmd-easy-energy-card.js
           cmp -s dist/kmd-easy-energy-card.js custom_components/kmd_easy_energy/frontend/kmd-easy-energy-card.js
+      - name: JS test suite
+        run: |
+          node --test tests/js/*.test.js
       - name: Validate hacs.json
         run: |
           node -e 'const h=JSON.parse(require("fs").readFileSync("hacs.json","utf8")); if(!/^\d{4}\.\d+\.\d+$/.test(h.homeassistant||"")) throw new Error("hacs.json needs homeassistant minimum version")'
       - name: No private data
         run: |
           ! grep -rEn "192\.168\.|ntfy\.sh|ses-home|pixel_10|Hasselager" --include=*.py --include=*.js --include=*.json --include=*.yaml --include=*.md .
+
+  pytest:
+    name: Python test suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements-test.txt
+            custom_components/kmd_easy_energy/manifest.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install test & integration dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test.txt
+          python -c 'import json, subprocess, sys; reqs = json.load(open("custom_components/kmd_easy_energy/manifest.json", encoding="utf-8"))["requirements"]; subprocess.check_call([sys.executable, "-m", "pip", "install", *reqs])'
+      - name: Run pytest
+        run: pytest -q

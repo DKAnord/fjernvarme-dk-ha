@@ -147,7 +147,8 @@ def prune_hourly_store(
     pruned: dict[str, float] = {}
     for k, v in sorted(store.items()):
         try:
-            dt = datetime.fromisoformat(k).astimezone(CPH_TZ)
+            raw_dt = datetime.fromisoformat(k)
+            dt = raw_dt.astimezone(CPH_TZ) if raw_dt.tzinfo is not None else raw_dt.replace(tzinfo=CPH_TZ)
         except ValueError:
             continue
         if hr_cutoff <= dt < hr_ceil:
@@ -191,7 +192,8 @@ def build_hourly_profile(
         ):
             continue
         try:
-            loc = datetime.fromisoformat(start_iso).astimezone(CPH_TZ)
+            raw_loc = datetime.fromisoformat(start_iso)
+            loc = raw_loc.astimezone(CPH_TZ) if raw_loc.tzinfo is not None else raw_loc.replace(tzinfo=CPH_TZ)
         except ValueError:
             continue
         day = loc.date().isoformat()

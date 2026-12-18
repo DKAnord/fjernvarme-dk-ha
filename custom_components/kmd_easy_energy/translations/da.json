@@ -550,16 +550,16 @@
   },
   "exceptions": {
     "entry_not_found": {
-      "message": "Konfigurationen '{entry_id}' blev ikke fundet."
+      "message": "Konfigurationen {entry_id} blev ikke fundet."
     },
     "utility_not_found": {
-      "message": "Ingen konfiguration fundet for værket '{utility_id}'."
+      "message": "Ingen konfiguration fundet for værket {utility_id}."
     },
     "no_loaded_entry": {
       "message": "Ingen indlæst Dansk Fjernvarme-konfiguration blev fundet."
     },
     "entry_not_loaded": {
-      "message": "Konfigurationen '{entry_id}' er deaktiveret eller ikke indlæst."
+      "message": "Konfigurationen {entry_id} er deaktiveret eller ikke indlæst."
     },
     "sync_failed": {
       "message": "Synkronisering fejlede: {error}"

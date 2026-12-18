@@ -70,6 +70,7 @@ from .utilities_catalog import (
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["sensor", "button", "binary_sensor"]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 KMDEasyEnergyConfigEntry: TypeAlias = ConfigEntry[KMDEasyEnergyCoordinator]
 

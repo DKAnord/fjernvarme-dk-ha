@@ -2115,7 +2115,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return set()
         for start_s in store:
             try:
-                day_iso = datetime.fromisoformat(str(start_s)).astimezone(DK_TZ).date().isoformat()
+                raw_dt = datetime.fromisoformat(str(start_s))
+                loc_dt = raw_dt.astimezone(DK_TZ) if raw_dt.tzinfo is not None else raw_dt.replace(tzinfo=DK_TZ)
+                day_iso = loc_dt.date().isoformat()
             except ValueError:
                 continue
             by_day[day_iso] = by_day.get(day_iso, 0) + 1

@@ -39,7 +39,9 @@ PROFILE_DAYS = 30
 
 
 def _local_day(iso: str) -> str:
-    return datetime.fromisoformat(iso).astimezone(CPH_TZ).date().isoformat()
+    dt = datetime.fromisoformat(iso)
+    loc = dt.astimezone(CPH_TZ) if dt.tzinfo is not None else dt.replace(tzinfo=CPH_TZ)
+    return loc.date().isoformat()
 
 
 def apply_wattson_data(

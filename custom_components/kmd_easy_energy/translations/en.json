@@ -550,16 +550,16 @@
   },
   "exceptions": {
     "entry_not_found": {
-      "message": "Config entry '{entry_id}' was not found."
+      "message": "Config entry {entry_id} was not found."
     },
     "utility_not_found": {
-      "message": "No config entry found for utility '{utility_id}'."
+      "message": "No config entry found for utility {utility_id}."
     },
     "no_loaded_entry": {
       "message": "No loaded Dansk Fjernvarme config entry was found."
     },
     "entry_not_loaded": {
-      "message": "Config entry '{entry_id}' is disabled or not loaded."
+      "message": "Config entry {entry_id} is disabled or not loaded."
     },
     "sync_failed": {
       "message": "Sync failed: {error}"

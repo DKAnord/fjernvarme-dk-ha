@@ -209,7 +209,6 @@
       "eforsyning_missing": "Enter both consumer number / e-mail and web PIN / password.",
       "eforsyning_supplier_required": "The supplier id or portal URL is required for this utility.",
       "eforsyning_supplier_lookup_failed": "Could not resolve a valid supplier id from that URL/slug. Check the portal address (e.g. eforsyning.dk/horsens) or paste the supplier UUID directly.",
-      "eforsyning_directory_failed": "Could not fetch the utility list from eforsyning.dk — enter the utility URL, slug, or supplier id instead.",
       "wattson_missing": "Paste the address starting with msauth:// (or a refresh token).",
       "wattson_no_code": "No complete code= found in what you pasted — the address looks missing code= or truncated with ... / … (for example via Ctrl+C in Firefox). Right-click location under Network → Headers and choose Copy value, then retry.",
       "wattson_state_mismatch": "That address belongs to an expired login link (for example after a Home Assistant restart). Scroll up to step 1 in this dialog, close the old Watts On tab, and open Open the Watts On login in a new tab.",
@@ -227,7 +226,8 @@
       "verdo_missing": "Enter both e-mail and password.",
       "verdo_invalid_auth": "Verdo Selvbetjening rejected the e-mail or password.",
       "verdo_cannot_connect": "Could not connect to Verdo Selvbetjening (check network and try again).",
-      "verdo_no_heat_contract": "No district heating contract (Varme) was found on this Verdo account."
+      "verdo_no_heat_contract": "No district heating contract (Varme) was found on this Verdo account.",
+      "invalid_portal_url": "Enter a valid public HTTPS portal URL (e.g. minvarme.kredslob.dk)."
     }
   },
   "options": {
@@ -235,7 +235,6 @@
       "init": {
         "title": "Dansk Fjernvarme — Settings",
         "data": {
-          "portal_url": "Portal URL",
           "location_name": "City / Location label",
           "notify_service": "Mobile push notify service (optional)",
           "bonus_temp": "Expected return / bonus threshold (°C, 0 = from E|Forsyning / default)",
@@ -259,7 +258,8 @@
           "auto_sync_hour": "Automatic sync anchor hour (0–23)",
           "wattson_energy_unit": "Watts On: energy unit (auto = meter metadata/heuristic)",
           "wattson_endpoint": "Watts On: advanced endpoint template (empty = automatic, e.g. heating/api/consumptions/DEVICE_ID)",
-          "kmd_supply": "Customer relationship / heat meter (KMD)"
+          "kmd_supply": "Customer relationship / heat meter (KMD)",
+          "include_otp_in_push": "Include 4-digit MitID code in mobile push (opt-in)"
         },
         "description": "Outdoor temperature (graddage/HDD17, kWh per degree day, temperature lines): an optional Home Assistant outdoor sensor is used first (local, from the recorder's long-term statistics). Days without sensor statistics use Open-Meteo (external weather service) at your Home Assistant home location, or at the coordinates below if you fill them in.",
         "data_description": {
@@ -267,7 +267,8 @@
           "latitude": "Leave empty to use the Home Assistant home location (Settings → System → General). Only fill in to use another place for Open-Meteo. The utility's location is only used if Home Assistant has no home location.",
           "longitude": "Fill in together with latitude, or leave both empty.",
           "aconto_dkk_per_year": "On E|Forsyning, both advance payments (aconto) and expected settlement balance are fetched automatically from the utility's calculated heating statement — leave at 0. Only enter your annual heating aconto manually on KMD / Watts On / Webtools with full-year billing (1 Jan–31 Dec), or to override E|Forsyning. Manual aconto requires all fixed fees (area/capacity fee and any meter subscription) to be filled in first; quarterly or monthly billed utilities (e.g. Kredsløb, Frederikshavn) have no annual aconto settlement.",
-          "kmd_supply": "If Min Forsyning has several customer relationships (e.g. electricity and district heating + water), choose Heat (Varme). The list appears after the first sync. Electricity (E17) is never selected automatically."
+          "kmd_supply": "If Min Forsyning has several customer relationships (e.g. electricity and district heating + water), choose Heat (Varme). The list appears after the first sync. Electricity (E17) is never selected automatically.",
+          "include_otp_in_push": "Disabled by default for privacy (mobile push passes through external push services and the Home Assistant recorder). Enable only if you approve MitID on the same phone and want the 4-digit code shown in the push banner."
         }
       }
     },
@@ -361,6 +362,21 @@
       },
       "last_sync": {
         "name": "Last synced"
+      },
+      "motivation_annual_bonus_penalty": {
+        "name": "Estimated annual motivation bonus/penalty"
+      },
+      "annual_return_temperature": {
+        "name": "Annual weighted return temperature"
+      },
+      "heat_loss_slope": {
+        "name": "House heat loss (energy signature)"
+      },
+      "marginal_cold_cost": {
+        "name": "Marginal heating cost per °C"
+      },
+      "summer_dhw_baseload": {
+        "name": "Summer hot-water baseload"
       }
     },
     "button": {
@@ -393,6 +409,169 @@
         "12": "Every 12 hours",
         "24": "Once daily (24 h)"
       }
+    }
+  },
+  "services": {
+    "update_token": {
+      "name": "Sync with a manual access token",
+      "description": "Advanced fallback. Runs one sync with a Bearer token you obtained yourself. The token is used for this sync only and is not stored.",
+      "fields": {
+        "access_token": {
+          "name": "Access token",
+          "description": "Bearer token (with or without Bearer prefix)."
+        },
+        "customer_id": {
+          "name": "Customer ID",
+          "description": "Optional Customer-Id header value."
+        },
+        "customer_number": {
+          "name": "Customer number",
+          "description": "Optional Customer-Number header value."
+        },
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Optional — defaults to the first loaded entry."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Reload cached data",
+      "description": "Re-read cached data and recompute derived values without contacting the utility.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Optional — refreshes all loaded entries if omitted."
+        }
+      }
+    },
+    "configure_utility": {
+      "name": "Configure utility and setup",
+      "description": "Configure utility portal, location, thresholds, and optionally start MitID sync or complete initial setup.",
+      "fields": {
+        "utility_id": {
+          "name": "Utility ID"
+        },
+        "portal_url": {
+          "name": "Portal URL"
+        },
+        "location_name": {
+          "name": "Location name"
+        },
+        "bonus_temp": {
+          "name": "Expected return / bonus temp (°C, 0 = auto)"
+        },
+        "penalty_temp": {
+          "name": "Return temp penalty (°C, 0 = auto)"
+        },
+        "forward_temp": {
+          "name": "Forward/supply temp override (°C, 0 = auto)"
+        },
+        "price_dkk_per_kwh": {
+          "name": "Heat price incl. VAT (DKK/kWh, 0 = default)"
+        },
+        "motivation_pct_per_k": {
+          "name": "Motivation tariff (% per °C, 0 = default)"
+        },
+        "motivation_dkk_per_kwh_per_k": {
+          "name": "Motivation tariff (DKK/kWh/°C, 0 = default)"
+        },
+        "fixed_fee_dkk_per_m2_year": {
+          "name": "Annual area fee incl. VAT (DKK/m²/year, 0 = default)"
+        },
+        "heated_area_m2": {
+          "name": "Heated area (m², 0 = unset)"
+        },
+        "fixed_fee_dkk_per_year": {
+          "name": "Flat annual fee incl. VAT (DKK/year, 0 = none)"
+        },
+        "aconto_dkk_per_year": {
+          "name": "Annual advance payment / aconto (DKK/year, 0 = auto)"
+        },
+        "mitid_username": {
+          "name": "MitID User ID"
+        },
+        "notify_service": {
+          "name": "Mobile notify service"
+        },
+        "start_sync": {
+          "name": "Start MitID sync"
+        },
+        "complete_setup": {
+          "name": "Complete initial setup"
+        },
+        "entry_id": {
+          "name": "Config entry"
+        }
+      }
+    },
+    "reset_setup": {
+      "name": "Reset initial setup",
+      "description": "Switch the dashboard back into Initial Setup Mode.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry"
+        }
+      }
+    },
+    "start_mitid_sync": {
+      "name": "Start MitID sync",
+      "description": "Start the built-in MitID login to fetch fresh heating data.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Optional — defaults to the first loaded entry."
+        },
+        "utility_id": {
+          "name": "Utility ID",
+          "description": "Optional alternative to config entry (e.g. kredslob)."
+        },
+        "mitid_username": {
+          "name": "MitID User ID"
+        },
+        "notify_service": {
+          "name": "Mobile notify service"
+        }
+      }
+    },
+    "sync": {
+      "name": "Sync now",
+      "description": "Fetch new district heating data using the configured backend.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Optional — defaults to the first loaded entry."
+        },
+        "utility_id": {
+          "name": "Utility ID",
+          "description": "Optional alternative to config entry (e.g. kredslob)."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "entry_not_found": {
+      "message": "Config entry '{entry_id}' was not found."
+    },
+    "utility_not_found": {
+      "message": "No config entry found for utility '{utility_id}'."
+    },
+    "no_loaded_entry": {
+      "message": "No loaded Dansk Fjernvarme config entry was found."
+    },
+    "entry_not_loaded": {
+      "message": "Config entry '{entry_id}' is disabled or not loaded."
+    },
+    "sync_failed": {
+      "message": "Sync failed: {error}"
+    },
+    "invalid_portal_url": {
+      "message": "Portal URL must be a valid public HTTPS address."
+    }
+  },
+  "issues": {
+    "auth_failed": {
+      "title": "Authentication failed for {utility_name}",
+      "description": "Automatic sync for {utility_name} ({data_source}) failed repeatedly because the login was rejected or expired. Open Settings → Devices & services → Dansk Fjernvarme and choose Reconfigure to sign in again. This issue clears automatically after the next successful sync."
     }
   }
 }

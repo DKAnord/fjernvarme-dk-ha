@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import time
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import voluptuous as vol
 
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     EntitySelector,
@@ -99,6 +97,7 @@ from .const import (
     CONF_FIXED_FEE_DKK_PER_M2_YEAR,
     CONF_HEATED_AREA_M2,
     CONF_FIXED_FEE_DKK_PER_YEAR,
+    CONF_INCLUDE_OTP_IN_PUSH,
     CONF_NORMAL_HDD_YEAR,
     CONF_NOTIFY_SERVICE,
     CONF_PENALTY_TEMP,
@@ -129,6 +128,7 @@ from .const import (
     DEFAULT_AUTO_SYNC_HOUR,
     DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND,
     DEFAULT_AUTO_SYNC_INTERVAL_HOURS,
+    DEFAULT_INCLUDE_OTP_IN_PUSH,
     DEFAULT_SYNC_REMINDER,
     DEFAULT_SYNC_REMINDER_BY_BACKEND,
     DEFAULT_WT_ITEM_CATEGORY,
@@ -137,7 +137,11 @@ from .const import (
     VERDO_AUTH_PASSWORD,
     VERDO_DEFAULT_PORTAL_URL,
 )
-from .util import unique_id_for
+from .util import unique_id_for, validate_public_https_url
+from .utilities_catalog import (
+    async_load_utilities_for_flow,
+    load_utilities_for_flow as _load_utilities,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -225,13 +229,21 @@ def _clean_input(value: Any) -> str:
 
 
 def _normalize_kmd_portal_url(raw: Any, fallback: str = "") -> str:
-    """Normalize a KMD portal URL, prepending https:// when scheme is omitted."""
+    """Normalize and validate a KMD portal URL as a public HTTPS address.
+
+    Prepends ``https://`` when the scheme is omitted (e.g. ``minvarme.kredslob.dk``).
+    Raises ``ValueError`` for non-HTTPS schemes (``http://``, ``file://``, ``ftp://``),
+    localhost, private/loopback IPs, or malformed URLs.
+    """
     text = _clean_input(raw or fallback).strip("'\"<>")
     if not text or text in ("https://", "http://"):
-        return text
+        raise ValueError("Portal URL must be a valid public HTTPS address")
     if "://" not in text and "." in text:
-        return f"https://{text.lstrip('/')}"
-    return text
+        text = f"https://{text.lstrip('/')}"
+    validated = validate_public_https_url(text)
+    if not validated:
+        raise ValueError("Portal URL must be a valid public HTTPS address")
+    return validated
 
 
 def _clean_supplier_input(value: Any) -> str:
@@ -371,26 +383,14 @@ def _installation_label(inst: dict[str, Any]) -> str:
     return f"{addr} (installation {nr})" if addr else f"Installation {nr}"
 
 
-def _load_utilities() -> list[dict[str, Any]]:
-    """Load utilities from bundled utilities.json (run in executor)."""
-    path = Path(__file__).parent / "utilities.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        items = data.get("utilities") or data.get("verified_or_high_confidence") or []
-        return [u for u in items if isinstance(u, dict) and u.get("name")]
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("Could not load utilities.json: %s", err)
-        return [
-            {
-                "id": "kredslob",
-                "name": "Kredsløb",
-                "city": "Aarhus",
-                "portal_url": "https://minvarme.kredslob.dk/",
-                "status": "confirmed",
-                "tier": "confirmed",
-                "notes": "Confirmed working.",
-            }
-        ]
+def _options_without_shadowed(
+    entry: config_entries.ConfigEntry, keys: tuple[str, ...]
+) -> dict[str, Any] | None:
+    """Return a copy of entry.options with shadowed data keys removed, or None if unchanged."""
+    opts = dict(getattr(entry, "options", None) or {})
+    drop = set(keys) | {CONF_PORTAL_URL}
+    cleaned = {k: v for k, v in opts.items() if k not in drop}
+    return cleaned if cleaned != opts else None
 
 
 def _status_badge(status: str | None) -> str:
@@ -513,9 +513,11 @@ def _notify_service_selector(hass: Any, current: str = "") -> SelectSelector:
 
 def _kmd_supply_options(hass: Any, entry: config_entries.ConfigEntry) -> list[SelectOptionDict]:
     """Heat-meter choices from the last sync (labels have no addresses or ids)."""
-    entry_id = getattr(entry, "entry_id", None)
-    domain_data = (getattr(hass, "data", {}) or {}).get(DOMAIN) or {}
-    coordinator = domain_data.get(entry_id) if entry_id else None
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        entry_id = getattr(entry, "entry_id", None)
+        domain_data = (getattr(hass, "data", {}) or {}).get(DOMAIN) or {}
+        coordinator = domain_data.get(entry_id) if entry_id else None
     data = (getattr(coordinator, "data", None) or {}) if coordinator is not None else {}
     meters = ((data.get("kmd_supplies") or {}).get("meters") or [])
     heat = [m for m in meters if isinstance(m, dict) and m.get("kind") == "heat" and m.get("key")]
@@ -574,9 +576,9 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Step 1: smart utility dropdown (or direct 1-step API submission)."""
-        utilities = await self.hass.async_add_executor_job(_load_utilities)
+        utilities = await async_load_utilities_for_flow(self.hass)
         self._utilities_cache = utilities
 
         if user_input is not None:
@@ -647,44 +649,51 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_auth(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Step 2: utility portal, MitID User ID and optional notify service."""
         errors: dict[str, str] = {}
         u = self._selected_utility
 
         if user_input is not None:
-            portal_url = _normalize_kmd_portal_url(user_input.get(CONF_PORTAL_URL), u.get("portal_url") or "")
-            customer_id = _clean_input(user_input.get(CONF_CUSTOMER_ID))
-            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
-            mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
-            notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
+            try:
+                portal_url = _normalize_kmd_portal_url(
+                    user_input.get(CONF_PORTAL_URL), u.get("portal_url") or ""
+                )
+            except ValueError:
+                errors[CONF_PORTAL_URL] = "invalid_portal_url"
+                portal_url = ""
+            if not errors:
+                customer_id = _clean_input(user_input.get(CONF_CUSTOMER_ID))
+                location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
+                mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+                notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
 
-            entry_data: dict[str, Any] = {
-                CONF_UTILITY: u.get("name") or "KMD Easy Energy",
-                CONF_UTILITY_ID: u.get("id", "custom"),
-                CONF_UTILITY_STATUS: u.get("status", "pending_test"),
-                CONF_PORTAL_URL: portal_url,
-                CONF_LOCATION_NAME: location_name,
-            }
-            if mitid_username:
-                entry_data[CONF_MITID_USERNAME] = mitid_username
-            if notify_service:
-                entry_data[CONF_NOTIFY_SERVICE] = notify_service
-            if u.get("latitude") is not None:
-                # Utility metadata / last-resort Open-Meteo location (the HA
-                # home location wins; only options can override it).
-                entry_data[CONF_UTILITY_LATITUDE] = u["latitude"]
-                entry_data[CONF_UTILITY_LONGITUDE] = u["longitude"]
+                entry_data: dict[str, Any] = {
+                    CONF_UTILITY: u.get("name") or "KMD Easy Energy",
+                    CONF_UTILITY_ID: u.get("id", "custom"),
+                    CONF_UTILITY_STATUS: u.get("status", "pending_test"),
+                    CONF_PORTAL_URL: portal_url,
+                    CONF_LOCATION_NAME: location_name,
+                }
+                if mitid_username:
+                    entry_data[CONF_MITID_USERNAME] = mitid_username
+                if notify_service:
+                    entry_data[CONF_NOTIFY_SERVICE] = notify_service
+                if u.get("latitude") is not None:
+                    # Utility metadata / last-resort Open-Meteo location (the HA
+                    # home location wins; only options can override it).
+                    entry_data[CONF_UTILITY_LATITUDE] = u["latitude"]
+                    entry_data[CONF_UTILITY_LONGITUDE] = u["longitude"]
 
-            if customer_id:
-                entry_data[CONF_CUSTOMER_ID] = customer_id
-            await self._async_set_entry_unique_id(
-                entry_data.get(CONF_UTILITY_ID), entry_data.get(CONF_PORTAL_URL)
-            )
-            return self.async_create_entry(
-                title=entry_data[CONF_UTILITY],
-                data=entry_data,
-            )
+                if customer_id:
+                    entry_data[CONF_CUSTOMER_ID] = customer_id
+                await self._async_set_entry_unique_id(
+                    entry_data.get(CONF_UTILITY_ID), entry_data.get(CONF_PORTAL_URL)
+                )
+                return self.async_create_entry(
+                    title=entry_data[CONF_UTILITY],
+                    data=entry_data,
+                )
 
         status_badge = _status_badge(u.get("status"))
         schema = vol.Schema(
@@ -710,7 +719,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_eforsyning_directory(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Searchable live directory of E|Forsyning district-heating utilities."""
         errors: dict[str, str] = {}
         if not self._ef_directory:
@@ -779,7 +788,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_eforsyning_supplier(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Disambiguate when an E|Forsyning portal page embeds multiple suppliers."""
         if user_input is not None:
             chosen_id = str(user_input.get(CONF_EF_SUPPLIER_ID) or "").strip()
@@ -821,7 +830,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_eforsyning(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """E|Forsyning: forbrugernummer/webpinkode or e-mail/password instead of MitID."""
         errors: dict[str, str] = {}
         u = self._selected_utility
@@ -924,7 +933,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_eforsyning_installation(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Pick the installation when the account has more than one."""
         if user_input is not None:
             self._ef_pending[CONF_EF_INSTALLATION_ID] = str(user_input[CONF_EF_INSTALLATION_ID])
@@ -948,7 +957,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    def _create_eforsyning_entry(self) -> FlowResult:
+    def _create_eforsyning_entry(self) -> ConfigFlowResult:
         data = dict(self._ef_pending)
         self._ef_pending = {}
         return self.async_create_entry(
@@ -1099,7 +1108,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_wattson(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Watts On: open the login link, paste the final msauth:// address."""
         errors: dict[str, str] = {}
         u = self._selected_utility
@@ -1154,7 +1163,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_wattson_device(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Pick the heat meter when there are several (or none recognised)."""
         if user_input is not None:
             self._watts_pending[CONF_WATTS_DEVICE_ID] = str(user_input[CONF_WATTS_DEVICE_ID])
@@ -1174,7 +1183,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    def _create_wattson_entry(self) -> FlowResult:
+    def _create_wattson_entry(self) -> ConfigFlowResult:
         data = dict(self._watts_pending)
         self._watts_pending = {}
         self._watts_devices = []
@@ -1194,7 +1203,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure_wattson(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Log in to Watts On again (e.g. after the session expired)."""
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
@@ -1204,17 +1213,23 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 assert client is not None
-                if entry.unique_id and wattson_unique_id(client.user_id or "") != entry.unique_id:
-                    errors["base"] = "wattson_wrong_account"
-                else:
-                    updates: dict[str, Any] = {
-                        CONF_WATTS_REFRESH_TOKEN: client.refresh_token,
-                        CONF_WATTS_USER_ID: client.user_id,
-                    }
-                    if expires:
-                        updates[CONF_WATTS_REFRESH_EXPIRES_AT] = expires
+                try:
+                    if entry.unique_id and wattson_unique_id(client.user_id or "") != entry.unique_id:
+                        errors["base"] = "wattson_wrong_account"
+                    else:
+                        updates: dict[str, Any] = {
+                            CONF_WATTS_REFRESH_TOKEN: client.refresh_token,
+                            CONF_WATTS_USER_ID: client.user_id,
+                        }
+                        if expires:
+                            updates[CONF_WATTS_REFRESH_EXPIRES_AT] = expires
+                        cleaned_opts = _options_without_shadowed(entry, ())
+                        kwargs: dict[str, Any] = {"data_updates": updates}
+                        if cleaned_opts is not None:
+                            kwargs["options"] = cleaned_opts
+                        return self.async_update_reload_and_abort(entry, **kwargs)
+                finally:
                     client.discard()
-                    return self.async_update_reload_and_abort(entry, data_updates=updates)
         login = self._watts_form_login()
         return self.async_show_form(
             step_id="reconfigure_wattson",
@@ -1229,7 +1244,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Allow updating portal URL, MitID User ID, notify service or customer ID."""
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
@@ -1245,29 +1260,40 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_reconfigure_verdo(user_input)
 
         if user_input is not None:
-            portal_url = _normalize_kmd_portal_url(
-                user_input.get(CONF_PORTAL_URL), current_data.get(CONF_PORTAL_URL) or ""
-            )
-            customer_id = _clean_input(user_input.get(CONF_CUSTOMER_ID))
-            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME))
-            mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
-            notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
+            try:
+                portal_url = _normalize_kmd_portal_url(
+                    user_input.get(CONF_PORTAL_URL), current_data.get(CONF_PORTAL_URL) or ""
+                )
+            except ValueError:
+                errors[CONF_PORTAL_URL] = "invalid_portal_url"
+                portal_url = ""
+            if not errors:
+                customer_id = _clean_input(user_input.get(CONF_CUSTOMER_ID))
+                location_name = _clean_input(user_input.get(CONF_LOCATION_NAME))
+                mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+                notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
 
-            updates: dict[str, Any] = {
-                CONF_PORTAL_URL: portal_url,
-                CONF_LOCATION_NAME: location_name,
-            }
-            if mitid_username:
-                updates[CONF_MITID_USERNAME] = mitid_username
-            if notify_service:
-                updates[CONF_NOTIFY_SERVICE] = notify_service
-            if customer_id:
-                updates[CONF_CUSTOMER_ID] = customer_id
-
-            return self.async_update_reload_and_abort(
-                entry,
-                data_updates=updates,
-            )
+                updates: dict[str, Any] = {
+                    CONF_PORTAL_URL: portal_url,
+                    CONF_LOCATION_NAME: location_name,
+                    CONF_MITID_USERNAME: mitid_username,
+                    CONF_NOTIFY_SERVICE: notify_service,
+                    CONF_CUSTOMER_ID: customer_id,
+                }
+                cleaned_opts = _options_without_shadowed(
+                    entry,
+                    (
+                        CONF_PORTAL_URL,
+                        CONF_LOCATION_NAME,
+                        CONF_MITID_USERNAME,
+                        CONF_NOTIFY_SERVICE,
+                        CONF_CUSTOMER_ID,
+                    ),
+                )
+                kwargs: dict[str, Any] = {"data_updates": updates}
+                if cleaned_opts is not None:
+                    kwargs["options"] = cleaned_opts
+                return self.async_update_reload_and_abort(entry, **kwargs)
 
         schema = vol.Schema(
             {
@@ -1308,7 +1334,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure_eforsyning(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Change forbrugernummer / e-mail / password / forsyningid (empty password = keep)."""
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
@@ -1358,10 +1384,11 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         and not data.get(CONF_EF_INSTALLATION_ID)
                     ):
                         updates[CONF_EF_INSTALLATION_ID] = str(installs[0]["InstallationNr"])
-                    return self.async_update_reload_and_abort(
-                        entry,
-                        data_updates=updates,
-                    )
+                    cleaned_opts = _options_without_shadowed(entry, ())
+                    kwargs: dict[str, Any] = {"data_updates": updates}
+                    if cleaned_opts is not None:
+                        kwargs["options"] = cleaned_opts
+                    return self.async_update_reload_and_abort(entry, **kwargs)
         schema = vol.Schema(
             {
                 vol.Required(CONF_EF_USERNAME, default=str(data.get(CONF_EF_USERNAME) or "")): str,
@@ -1383,7 +1410,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     # ------------------------------------------------------------------
     async def async_step_webtools(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Webtools 3: portal URL (if custom), username, and password."""
         errors: dict[str, str] = {}
         u = self._selected_utility
@@ -1465,7 +1492,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_webtools_meter(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Pick the district heating meter when the Webtools account has more than one."""
         if user_input is not None:
             chosen_id = str(user_input[CONF_WT_ITEM_ID])
@@ -1492,7 +1519,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    def _create_webtools_entry(self) -> FlowResult:
+    def _create_webtools_entry(self) -> ConfigFlowResult:
         data = dict(self._wt_pending)
         self._wt_pending = {}
         self._wt_meters = []
@@ -1508,7 +1535,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure_webtools(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Update Webtools username, password (empty = keep) or portal URL."""
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
@@ -1553,7 +1580,11 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 updates[CONF_WT_ITEM_CATEGORY] = meters[0].get(
                                     "category", DEFAULT_WT_ITEM_CATEGORY
                                 )
-                            return self.async_update_reload_and_abort(entry, data_updates=updates)
+                            cleaned_opts = _options_without_shadowed(entry, (CONF_PORTAL_URL,))
+                            kwargs: dict[str, Any] = {"data_updates": updates}
+                            if cleaned_opts is not None:
+                                kwargs["options"] = cleaned_opts
+                            return self.async_update_reload_and_abort(entry, **kwargs)
         schema = vol.Schema(
             {
                 vol.Required(CONF_WT_USERNAME, default=str(data.get(CONF_WT_USERNAME) or "")): str,
@@ -1575,7 +1606,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     # ------------------------------------------------------------------
     async def async_step_verdo_auth_method(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Step 2 for Verdo: pick MitID or Email + Password login."""
         u = self._selected_utility
         if user_input is not None:
@@ -1613,7 +1644,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_verdo_mitid(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Verdo Selvbetjening setup with MitID (no password stored)."""
         u = self._selected_utility
         portal_url = normalize_verdo_url(str(u.get("portal_url") or VERDO_DEFAULT_PORTAL_URL))
@@ -1666,7 +1697,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_verdo_password(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Verdo Selvbetjening setup with email + password (supports auto-sync)."""
         errors: dict[str, str] = {}
         u = self._selected_utility
@@ -1738,7 +1769,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_verdo_contract(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Pick the district heating contract when the Verdo account has more than one."""
         if user_input is not None:
             chosen_cid = str(user_input[CONF_VERDO_CID])
@@ -1762,7 +1793,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    def _create_verdo_password_entry(self) -> FlowResult:
+    def _create_verdo_password_entry(self) -> ConfigFlowResult:
         data = dict(self._verdo_pending)
         self._verdo_pending = {}
         self._verdo_contracts = []
@@ -1778,7 +1809,7 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure_verdo(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Update Verdo auth method (MitID vs email+password) and credentials."""
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
@@ -1821,13 +1852,24 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             if not data.get(CONF_VERDO_CID):
                                 updates[CONF_VERDO_CID] = contracts[0]["cid"]
                                 updates[CONF_VERDO_CONTRACT] = contracts[0]["contract"]
-                            new_opts = dict(entry.options)
+                            new_opts = _options_without_shadowed(
+                                entry,
+                                (
+                                    CONF_PORTAL_URL,
+                                    CONF_LOCATION_NAME,
+                                    CONF_MITID_USERNAME,
+                                    CONF_NOTIFY_SERVICE,
+                                ),
+                            )
                             if cur_method != VERDO_AUTH_PASSWORD:
+                                new_opts = dict(new_opts if new_opts is not None else entry.options)
                                 new_opts.setdefault(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC)
                                 new_opts.setdefault(CONF_AUTO_SYNC_HOUR, DEFAULT_AUTO_SYNC_HOUR)
                                 new_opts[CONF_SYNC_REMINDER] = False
-                                self.hass.config_entries.async_update_entry(entry, options=new_opts)
-                            return self.async_update_reload_and_abort(entry, data_updates=updates)
+                            kwargs: dict[str, Any] = {"data_updates": updates}
+                            if new_opts is not None:
+                                kwargs["options"] = new_opts
+                            return self.async_update_reload_and_abort(entry, **kwargs)
             else:
                 mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
                 notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
@@ -1838,11 +1880,22 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_LOCATION_NAME: location_name,
                     CONF_VERDO_PASSWORD: "",
                 }
+                new_opts = _options_without_shadowed(
+                    entry,
+                    (
+                        CONF_PORTAL_URL,
+                        CONF_LOCATION_NAME,
+                        CONF_MITID_USERNAME,
+                        CONF_NOTIFY_SERVICE,
+                    ),
+                )
                 if cur_method != VERDO_AUTH_MITID:
-                    new_opts = dict(entry.options)
+                    new_opts = dict(new_opts if new_opts is not None else entry.options)
                     new_opts[CONF_SYNC_REMINDER] = True
-                    self.hass.config_entries.async_update_entry(entry, options=new_opts)
-                return self.async_update_reload_and_abort(entry, data_updates=updates)
+                kwargs = {"data_updates": updates}
+                if new_opts is not None:
+                    kwargs["options"] = new_opts
+                return self.async_update_reload_and_abort(entry, **kwargs)
 
         method_options = [
             SelectOptionDict(
@@ -1893,11 +1946,13 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             cleaned, error = _clean_outdoor_options(user_input)
             if error is None:
+                # Never store portal_url in options (belongs in entry.data via Reconfigure).
+                cleaned.pop(CONF_PORTAL_URL, None)
                 if CONF_AUTO_SYNC_INTERVAL_HOURS in cleaned:
                     try:
                         iv = int(cleaned[CONF_AUTO_SYNC_INTERVAL_HOURS])
@@ -1937,27 +1992,40 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
             and str(opts.get(CONF_VERDO_AUTH_METHOD, VERDO_AUTH_MITID)).strip().lower()
             == VERDO_AUTH_PASSWORD
         )
+        uses_mitid = (backend == BACKEND_KMD) or (
+            backend == BACKEND_VERDO and not verdo_password_mode
+        )
         reminder_default = (
             False
             if verdo_password_mode
             else DEFAULT_SYNC_REMINDER_BY_BACKEND.get(backend, DEFAULT_SYNC_REMINDER)
         )
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_PORTAL_URL,
-                    default=opts.get(CONF_PORTAL_URL, "https://minvarme.kredslob.dk/"),
-                ): str,
-                vol.Optional(
-                    CONF_LOCATION_NAME,
-                    default=opts.get(CONF_LOCATION_NAME, ""),
-                ): str,
+        fields: dict[Any, Any] = {
+            vol.Optional(
+                CONF_LOCATION_NAME,
+                default=opts.get(CONF_LOCATION_NAME, ""),
+            ): str,
+        }
+        if uses_mitid:
+            fields[
                 vol.Optional(
                     CONF_NOTIFY_SERVICE,
                     default=str(opts.get(CONF_NOTIFY_SERVICE, "")).replace("notify.", "").strip(),
-                ): _notify_service_selector(
-                    self.hass, str(opts.get(CONF_NOTIFY_SERVICE, ""))
-                ),
+                )
+            ] = _notify_service_selector(
+                self.hass, str(opts.get(CONF_NOTIFY_SERVICE, ""))
+            )
+            fields[
+                vol.Optional(
+                    CONF_INCLUDE_OTP_IN_PUSH,
+                    default=bool(
+                        opts.get(CONF_INCLUDE_OTP_IN_PUSH, DEFAULT_INCLUDE_OTP_IN_PUSH)
+                    ),
+                )
+            ] = bool
+        schema = vol.Schema(
+            {
+                **fields,
                 vol.Optional(
                     CONF_BONUS_TEMP,
                     default=float(opts.get(CONF_BONUS_TEMP) or 0.0),

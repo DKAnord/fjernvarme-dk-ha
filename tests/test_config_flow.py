@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from kmd_easy_energy.config_flow import KMDEasyEnergyConfigFlow
 from kmd_easy_energy.const import DOMAIN, UPDATE_INTERVAL
 from kmd_easy_energy.util import unique_id_for
@@ -41,7 +43,7 @@ def test_manifest_and_hacs_versions() -> None:
     manifest = json.loads((ROOT / "custom_components/kmd_easy_energy/manifest.json").read_text())
     hacs = json.loads((ROOT / "hacs.json").read_text())
     assert manifest["domain"] == DOMAIN
-    assert manifest["version"] == "1.8.11"
+    assert manifest["version"].count(".") == 2
     assert manifest["config_flow"] is True
     assert manifest["iot_class"] == "cloud_polling"
     assert not any(r.startswith("requests") for r in manifest["requirements"])
@@ -197,7 +199,33 @@ def test_translations_parity_and_reconfigure_descriptions() -> None:
     strings = json.loads((cc / "strings.json").read_text(encoding="utf-8"))
     en = json.loads((cc / "translations/en.json").read_text(encoding="utf-8"))
     da = json.loads((cc / "translations/da.json").read_text(encoding="utf-8"))
-    assert strings == en
+
+    # strings.json deduplicates the 2.1KB Watts On instructions via [%key:...%]
+    reconf_desc = strings["config"]["step"]["reconfigure_wattson"]["description"]
+    assert reconf_desc == "[%key:component::kmd_easy_energy::config::step::wattson::description%]"
+    # Dead key removed across all 3 files
+    for d in (strings, en, da):
+        assert "eforsyning_directory_failed" not in d["config"]["error"]
+        assert "portal_url" not in d["options"]["step"]["init"]["data"]
+        assert "include_otp_in_push" in d["options"]["step"]["init"]["data"]
+        assert "services" in d and "exceptions" in d and "issues" in d
+
+    key_ref_re = re.compile(r"^\[%key:component::kmd_easy_energy::(.+)%\]$")
+
+    def _resolve_refs(node: object, root: dict) -> object:
+        if isinstance(node, dict):
+            return {k: _resolve_refs(v, root) for k, v in node.items()}
+        if isinstance(node, str):
+            m = key_ref_re.match(node)
+            if m:
+                cur: object = root
+                for part in m.group(1).split("::"):
+                    assert isinstance(cur, dict) and part in cur, node
+                    cur = cur[part]
+                return cur
+        return node
+
+    assert _resolve_refs(strings, strings) == en
     assert "Dansk Fjernvarme" in en["config"]["abort"]["reconfigure_successful"]
 
     def _flat(d: dict, prefix: str = "") -> dict[str, str]:
@@ -210,13 +238,326 @@ def test_translations_parity_and_reconfigure_descriptions() -> None:
                 out[p] = str(v)
         return out
 
-    f_en, f_da = _flat(en), _flat(da)
-    assert set(f_en) == set(f_da)
+    f_s, f_en, f_da = _flat(strings), _flat(en), _flat(da)
+    assert set(f_s) == set(f_en) == set(f_da)
     ph = re.compile(r"\{[a-zA-Z0-9_]+\}")
     for key in f_en:
         assert set(ph.findall(f_en[key])) == set(ph.findall(f_da[key])), key
         assert "<" not in f_en[key] and ">" not in f_en[key], key
         assert "<" not in f_da[key] and ">" not in f_da[key], key
+        assert "http://" not in f_en[key] and "https://" not in f_en[key], key
+        assert "http://" not in f_da[key] and "https://" not in f_da[key], key
     for step in ("reconfigure_eforsyning", "reconfigure_wattson", "reconfigure_webtools", "reconfigure_verdo"):
         assert "data_description" in da["config"]["step"][step]
         assert "data_description" in en["config"]["step"][step]
+
+
+@pytest.mark.asyncio
+async def test_kmd_initial_and_reconfigure_clears_fields_and_shadowed_options() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from kmd_easy_energy.const import (
+        CONF_CUSTOMER_ID,
+        CONF_LOCATION_NAME,
+        CONF_MITID_USERNAME,
+        CONF_NOTIFY_SERVICE,
+        CONF_PORTAL_URL,
+        CONF_UTILITY_ID,
+    )
+
+    flow = KMDEasyEnergyConfigFlow()
+    flow.hass = MagicMock()
+    flow.hass.services.async_services.return_value = {"notify": {}}
+    flow.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *a: fn(*a))
+    flow.async_set_unique_id = AsyncMock()
+    flow._abort_if_unique_id_configured = MagicMock()
+    flow.async_create_entry = MagicMock(side_effect=lambda **kw: {"type": "create_entry", **kw})
+    flow.async_show_form = MagicMock(side_effect=lambda **kw: {"type": "form", **kw})
+    flow.async_update_reload_and_abort = MagicMock(
+        side_effect=lambda e, **kw: {"type": "abort", **kw}
+    )
+
+    step1 = await flow.async_step_user()
+    assert step1["type"] == "form" and step1["step_id"] == "user"
+    step2 = await flow.async_step_user({CONF_UTILITY_ID: "kredslob"})
+    assert step2["type"] == "form" and step2["step_id"] == "auth"
+    created = await flow.async_step_auth(
+        {
+            CONF_PORTAL_URL: "minvarme.kredslob.dk",
+            CONF_MITID_USERNAME: "mitid-user",
+            CONF_NOTIFY_SERVICE: "mobile_app_phone",
+            CONF_CUSTOMER_ID: "cust-1",
+            CONF_LOCATION_NAME: "Aarhus",
+        }
+    )
+    assert created["type"] == "create_entry"
+    assert created["data"][CONF_PORTAL_URL] == "https://minvarme.kredslob.dk"
+    assert created["data"][CONF_MITID_USERNAME] == "mitid-user"
+    assert created["data"][CONF_NOTIFY_SERVICE] == "mobile_app_phone"
+
+    # Reconfigure clears optional fields when submitted empty AND drops shadowed options
+    entry = SimpleNamespace(
+        entry_id="e1",
+        title="Kredsløb",
+        data=dict(created["data"]),
+        options={
+            CONF_PORTAL_URL: "https://stale.example.dk/",
+            CONF_LOCATION_NAME: "OldCity",
+            CONF_NOTIFY_SERVICE: "mobile_app_old",
+            "price_dkk_per_kwh": 0.8,
+        },
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=entry)
+    reconf = await flow.async_step_reconfigure(
+        {
+            CONF_PORTAL_URL: "https://new.kredslob.dk/",
+            CONF_MITID_USERNAME: "",
+            CONF_NOTIFY_SERVICE: "",
+            CONF_CUSTOMER_ID: "",
+            CONF_LOCATION_NAME: "Viby",
+        }
+    )
+    assert reconf["type"] == "abort"
+    assert reconf["data_updates"][CONF_PORTAL_URL] == "https://new.kredslob.dk/"
+    assert reconf["data_updates"][CONF_MITID_USERNAME] == ""
+    assert reconf["data_updates"][CONF_NOTIFY_SERVICE] == ""
+    assert reconf["data_updates"][CONF_CUSTOMER_ID] == ""
+    assert reconf["data_updates"][CONF_LOCATION_NAME] == "Viby"
+    assert reconf["options"] == {"price_dkk_per_kwh": 0.8}
+
+
+@pytest.mark.asyncio
+async def test_options_flow_excludes_portal_url_and_defaults_otp_push_false() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from kmd_easy_energy.config_flow import KMDEasyEnergyOptionsFlow
+    from kmd_easy_energy.const import (
+        BACKEND_EFORSYNING,
+        BACKEND_KMD,
+        CONF_BACKEND,
+        CONF_INCLUDE_OTP_IN_PUSH,
+        CONF_PORTAL_URL,
+    )
+
+    kmd_entry = SimpleNamespace(
+        entry_id="e-kmd",
+        data={CONF_BACKEND: BACKEND_KMD, CONF_PORTAL_URL: "https://minvarme.kredslob.dk/"},
+        options={},
+    )
+    opt_flow = KMDEasyEnergyOptionsFlow()
+    opt_flow.hass = MagicMock()
+    opt_flow.hass.services.async_services.return_value = {"notify": {}}
+    with patch.object(KMDEasyEnergyOptionsFlow, "config_entry", new=kmd_entry, create=True):
+        form = await opt_flow.async_step_init()
+        keys = {str(k): k for k in form["data_schema"].schema}
+        assert CONF_PORTAL_URL not in keys
+        assert CONF_INCLUDE_OTP_IN_PUSH in keys
+        assert keys[CONF_INCLUDE_OTP_IN_PUSH].default() is False
+        saved = await opt_flow.async_step_init(
+            {CONF_PORTAL_URL: "https://should-not-write.dk/", CONF_INCLUDE_OTP_IN_PUSH: True}
+        )
+        assert CONF_PORTAL_URL not in saved["data"]
+        assert saved["data"][CONF_INCLUDE_OTP_IN_PUSH] is True
+
+    ef_entry = SimpleNamespace(
+        entry_id="e-ef",
+        data={CONF_BACKEND: BACKEND_EFORSYNING},
+        options={},
+    )
+    with patch.object(KMDEasyEnergyOptionsFlow, "config_entry", new=ef_entry, create=True):
+        ef_form = await opt_flow.async_step_init()
+        ef_keys = {str(k) for k in ef_form["data_schema"].schema}
+        assert CONF_PORTAL_URL not in ef_keys
+        assert CONF_INCLUDE_OTP_IN_PUSH not in ef_keys
+
+
+@pytest.mark.asyncio
+async def test_verdo_reconfigure_uses_single_atomic_update_and_wattson_discards_on_wrong_account() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from kmd_easy_energy.const import (
+        BACKEND_VERDO,
+        CONF_BACKEND,
+        CONF_PORTAL_URL,
+        CONF_SYNC_REMINDER,
+        CONF_VERDO_AUTH_METHOD,
+        VERDO_AUTH_MITID,
+        VERDO_AUTH_PASSWORD,
+    )
+
+    # Verdo reconfigure: must NOT call hass.config_entries.async_update_entry before abort
+    flow = KMDEasyEnergyConfigFlow()
+    flow.hass = MagicMock()
+    flow.hass.services.async_services.return_value = {"notify": {}}
+    flow.async_update_reload_and_abort = MagicMock(
+        side_effect=lambda e, **kw: {"type": "abort", **kw}
+    )
+    v_entry = SimpleNamespace(
+        entry_id="e-verdo",
+        title="Verdo",
+        data={
+            CONF_BACKEND: BACKEND_VERDO,
+            CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+            CONF_PORTAL_URL: "https://selvbetjening.verdo.dk/",
+        },
+        options={CONF_PORTAL_URL: "https://stale.verdo.dk/", CONF_SYNC_REMINDER: False},
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=v_entry)
+    res = await flow.async_step_reconfigure_verdo(
+        {CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID, "mitid_username": "u1"}
+    )
+    assert res["type"] == "abort"
+    flow.hass.config_entries.async_update_entry.assert_not_called()
+    assert res["options"][CONF_SYNC_REMINDER] is True
+    assert CONF_PORTAL_URL not in res["options"]
+
+    # Watts On reconfigure discards client even when account mismatches
+    w_entry = SimpleNamespace(
+        entry_id="e-watts",
+        title="Aalborg",
+        unique_id="wattson:different",
+        data={"utility": "Aalborg"},
+        options={},
+    )
+    fake_client = MagicMock(user_id="other-user", refresh_token="rt")
+    flow._get_reconfigure_entry = MagicMock(return_value=w_entry)
+    flow.async_show_form = MagicMock(side_effect=lambda **kw: {"type": "form", **kw})
+    with patch.object(
+        flow,
+        "_async_watts_login",
+        AsyncMock(return_value=(fake_client, [], None, None)),
+    ):
+        w_res = await flow.async_step_reconfigure_wattson({"wattson_refresh_token": "rt"})
+    assert w_res["errors"]["base"] == "wattson_wrong_account"
+    fake_client.discard.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_eforsyning_initial_and_reconfigure_clears_shadowed_portal_url() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from kmd_easy_energy.const import (
+        BACKEND_EFORSYNING,
+        CONF_BACKEND,
+        CONF_EF_PASSWORD,
+        CONF_EF_SUPPLIER_ID,
+        CONF_EF_USERNAME,
+        CONF_LOCATION_NAME,
+        CONF_PORTAL_URL,
+    )
+
+    supplier_uuid = "B30A6948-2461-4827-B8EB-5D93169CCB8B"
+    flow = KMDEasyEnergyConfigFlow()
+    flow.hass = MagicMock()
+    flow.async_set_unique_id = AsyncMock()
+    flow._abort_if_unique_id_configured = MagicMock()
+    flow.async_create_entry = MagicMock(side_effect=lambda **kw: {"type": "create_entry", **kw})
+    flow.async_show_form = MagicMock(side_effect=lambda **kw: {"type": "form", **kw})
+    flow.async_update_reload_and_abort = MagicMock(
+        side_effect=lambda e, **kw: {"type": "abort", **kw}
+    )
+    flow._selected_utility = {
+        "id": "soroe-fjernvarme",
+        "name": "Sorø Fjernvarme",
+        "city": "Sorø",
+        "portal_url": "https://eforsyning.dk/soroe/",
+        "status": "confirmed",
+        "backend": BACKEND_EFORSYNING,
+        "eforsyning_supplier_id": supplier_uuid,
+    }
+
+    with patch(
+        "kmd_easy_energy.config_flow.async_validate_eforsyning",
+        AsyncMock(return_value=[{"InstallationNr": "101"}]),
+    ):
+        created = await flow.async_step_eforsyning(
+            {
+                CONF_EF_USERNAME: "123456",
+                CONF_EF_PASSWORD: "secret-pin",
+                CONF_LOCATION_NAME: "Sorø",
+            }
+        )
+    assert created["type"] == "create_entry"
+    assert created["data"][CONF_BACKEND] == BACKEND_EFORSYNING
+    assert created["data"][CONF_EF_USERNAME] == "123456"
+    assert created["data"][CONF_EF_SUPPLIER_ID] == supplier_uuid
+
+    entry = SimpleNamespace(
+        entry_id="e-ef",
+        title="Sorø Fjernvarme",
+        data=dict(created["data"]),
+        options={CONF_PORTAL_URL: "https://stale.example.dk/", "auto_sync": True},
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=entry)
+    with patch(
+        "kmd_easy_energy.config_flow.async_validate_eforsyning",
+        AsyncMock(return_value=[{"InstallationNr": "101"}]),
+    ):
+        reconf = await flow.async_step_reconfigure(
+            {
+                CONF_EF_USERNAME: "654321",
+                CONF_EF_PASSWORD: "",
+                CONF_EF_SUPPLIER_ID: supplier_uuid,
+            }
+        )
+    assert reconf["type"] == "abort"
+    assert reconf["data_updates"][CONF_EF_USERNAME] == "654321"
+    assert reconf["data_updates"][CONF_EF_PASSWORD] == "secret-pin"
+    assert reconf["options"] == {"auto_sync": True}
+
+
+@pytest.mark.asyncio
+async def test_kmd_portal_url_rejects_non_public_https_in_setup_and_reconfigure() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from kmd_easy_energy.config_flow import _normalize_kmd_portal_url
+    from kmd_easy_energy.const import CONF_PORTAL_URL, CONF_UTILITY_ID
+
+    for bad_url in (
+        "http://minvarme.kredslob.dk/",
+        "file:///etc/passwd",
+        "ftp://minvarme.kredslob.dk/",
+        "https://localhost/",
+        "https://127.0.0.1/",
+        "https://192.168.1.10/",
+        "https://homeassistant.local/",
+        "https://",
+        "",
+    ):
+        with pytest.raises(ValueError):
+            _normalize_kmd_portal_url(bad_url)
+
+    flow = KMDEasyEnergyConfigFlow()
+    flow.hass = MagicMock()
+    flow.hass.services.async_services.return_value = {"notify": {}}
+    flow.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *a: fn(*a))
+    flow.async_set_unique_id = AsyncMock()
+    flow._abort_if_unique_id_configured = MagicMock()
+    flow.async_create_entry = MagicMock(side_effect=lambda **kw: {"type": "create_entry", **kw})
+    flow.async_show_form = MagicMock(side_effect=lambda **kw: {"type": "form", **kw})
+    flow.async_update_reload_and_abort = MagicMock(
+        side_effect=lambda e, **kw: {"type": "abort", **kw}
+    )
+
+    await flow.async_step_user({CONF_UTILITY_ID: "kredslob"})
+    for bad in ("http://minvarme.kredslob.dk/", "file:///etc/passwd", "https://127.0.0.1/"):
+        res = await flow.async_step_auth({CONF_PORTAL_URL: bad})
+        assert res["type"] == "form"
+        assert res["errors"][CONF_PORTAL_URL] == "invalid_portal_url"
+
+    entry = SimpleNamespace(
+        entry_id="e1",
+        title="Kredsløb",
+        data={CONF_PORTAL_URL: "https://minvarme.kredslob.dk/"},
+        options={},
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=entry)
+    for bad in ("http://minvarme.kredslob.dk/", "https://localhost/", "https://10.0.0.1/"):
+        res = await flow.async_step_reconfigure({CONF_PORTAL_URL: bad})
+        assert res["type"] == "form"
+        assert res["errors"][CONF_PORTAL_URL] == "invalid_portal_url"

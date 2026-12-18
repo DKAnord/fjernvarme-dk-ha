@@ -40,6 +40,8 @@ CONF_ACONTO_DKK_PER_YEAR = "aconto_dkk_per_year"
 CONF_NORMAL_HDD_YEAR = "normal_hdd_year"
 CONF_SYNC_REMINDER = "sync_reminder"
 DEFAULT_SYNC_REMINDER = True
+CONF_INCLUDE_OTP_IN_PUSH = "include_otp_in_push"
+DEFAULT_INCLUDE_OTP_IN_PUSH = False
 
 # KMD plugin API
 KMD_API_BASE = "https://easy-energy-plugin-api.kmd.dk"
@@ -65,17 +67,23 @@ SYNC_BACKFILL_MONTHS = 3
 
 # Private HA Store version (config/.storage/kmd_easy_energy.<entry_id>)
 STORAGE_VERSION = 1
+CACHE_SCHEMA_VERSION = 2
 
 # Bus event with the MitID sync *status only* (sync_state / sync_message and
 # has_otp / has_qr flags). The recorder stores every bus event, so the OTP and
 # QR are never put on the bus, on entity state, or in the recorder.
 EVENT_MITID_CHALLENGE = "kmd_easy_energy_mitid_challenge"
 
-# Internal dispatcher signal + websocket subscription that deliver the live
-# MitID challenge (4-digit OTP or both animated QR frames) to the Lovelace card.
+# Internal dispatcher signal + websocket commands.
 # Dispatcher signals and websocket messages are not recorded.
 SIGNAL_MITID_CHALLENGE = "kmd_easy_energy_mitid_challenge_live"
 WS_TYPE_MITID_SUBSCRIBE = "kmd_easy_energy/mitid/subscribe"
+WS_TYPE_UPDATE_TOKEN = "kmd_easy_energy/update_token"
+WS_TYPE_CONFIGURE_UTILITY = "kmd_easy_energy/configure_utility"
+WS_TYPE_DASHBOARD_GET = "kmd_easy_energy/dashboard/get"
+
+# Repairs issue prefix for persistent auth failures on scheduled credential backends.
+REPAIR_ISSUE_AUTH_FAILED_PREFIX = "auth_failed_"
 
 
 # Bundled Lovelace card served directly from frontend/ under /kmd_easy_energy/
@@ -166,3 +174,19 @@ DEFAULT_SYNC_REMINDER_BY_BACKEND = {
     BACKEND_WEBTOOLS: False,
     BACKEND_VERDO: True,
 }
+
+# Internal persistence keys written to entry.data during syncs (token rotation,
+# discovered device/meter/contract IDs). Updating only these keys must never
+# trigger a mid-sync refresh in the entry update listener.
+INTERNAL_ENTRY_DATA_KEYS = frozenset(
+    {
+        CONF_WATTS_REFRESH_TOKEN,
+        CONF_WATTS_REFRESH_EXPIRES_AT,
+        CONF_WATTS_USER_ID,
+        CONF_WATTS_DEVICE_ID,
+        CONF_WT_ITEM_ID,
+        CONF_WT_ITEM_CATEGORY,
+        CONF_VERDO_CID,
+        CONF_VERDO_CONTRACT,
+    }
+)

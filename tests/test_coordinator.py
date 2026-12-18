@@ -2313,3 +2313,478 @@ def test_portal_fixed_inputs_from_state_and_manual_precedence(tmp_path: Path) ->
     coord._enrich_derived(state_auto)
     assert state_auto["tariff"]["fixed_fee_source"] == "manual"
     assert state_auto["tariff"]["annual_fixed_fee_dkk"] == round(23.75 * 160.0 + 1060.0, 2)
+
+
+@pytest.mark.asyncio
+async def test_setup_unload_lifecycle_migrates_portal_url_cancels_sync_and_no_leak(
+    tmp_path: Path,
+) -> None:
+    import asyncio as _asyncio
+
+    from kmd_easy_energy import async_setup_entry, async_unload_entry
+    from kmd_easy_energy.const import CONF_PORTAL_URL, DOMAIN
+
+    def _make_entry(options=None):
+        on_unload_cbs: list = []
+
+        def fake_update(target, *, data=None, options=None, unique_id=None):
+            if data is not None:
+                target.data = dict(data)
+            if options is not None:
+                target.options = dict(options)
+            if unique_id is not None:
+                target.unique_id = unique_id
+
+        entry = SimpleNamespace(
+            entry_id="e-life",
+            title="Kredsløb",
+            unique_id="kredslob",
+            data={"utility_id": "kredslob", "utility": "Kredsløb", CONF_PORTAL_URL: "https://old.dk/"},
+            options=dict(options or {}),
+            runtime_data=None,
+            async_on_unload=lambda cb: on_unload_cbs.append(cb),
+            add_update_listener=MagicMock(return_value=lambda: None),
+        )
+        hass = _hass(tmp_path)
+        hass.data = {}
+        hass.config_entries = SimpleNamespace(
+            async_update_entry=fake_update,
+            async_forward_entry_setups=AsyncMock(),
+            async_unload_platforms=AsyncMock(return_value=True),
+            async_entries=lambda d: [entry] if d == DOMAIN else [],
+        )
+        hass.services = SimpleNamespace(
+            has_service=MagicMock(return_value=True),
+            async_register=MagicMock(),
+            async_remove=MagicMock(),
+        )
+        return hass, entry, on_unload_cbs
+
+    # 1) Setup migrates options[portal_url] -> data[portal_url], populates runtime_data + hass.data,
+    #    and unload cancels an active _sync_task cleanly.
+    hass, entry, _ = _make_entry(options={CONF_PORTAL_URL: "https://migrated.dk/", "price_dkk_per_kwh": 0.8})
+    with (
+        patch("kmd_easy_energy.async_register_frontend_card_static_path", AsyncMock()),
+        patch("kmd_easy_energy.async_ensure_lovelace_card_resource", AsyncMock()),
+        patch("kmd_easy_energy.integration_version", return_value="1.8.11"),
+        patch("kmd_easy_energy._async_register_websocket"),
+        patch("kmd_easy_energy.coordinator.store_for", return_value=FakeStore({})),
+        patch.object(KMDEasyEnergyCoordinator, "async_config_entry_first_refresh", AsyncMock()),
+        patch.object(KMDEasyEnergyCoordinator, "async_start_reminder_timer", return_value=lambda: None),
+        patch.object(KMDEasyEnergyCoordinator, "async_start_auto_sync", return_value=lambda: None),
+    ):
+        assert await async_setup_entry(hass, entry) is True
+    assert CONF_PORTAL_URL not in entry.options
+    assert entry.data[CONF_PORTAL_URL] == "https://migrated.dk/"
+    assert entry.runtime_data is hass.data[DOMAIN][entry.entry_id]
+
+    coord = entry.runtime_data
+    cancelled = _asyncio.Event()
+
+    async def _long_sync():
+        try:
+            await _asyncio.sleep(60)
+        except _asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    coord._sync_task = _asyncio.create_task(_long_sync())
+    await _asyncio.sleep(0)
+    assert await async_unload_entry(hass, entry) is True
+    assert cancelled.is_set()
+    assert entry.runtime_data is None
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+
+    # 2) Startup failure in first_refresh must NOT leak coordinator into hass.data or runtime_data
+    hass2, entry2, _ = _make_entry()
+    with (
+        patch("kmd_easy_energy.async_register_frontend_card_static_path", AsyncMock()),
+        patch("kmd_easy_energy.async_ensure_lovelace_card_resource", AsyncMock()),
+        patch("kmd_easy_energy.integration_version", return_value="1.8.11"),
+        patch("kmd_easy_energy._async_register_websocket"),
+        patch("kmd_easy_energy.coordinator.store_for", return_value=FakeStore({})),
+        patch.object(
+            KMDEasyEnergyCoordinator,
+            "async_config_entry_first_refresh",
+            AsyncMock(side_effect=RuntimeError("boom")),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="boom"):
+            await async_setup_entry(hass2, entry2)
+    assert entry2.runtime_data is None
+    assert entry2.entry_id not in hass2.data.get(DOMAIN, {})
+
+
+@pytest.mark.asyncio
+async def test_mid_sync_internal_update_suppressed_and_sync_lock_serializes(
+    tmp_path: Path,
+) -> None:
+    import asyncio as _asyncio
+
+    from kmd_easy_energy import _async_entry_updated
+    from kmd_easy_energy.const import CONF_WATTS_REFRESH_TOKEN, DOMAIN
+
+    coord, hass, entry, _ = make_coordinator(
+        tmp_path, backend="wattson", wattson_refresh_token="tok-1"
+    )
+    entry.runtime_data = coord
+    hass.data = {DOMAIN: {entry.entry_id: coord}}
+    coord.async_request_refresh = AsyncMock()
+    coord.started_auto_sync_signature = coord.auto_sync_signature
+
+    def fake_update(target, *, data=None, options=None):
+        if data is not None:
+            target.data = dict(data)
+        if options is not None:
+            target.options = dict(options)
+
+    hass.config_entries = SimpleNamespace(
+        async_update_entry=fake_update,
+        async_schedule_reload=MagicMock(),
+    )
+
+    # Rotating Watts On token silently must NOT trigger _async_entry_updated refresh
+    await coord._async_store_watts_token("tok-2", "2027-01-01T00:00:00Z")
+    assert entry.data[CONF_WATTS_REFRESH_TOKEN] == "tok-2"
+    await _async_entry_updated(hass, entry)
+    coord.async_request_refresh.assert_not_awaited()
+
+    # A real user option change MUST trigger _async_entry_updated refresh
+    entry.options = {"price_dkk_per_kwh": 0.99}
+    await _async_entry_updated(hass, entry)
+    coord.async_request_refresh.assert_awaited_once()
+
+    # _sync_lock serializes overlapping async_sync_with_token calls
+    active = 0
+    max_active = 0
+
+    async def fake_fetch(state):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await _asyncio.sleep(0.02)
+        active -= 1
+        return state
+
+    coord._async_fetch_from_kmd = fake_fetch
+    coord.async_set_updated_data = MagicMock()
+    with patch.object(coord, "_make_client", return_value=MagicMock()):
+        await _asyncio.gather(
+            coord.async_sync_with_token("tok-a"),
+            coord.async_sync_with_token("tok-b"),
+        )
+    assert max_active == 1
+
+
+@pytest.mark.asyncio
+async def test_mitid_otp_push_privacy_default_vs_opt_in_and_cookie_cleanup(
+    tmp_path: Path,
+) -> None:
+    from kmd_easy_energy.const import CONF_INCLUDE_OTP_IN_PUSH
+
+    class _CookieAuth:
+        def __init__(self, script):
+            self._script = list(script)
+            self.session = SimpleNamespace(cj=MagicMock())
+
+        def start_session(self, portal_url, username):
+            pass
+
+        def poll_once(self):
+            return self._script.pop(0)
+
+        def finalize_and_exchange_token(self):
+            return "fresh-jwt"
+
+    script = [
+        {"status": "otp_ready", "otp_code": "7391"},
+        {"status": "verified"},
+        {"status": "completed"},
+    ]
+
+    # 1) Default (include_otp_in_push=False): push notification does NOT include the 4-digit OTP
+    coord, hass, entry, _ = make_coordinator(tmp_path)
+    hass.services.has_service = MagicMock(return_value=True)
+    coord.async_set_updated_data = MagicMock()
+    coord.async_sync_with_token = AsyncMock()
+    auth1 = _CookieAuth(script)
+    with (
+        patch("kmd_easy_energy.coordinator.KMDMitIDAuthenticator", return_value=auth1),
+        patch("kmd_easy_energy.coordinator.async_dispatcher_send"),
+        patch("kmd_easy_energy.coordinator.persistent_notification"),
+        patch("kmd_easy_energy.coordinator.asyncio.sleep", AsyncMock()),
+    ):
+        await coord._async_run_mitid_flow("mitid-user", "mobile_app_phone")
+    push_messages = [c.args[2]["message"] for c in hass.services.async_call.call_args_list]
+    assert any("Godkend login i MitID-appen" in m for m in push_messages)
+    assert all("7391" not in m for m in push_messages)
+    auth1.session.cj.clear.assert_called_once()
+
+    # 2) Opt-in (include_otp_in_push=True): push notification includes (7391) for same-phone users
+    coord2, hass2, entry2, _ = make_coordinator(tmp_path)
+    entry2.options[CONF_INCLUDE_OTP_IN_PUSH] = True
+    hass2.services.has_service = MagicMock(return_value=True)
+    coord2.async_set_updated_data = MagicMock()
+    coord2.async_sync_with_token = AsyncMock()
+    auth2 = _CookieAuth(script)
+    with (
+        patch("kmd_easy_energy.coordinator.KMDMitIDAuthenticator", return_value=auth2),
+        patch("kmd_easy_energy.coordinator.async_dispatcher_send"),
+        patch("kmd_easy_energy.coordinator.persistent_notification"),
+        patch("kmd_easy_energy.coordinator.asyncio.sleep", AsyncMock()),
+    ):
+        await coord2._async_run_mitid_flow("mitid-user", "mobile_app_phone")
+    push_messages2 = [c.args[2]["message"] for c in hass2.services.async_call.call_args_list]
+    assert any("(7391)" in m for m in push_messages2)
+    auth2.session.cj.clear.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_repairs_only_on_persistent_scheduled_backend_auth_failure_and_auto_clears(
+    tmp_path: Path,
+) -> None:
+    coord, hass, entry, _ = make_coordinator(tmp_path, backend="eforsyning")
+    coord._push_sync_ui = MagicMock()
+    coord.async_sync_eforsyning = AsyncMock(side_effect=KMDLoginError("Afvist"))
+
+    with (
+        patch("kmd_easy_energy.coordinator.ir.async_create_issue") as create_issue,
+        patch("kmd_easy_energy.coordinator.ir.async_delete_issue") as delete_issue,
+    ):
+        # Single failure does not spam a repair yet
+        await coord._async_run_backend_sync(automatic=True)
+        create_issue.assert_not_called()
+
+        # Second consecutive auth failure creates WARNING repair issue
+        await coord._async_run_backend_sync(automatic=True)
+        create_issue.assert_called_once()
+        assert create_issue.call_args.kwargs["translation_key"] == "auth_failed"
+
+        # Next successful sync auto-clears the repair issue
+        coord.async_sync_eforsyning = AsyncMock()
+        await coord._async_run_backend_sync(automatic=True)
+        delete_issue.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_open_meteo_7d_window_archive_start_and_lag_backfill(tmp_path: Path) -> None:
+    import datetime as dt
+
+    today = dt.date(2026, 12, 18)
+    coord, hass, _, _ = make_coordinator(tmp_path)
+    hass.config.latitude, hass.config.longitude = (56.15, 10.10)
+    # 7 complete days: Dec 11..Dec 17 (plus Dec 18 ignored for 7d HDD)
+    recent = {f"2026-12-{d:02d}": 7.0 for d in range(11, 19)}
+    # Archive lags 3 days behind yesterday (stops at Dec 14)
+    archive = {"2025-01-01": 2.0, "2026-12-13": 5.0, "2026-12-14": 6.0}
+    coord._fetch_open_meteo_recent = AsyncMock(return_value=recent)
+    coord._fetch_open_meteo_archive = AsyncMock(return_value=archive)
+    state: dict = {"monthly": {}}
+    with patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=today):
+        await coord._async_update_weather(state)
+
+    # Exactly 7 days * (17 - 7) = 70.0 (not 80.0!)
+    assert state["hdd_7d"] == 70.0
+    # Archive starts at prev_year-01-01 (2025-01-01), NOT 2022-01-01
+    arch_args = coord._fetch_open_meteo_archive.await_args.args
+    assert arch_args[2] == dt.date(2025, 1, 1)
+    assert arch_args[3] == dt.date(2026, 12, 17)
+    # Recent temperatures merged into archive to close the Dec 15..17 lag!
+    daily_temp = state["weather"]["daily_temp"]
+    assert daily_temp["2026-12-14"] == 6.0  # archive value preserved
+    assert daily_temp["2026-12-15"] == 7.0  # lag backfilled from recent
+    assert daily_temp["2026-12-17"] == 7.0  # yesterday backfilled from recent
+
+
+def test_complete_consumption_cache_keys_and_schema_v2_migration() -> None:
+    from kmd_easy_energy.cache_store import (
+        CACHE_SCHEMA_VERSION,
+        clear_consumption_cache,
+        migrate_cache_schema,
+    )
+
+    state = {
+        "verdo": {"detected": ["cooling"]},
+        "verdo_hours": {"2026-11-01T00:00:00+01:00": [1.0]},
+        "eforsyning": {"years": [2026]},
+        "benchmark": {"year": 2026},
+        "daily_stat_kwh": [{"DateFrom": "2026-11-01", "Value": 10}],
+        "daily_stat_m3": [{"DateFrom": "2026-11-01", "Value": 0.3}],
+        "data_granularity": "daily",
+        "degree_day": {"forecast_annual_kwh": 9000},
+        "abnormal_consumption": {"abnormal": False},
+        "daily_days": {"1": 10},
+        "weather": {"monthly_temp": {"2026-11": 5.0}},
+        "eforsyning_password": "secret",
+        "meters": [{"InstallationId": "inst-secret", "Address": "Hemmelig 1", "Type": "Varme"}],
+    }
+    assert migrate_cache_schema(state) is True
+    assert state["cache_schema_version"] == CACHE_SCHEMA_VERSION
+    assert "eforsyning_password" not in state
+    assert state["meters"] == [{"Type": "Varme"}]
+
+    clear_consumption_cache(state)
+    for k in (
+        "verdo",
+        "verdo_hours",
+        "eforsyning",
+        "benchmark",
+        "daily_stat_kwh",
+        "daily_stat_m3",
+        "data_granularity",
+        "degree_day",
+        "abnormal_consumption",
+        "daily_days",
+    ):
+        assert k not in state
+    assert "weather" in state
+
+
+@pytest.mark.asyncio
+async def test_mitid_flow_forwards_catalog_kmd_utility_code_and_login_type(tmp_path: Path) -> None:
+    from kmd_easy_energy.const import CONF_PORTAL_URL, CONF_UTILITY, CONF_UTILITY_ID
+    from kmd_easy_energy.mitid_runner import async_run_mitid_flow
+
+    store = FakeStore({})
+    _, hass, entry, _ = make_coordinator(tmp_path, store=store)
+    entry.data = {
+        **entry.data,
+        CONF_UTILITY_ID: "energi-ikast",
+        CONF_UTILITY: "Energi Ikast",
+        CONF_PORTAL_URL: "https://energi-ikast.dk/",
+    }
+    with patch("kmd_easy_energy.coordinator.store_for", return_value=store):
+        coord = KMDEasyEnergyCoordinator(hass, entry, "https://energi-ikast.dk/")
+    coord.async_sync_with_token = AsyncMock()
+    coord._async_notify = AsyncMock()
+    coord._async_mitid_notification = AsyncMock()
+    coord._async_dismiss_mitid_notification = AsyncMock()
+
+    seen_calls: list[dict[str, Any]] = []
+
+    class FakeKmdAuth:
+        def start_session(
+            self,
+            portal_url: str,
+            username: str,
+            *,
+            utility_code: str | None = None,
+            login_type: str | None = None,
+        ) -> None:
+            seen_calls.append(
+                {
+                    "portal_url": portal_url,
+                    "username": username,
+                    "utility_code": utility_code,
+                    "login_type": login_type,
+                }
+            )
+
+        def poll_once(self) -> dict[str, Any]:
+            return {"status": "completed"}
+
+        def finalize_and_exchange_token(self) -> str:
+            return "tok"
+
+    async def _no_sleep(_: float) -> None:
+        return None
+
+    await async_run_mitid_flow(
+        coord,
+        "mitid-user",
+        "",
+        kmd_auth_cls=FakeKmdAuth,
+        verdo_auth_cls=MagicMock(),
+        sleep_fn=_no_sleep,
+    )
+    assert seen_calls == [
+        {
+            "portal_url": "https://energi-ikast.dk/",
+            "username": "mitid-user",
+            "utility_code": "0464000",
+            "login_type": "mf",
+        }
+    ]
+
+    # When portal_url is manually overridden to a different host, catalog hint is skipped
+    seen_calls.clear()
+    coord._portal_url = "https://custom-other-portal.example.dk/"
+    await async_run_mitid_flow(
+        coord,
+        "mitid-user",
+        "",
+        kmd_auth_cls=FakeKmdAuth,
+        verdo_auth_cls=MagicMock(),
+        sleep_fn=_no_sleep,
+    )
+    assert seen_calls == [
+        {
+            "portal_url": "https://custom-other-portal.example.dk/",
+            "username": "mitid-user",
+            "utility_code": None,
+            "login_type": None,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_async_sync_verdo_prefers_async_fetch_and_falls_back_to_sync(tmp_path: Path) -> None:
+    from kmd_easy_energy.const import (
+        BACKEND_VERDO,
+        CONF_BACKEND,
+        CONF_PORTAL_URL,
+        CONF_UTILITY,
+        CONF_UTILITY_ID,
+        CONF_VERDO_AUTH_METHOD,
+        CONF_VERDO_PASSWORD,
+        CONF_VERDO_USERNAME,
+        VERDO_AUTH_PASSWORD,
+    )
+
+    sample_payload = {
+        "contract_meta": {"cid": "cid-1", "contract": "con-1"},
+        "annual_energy": {},
+        "monthly_energy": {},
+        "daily_rows": [],
+        "hourly_intervals": [],
+        "annual_cooling": {},
+        "monthly_cooling": {},
+        "daily_cooling": {},
+    }
+
+    store = FakeStore({})
+    _, hass, entry, _ = make_coordinator(tmp_path, store=store)
+    entry.data = {
+        **entry.data,
+        CONF_BACKEND: BACKEND_VERDO,
+        CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+        CONF_UTILITY: "Verdo Varme (Herning)",
+        CONF_UTILITY_ID: "verdo-herning",
+        CONF_PORTAL_URL: "https://selvbetjening.verdo.dk/",
+        CONF_VERDO_USERNAME: "user@example.dk",
+        CONF_VERDO_PASSWORD: "secret",
+    }
+    with patch("kmd_easy_energy.coordinator.store_for", return_value=store):
+        coord = KMDEasyEnergyCoordinator(hass, entry, "https://selvbetjening.verdo.dk/")
+
+    # 1. Async-capable client -> awaits async_fetch, never calls sync fetch
+    async_client = SimpleNamespace(
+        async_fetch=AsyncMock(return_value=sample_payload),
+        fetch=MagicMock(side_effect=AssertionError("sync fetch should not be called")),
+        discard_credentials=MagicMock(),
+    )
+    with patch.object(coord, "_make_verdo_client", return_value=async_client):
+        await coord.async_sync_verdo()
+    async_client.async_fetch.assert_awaited_once()
+    async_client.fetch.assert_not_called()
+    async_client.discard_credentials.assert_called_once()
+
+    # 2. Sync-only client mock -> falls back cleanly to executor client.fetch
+    sync_client = SimpleNamespace(
+        fetch=MagicMock(return_value=sample_payload),
+        discard_credentials=MagicMock(),
+    )
+    with patch.object(coord, "_make_verdo_client", return_value=sync_client):
+        await coord.async_sync_verdo()
+    sync_client.fetch.assert_called_once()
+    sync_client.discard_credentials.assert_called_once()

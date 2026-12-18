@@ -209,7 +209,6 @@
       "eforsyning_missing": "Udfyld både forbrugernummer/e-mail og webpinkode/adgangskode.",
       "eforsyning_supplier_required": "Forsyningid eller portal-URL skal udfyldes for dette værk.",
       "eforsyning_supplier_lookup_failed": "Kunne ikke finde et gyldigt forsyningid fra denne URL/slug. Tjek portaladressen (f.eks. eforsyning.dk/horsens) eller indsæt værkets forsyningid (UUID) direkte.",
-      "eforsyning_directory_failed": "Kunne ikke hente værkslisten fra eforsyning.dk — indtast i stedet værkets URL, slug eller forsyningid.",
       "wattson_missing": "Indsæt adressen, der starter med msauth:// (eller et refresh token).",
       "wattson_no_code": "Fandt ingen komplet code= i det indsatte — adressen ser ud til at mangle code= eller være afkortet med ... / … (sker f.eks. ved Ctrl+C i Firefox). Brug højreklik → Copy value / Kopiér værdi på location under Netværk → Headers og prøv igen.",
       "wattson_state_mismatch": "Adressen hører til et udløbet login-link (f.eks. efter genstart af Home Assistant). Rul helt op til punkt 1 i denne boks, luk den gamle Watts On-fane, og åbn Åbn Watts On-login i en ny fane.",
@@ -227,7 +226,8 @@
       "verdo_missing": "Udfyld både e-mail og adgangskode.",
       "verdo_invalid_auth": "Verdo Selvbetjening afviste e-mail eller adgangskode.",
       "verdo_cannot_connect": "Kunne ikke forbinde til Verdo Selvbetjening (tjek netværk og prøv igen).",
-      "verdo_no_heat_contract": "Fandt ingen fjernvarmekontrakt (Varme) på denne Verdo-konto."
+      "verdo_no_heat_contract": "Fandt ingen fjernvarmekontrakt (Varme) på denne Verdo-konto.",
+      "invalid_portal_url": "Indtast en gyldig offentlig HTTPS-portaladresse (f.eks. minvarme.kredslob.dk)."
     }
   },
   "options": {
@@ -235,7 +235,6 @@
       "init": {
         "title": "Dansk Fjernvarme — Indstillinger",
         "data": {
-          "portal_url": "Portal-URL",
           "location_name": "By / Lokationsnavn",
           "notify_service": "Mobil push-service (valgfri, til MitID-kode)",
           "bonus_temp": "Forventet retur / bonusgrænse (°C, 0 = fra E|Forsyning / standard)",
@@ -259,7 +258,8 @@
           "auto_sync_hour": "Starttime for automatisk synkronisering (time 0–23)",
           "wattson_energy_unit": "Watts On: energienhed (auto = målerens oplysning/skøn)",
           "wattson_endpoint": "Watts On: avanceret endpoint-skabelon (tom = automatisk, f.eks. heating/api/consumptions/DEVICE_ID)",
-          "kmd_supply": "Kundeforhold / varmemåler (KMD)"
+          "kmd_supply": "Kundeforhold / varmemåler (KMD)",
+          "include_otp_in_push": "Inkludér 4-cifret MitID-kode i mobil-push (tilvalg)"
         },
         "description": "Udetemperatur (graddage/HDD17, kWh pr. graddag og temperaturkurver): En valgfri udetemperatursensor i Home Assistant bruges først (lokalt, fra recorderens langtidsstatistik). Dage uden statistik fra sensoren hentes fra Open-Meteo (ekstern vejrtjeneste) for din Home Assistant-hjemmelokation — eller for koordinaterne herunder, hvis du udfylder dem.",
         "data_description": {
@@ -267,7 +267,8 @@
           "latitude": "Lad feltet stå tomt for at bruge Home Assistants hjemmelokation (Indstillinger → System → Generelt). Udfyld kun, hvis Open-Meteo skal bruge et andet sted. Værkets placering bruges kun, hvis Home Assistant ikke har en hjemmelokation.",
           "longitude": "Udfyldes sammen med breddegrad – eller lad begge stå tomme.",
           "aconto_dkk_per_year": "På E|Forsyning hentes både aconto og forventet restbeløb automatisk fra værkets beregnede varmeregnskab — lad blot feltet stå på 0. Indtast kun din årlige varme-aconto manuelt på KMD / Watts On / Webtools ved årsafregning (1/1–31/12), eller hvis du bevidst vil overstyre E|Forsyning. Manuel aconto kræver, at alle faste bidrag (areal-/effektbidrag og evt. målerabonnement) først er udfyldt — ved kvartals- eller månedsafregning (f.eks. Kredsløb og Frederikshavn) findes ingen samlet års-aconto.",
-          "kmd_supply": "Hvis Min Forsyning har flere kundeforhold (fx el og fjernvarme+vand), skal du vælge Varme. Listen vises efter første synkronisering. El (E17) vælges aldrig automatisk."
+          "kmd_supply": "Hvis Min Forsyning har flere kundeforhold (fx el og fjernvarme+vand), skal du vælge Varme. Listen vises efter første synkronisering. El (E17) vælges aldrig automatisk.",
+          "include_otp_in_push": "Slået fra som standard af hensyn til privatliv (mobil-push sendes via eksterne push-tjenester og Home Assistants recorder). Slå kun til, hvis du godkender MitID på samme telefon og ønsker koden vist direkte i push-notifikationen."
         }
       }
     },
@@ -361,6 +362,21 @@
       },
       "last_sync": {
         "name": "Sidst synkroniseret"
+      },
+      "motivation_annual_bonus_penalty": {
+        "name": "Estimeret årlig motivationsbonus/tillæg"
+      },
+      "annual_return_temperature": {
+        "name": "Årsgennemsnit returtemperatur"
+      },
+      "heat_loss_slope": {
+        "name": "Varmetab (energisignatur)"
+      },
+      "marginal_cold_cost": {
+        "name": "Ekstra varmepris pr. °C koldere"
+      },
+      "summer_dhw_baseload": {
+        "name": "Sommer-grundlast (varmt vand)"
       }
     },
     "button": {
@@ -393,6 +409,169 @@
         "12": "Hver 12. time",
         "24": "1 gang i døgnet (24 t)"
       }
+    }
+  },
+  "services": {
+    "update_token": {
+      "name": "Synkroniser med manuelt adgangstoken",
+      "description": "Avanceret nødløsning. Kører én synkronisering med et Bearer-token, du selv har hentet. Tokenet bruges kun én gang og gemmes ikke.",
+      "fields": {
+        "access_token": {
+          "name": "Adgangstoken",
+          "description": "Bearer-token (med eller uden Bearer-præfiks)."
+        },
+        "customer_id": {
+          "name": "Kunde-ID",
+          "description": "Valgfri Customer-Id header-værdi."
+        },
+        "customer_number": {
+          "name": "Kundenummer",
+          "description": "Valgfri Customer-Number header-værdi."
+        },
+        "entry_id": {
+          "name": "Konfiguration",
+          "description": "Valgfri — bruger første indlæste konfiguration som standard."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Genindlæs cachelagrede data",
+      "description": "Genlæs cache og genberegn afledte værdier uden at kontakte forsyningen.",
+      "fields": {
+        "entry_id": {
+          "name": "Konfiguration",
+          "description": "Valgfri — opdaterer alle indlæste konfigurationer, hvis udeladt."
+        }
+      }
+    },
+    "configure_utility": {
+      "name": "Konfigurer værk og opsætning",
+      "description": "Opdater portal, placering, temperaturgrænser samt start evt. MitID-synkronisering eller afslut førstegangsopsætning.",
+      "fields": {
+        "utility_id": {
+          "name": "Værk-ID"
+        },
+        "portal_url": {
+          "name": "Portal-URL"
+        },
+        "location_name": {
+          "name": "Lokationsnavn"
+        },
+        "bonus_temp": {
+          "name": "Forventet retur / bonusgrænse (°C, 0 = auto)"
+        },
+        "penalty_temp": {
+          "name": "Gebyrgrænse returtemperatur (°C, 0 = auto)"
+        },
+        "forward_temp": {
+          "name": "Fremløbstemperatur overstyring (°C, 0 = auto)"
+        },
+        "price_dkk_per_kwh": {
+          "name": "Varmepris inkl. moms (kr./kWh, 0 = standard)"
+        },
+        "motivation_pct_per_k": {
+          "name": "Motivationstarif (% pr. °C, 0 = standard)"
+        },
+        "motivation_dkk_per_kwh_per_k": {
+          "name": "Motivationstarif (kr./kWh/°C, 0 = standard)"
+        },
+        "fixed_fee_dkk_per_m2_year": {
+          "name": "Fast arealbidrag inkl. moms (kr./m²/år, 0 = standard)"
+        },
+        "heated_area_m2": {
+          "name": "Opvarmet areal (m², 0 = ikke sat)"
+        },
+        "fixed_fee_dkk_per_year": {
+          "name": "Fast årsabonnement inkl. moms (kr./år, 0 = ingen)"
+        },
+        "aconto_dkk_per_year": {
+          "name": "Årlig aconto inkl. moms (kr./år, 0 = auto)"
+        },
+        "mitid_username": {
+          "name": "MitID Bruger-ID"
+        },
+        "notify_service": {
+          "name": "Mobil push-service"
+        },
+        "start_sync": {
+          "name": "Start MitID-synkronisering"
+        },
+        "complete_setup": {
+          "name": "Afslut førstegangsopsætning"
+        },
+        "entry_id": {
+          "name": "Konfiguration"
+        }
+      }
+    },
+    "reset_setup": {
+      "name": "Nulstil førstegangsopsætning",
+      "description": "Skift dashboard-kortet tilbage til førstegangsopsætning.",
+      "fields": {
+        "entry_id": {
+          "name": "Konfiguration"
+        }
+      }
+    },
+    "start_mitid_sync": {
+      "name": "Start MitID-synkronisering",
+      "description": "Start det indbyggede MitID-login for at hente nye fjernvarmedata.",
+      "fields": {
+        "entry_id": {
+          "name": "Konfiguration",
+          "description": "Valgfri — bruger første indlæste konfiguration som standard."
+        },
+        "utility_id": {
+          "name": "Værk-ID",
+          "description": "Valgfrit alternativ til konfiguration (f.eks. kredslob)."
+        },
+        "mitid_username": {
+          "name": "MitID Bruger-ID"
+        },
+        "notify_service": {
+          "name": "Mobil push-service"
+        }
+      }
+    },
+    "sync": {
+      "name": "Synkroniser nu",
+      "description": "Hent nye fjernvarmedata fra den konfigurerede forsyning.",
+      "fields": {
+        "entry_id": {
+          "name": "Konfiguration",
+          "description": "Valgfri — bruger første indlæste konfiguration som standard."
+        },
+        "utility_id": {
+          "name": "Værk-ID",
+          "description": "Valgfrit alternativ til konfiguration (f.eks. kredslob)."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "entry_not_found": {
+      "message": "Konfigurationen '{entry_id}' blev ikke fundet."
+    },
+    "utility_not_found": {
+      "message": "Ingen konfiguration fundet for værket '{utility_id}'."
+    },
+    "no_loaded_entry": {
+      "message": "Ingen indlæst Dansk Fjernvarme-konfiguration blev fundet."
+    },
+    "entry_not_loaded": {
+      "message": "Konfigurationen '{entry_id}' er deaktiveret eller ikke indlæst."
+    },
+    "sync_failed": {
+      "message": "Synkronisering fejlede: {error}"
+    },
+    "invalid_portal_url": {
+      "message": "Portaladressen skal være en gyldig offentlig HTTPS-adresse."
+    }
+  },
+  "issues": {
+    "auth_failed": {
+      "title": "Login fejlede for {utility_name}",
+      "description": "Automatisk synkronisering for {utility_name} ({data_source}) fejlede gentagne gange, fordi login blev afvist eller er udløbet. Åbn Indstillinger → Enheder og tjenester → Dansk Fjernvarme og vælg Genkonfigurer for at logge ind igen. Denne besked forsvinder automatisk efter næste vellykkede synkronisering."
     }
   }
 }

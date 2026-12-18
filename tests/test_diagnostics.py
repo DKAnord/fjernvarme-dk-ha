@@ -232,3 +232,64 @@ def test_diagnostics_redacts_verdo_secrets_and_summarizes_non_pii() -> None:
     )
     for k in ("verdo_token", "contractnumber", "meter_ids_consumption", "meter_ids_production", "meter_infos"):
         assert redacted_payload[k] == "**REDACTED**"
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_tightened_redaction_and_runtime_data() -> None:
+    import json
+
+    entry = SimpleNamespace(
+        entry_id="e-strict",
+        title="Hjemmeadresse",
+        unique_id="kredslob",
+        domain="kmd_easy_energy",
+        version=1,
+        data={
+            "utility_id": "kredslob",
+            "portal_url": "https://minvarme.kredslob.dk/login?token=secret-qs&code=xyz",
+            "location_name": "Hemmelig By",
+            "cookies": "session=abc123",
+            "CustomerName": "Anders And",
+            "ForbrugerNavn": "Anders And",
+            "SerialNumber": "SER-998877",
+            "GSRN": "571313180000012345",
+        },
+        options={
+            "wattson_endpoint": "heating/api/11111111-2222-3333-4444-555555555555",
+            "outdoor_temp_entity": "sensor.ude",
+        },
+        runtime_data=SimpleNamespace(
+            data={
+                "utility_id": "kredslob",
+                "sync_state": "error",
+                "sync_message": (
+                    "HTTP 500 for https://selvbetjening.verdo.dk/api?filter=token$eq:abcd-1234 "
+                    "user@example.invalid Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.sig1234567890"
+                ),
+                "wattson": {
+                    "endpoint": "heating/api/11111111-2222-3333-4444-555555555555",
+                    "probe": ["heating/api/11111111-2222-3333-4444-555555555555?token=leak"],
+                },
+            }
+        ),
+    )
+    hass = SimpleNamespace(data={})
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    blob = json.dumps(diag, default=str)
+    for leak in (
+        "secret-qs",
+        "code=xyz",
+        "Hemmelig By",
+        "session=abc123",
+        "Anders And",
+        "SER-998877",
+        "571313180000012345",
+        "11111111-2222-3333-4444-555555555555",
+        "abcd-1234",
+        "user@example.invalid",
+        "eyJhbGciOiJIUzI1NiJ9",
+    ):
+        assert leak not in blob, leak
+    assert diag["entry"]["data"]["portal_url"] == "https://minvarme.kredslob.dk/login"
+    assert diag["entry"]["options"]["outdoor_temp_entity"] == "sensor.ude"
+    assert diag["coordinator"]["wattson"]["endpoint"] == "heating/api/DEVICE_ID"

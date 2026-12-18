@@ -64,6 +64,7 @@ def _build_hass():
         async_add_executor_job=fake_executor,
         async_run_hass_job=fake_run_hass_job,
         async_create_task_internal=lambda coro, *a, **kw: asyncio.ensure_future(coro),
+        async_create_background_task=lambda coro, *a, **kw: asyncio.ensure_future(coro),
         verify_event_loop_thread=lambda *a, **kw: None,
     )
     hass.services = ServiceRegistry(hass)
@@ -183,3 +184,199 @@ async def test_non_admin_wall_tablet_can_sync_and_refresh_only() -> None:
                 blocking=True,
                 context=tablet_ctx,
             )
+
+
+@pytest.mark.asyncio
+async def test_services_raise_validation_error_for_unloaded_or_missing_entry() -> None:
+    from homeassistant.exceptions import ServiceValidationError
+
+    hass, entry, _ = _build_hass()
+    # Entry exists in config_entries, but is unloaded (not in hass.data or runtime_data)
+    hass.data[DOMAIN] = {}
+    await _async_setup_services(hass)
+    admin_ctx = Context(user_id="admin-user")
+    tablet_ctx = Context(user_id="tablet-user")
+
+    for svc, data, ctx in (
+        ("update_token", {"entry_id": "entry-1", "access_token": "tok"}, admin_ctx),
+        ("configure_utility", {"entry_id": "entry-1", "location_name": "X"}, admin_ctx),
+        ("reset_setup", {"entry_id": "entry-1"}, admin_ctx),
+        ("start_mitid_sync", {"entry_id": "entry-1"}, admin_ctx),
+        ("sync", {"entry_id": "entry-1"}, tablet_ctx),
+        ("refresh", {"entry_id": "entry-1"}, tablet_ctx),
+        ("sync", {"entry_id": "does-not-exist"}, tablet_ctx),
+    ):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(DOMAIN, svc, data, blocking=True, context=ctx)
+
+
+def test_services_yaml_uses_config_entry_and_password_selectors() -> None:
+    from pathlib import Path
+    import yaml
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "kmd_easy_energy"
+        / "services.yaml"
+    )
+    svc_cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert svc_cfg["update_token"]["fields"]["access_token"]["selector"] == {
+        "text": {"type": "password"}
+    }
+    for name in ("update_token", "refresh", "configure_utility", "reset_setup", "start_mitid_sync", "sync"):
+        assert svc_cfg[name]["fields"]["entry_id"]["selector"] == {
+            "config_entry": {"integration": DOMAIN}
+        }
+
+
+@pytest.mark.asyncio
+async def test_websocket_commands_security_and_dashboard_payload() -> None:
+    from kmd_easy_energy import (
+        ws_configure_utility,
+        ws_dashboard_get,
+        ws_subscribe_mitid_challenge,
+        ws_update_token,
+    )
+    from kmd_easy_energy.const import (
+        WS_TYPE_CONFIGURE_UTILITY,
+        WS_TYPE_DASHBOARD_GET,
+        WS_TYPE_MITID_SUBSCRIBE,
+        WS_TYPE_UPDATE_TOKEN,
+    )
+
+    # 1. ws_subscribe_mitid_challenge requires non-empty entry_id in schema, non-admin accessible
+    assert not getattr(ws_subscribe_mitid_challenge, "_ws_require_admin", False)
+    sub_schema = getattr(ws_subscribe_mitid_challenge, "_ws_schema")
+    with pytest.raises(vol.Invalid):
+        sub_schema({"id": 1, "type": WS_TYPE_MITID_SUBSCRIBE})
+    with pytest.raises(vol.Invalid):
+        sub_schema({"id": 1, "type": WS_TYPE_MITID_SUBSCRIBE, "entry_id": ""})
+    assert sub_schema({"id": 1, "type": WS_TYPE_MITID_SUBSCRIBE, "entry_id": "entry-1"})["entry_id"] == "entry-1"
+
+    # 2. ws_update_token and ws_configure_utility reject non-admin users with Unauthorized
+    hass, entry, coord = _build_hass()
+    coord.dashboard_payload = MagicMock(return_value={"entry_id": "entry-1", "annual": {"2026": 500}})
+    tablet_conn = MagicMock()
+    tablet_conn.user = SimpleNamespace(is_admin=False)
+    with pytest.raises(Unauthorized):
+        ws_update_token(
+            hass,
+            tablet_conn,
+            {"id": 8, "type": WS_TYPE_UPDATE_TOKEN, "entry_id": "entry-1", "access_token": "jwt"},
+        )
+    with pytest.raises(Unauthorized):
+        ws_configure_utility(
+            hass,
+            tablet_conn,
+            {"id": 9, "type": WS_TYPE_CONFIGURE_UTILITY, "entry_id": "entry-1", "location_name": "X"},
+        )
+    # Non-admin wall tablet CAN read dashboard payload via ws_dashboard_get
+    ws_dashboard_get(
+        hass,
+        tablet_conn,
+        {"id": 9, "type": WS_TYPE_DASHBOARD_GET, "entry_id": "entry-1"},
+    )
+    tablet_conn.send_result.assert_called_with(9, {"entry_id": "entry-1", "annual": {"2026": 500}})
+
+    conn = MagicMock()
+    conn.user = SimpleNamespace(is_admin=True)
+
+    # Execute ws_update_token (wrapped by @require_admin + @async_response)
+    ws_update_token(
+        hass,
+        conn,
+        {"id": 10, "type": WS_TYPE_UPDATE_TOKEN, "entry_id": "entry-1", "access_token": "jwt-tok"},
+    )
+    await asyncio.sleep(0)
+    coord.async_sync_with_token.assert_awaited_once_with("jwt-tok", None, None)
+    conn.send_result.assert_called_with(10, {"ok": True, "entry_id": "entry-1"})
+
+    # Execute ws_configure_utility
+    ws_configure_utility(
+        hass,
+        conn,
+        {
+            "id": 11,
+            "type": WS_TYPE_CONFIGURE_UTILITY,
+            "entry_id": "entry-1",
+            "location_name": "Aarhus",
+            "price_dkk_per_kwh": 0.92,
+            "complete_setup": True,
+        },
+    )
+    await asyncio.sleep(0)
+    assert entry.options["price_dkk_per_kwh"] == 0.92
+    coord.async_set_setup_state.assert_awaited_once()
+    conn.send_result.assert_called_with(11, {"ok": True, "entry_id": "entry-1"})
+
+    # Execute ws_dashboard_get (valid + missing entry)
+    ws_dashboard_get(
+        hass,
+        conn,
+        {"id": 12, "type": WS_TYPE_DASHBOARD_GET, "entry_id": "entry-1"},
+    )
+    conn.send_result.assert_called_with(12, {"entry_id": "entry-1", "annual": {"2026": 500}})
+
+    ws_dashboard_get(
+        hass,
+        conn,
+        {"id": 13, "type": WS_TYPE_DASHBOARD_GET, "entry_id": "missing-id"},
+    )
+    assert conn.send_error.call_args.args[:2] == (13, "not_found")
+
+
+@pytest.mark.asyncio
+async def test_configure_utility_service_and_ws_reject_unsafe_portal_urls() -> None:
+    from homeassistant.exceptions import ServiceValidationError
+
+    from kmd_easy_energy import ws_configure_utility
+    from kmd_easy_energy.const import WS_TYPE_CONFIGURE_UTILITY
+
+    hass, entry, coord = _build_hass()
+    await _async_setup_services(hass)
+    admin_ctx = Context(user_id="admin-user")
+
+    for bad_url in (
+        "http://minvarme.kredslob.dk/",
+        "file:///etc/passwd",
+        "ftp://example.dk/",
+        "https://localhost/",
+        "https://192.168.1.1/",
+        "https://homeassistant.local/",
+    ):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                DOMAIN,
+                "configure_utility",
+                {"entry_id": "entry-1", "portal_url": bad_url},
+                blocking=True,
+                context=admin_ctx,
+            )
+
+        conn = MagicMock()
+        conn.user = SimpleNamespace(is_admin=True)
+        ws_configure_utility(
+            hass,
+            conn,
+            {
+                "id": 99,
+                "type": WS_TYPE_CONFIGURE_UTILITY,
+                "entry_id": "entry-1",
+                "portal_url": bad_url,
+            },
+        )
+        await asyncio.sleep(0)
+        conn.send_error.assert_called_once()
+        assert conn.send_error.call_args.args[1] == "invalid_format"
+
+    # Valid public HTTPS (and schemeless domain) succeeds
+    await hass.services.async_call(
+        DOMAIN,
+        "configure_utility",
+        {"entry_id": "entry-1", "portal_url": "minvarme.kredslob.dk"},
+        blocking=True,
+        context=admin_ctx,
+    )
+    meta_updates = coord.async_set_setup_state.await_args.kwargs["meta_updates"]
+    assert meta_updates["portal_url"] == "https://minvarme.kredslob.dk"

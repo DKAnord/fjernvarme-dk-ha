@@ -8,6 +8,7 @@ update_token:
       required: true
       selector:
         text:
+          type: password
     customer_id:
       name: Customer ID
       description: Optional Customer-Id header value
@@ -25,7 +26,8 @@ update_token:
       description: Optional – defaults to the first entry
       required: false
       selector:
-        text:
+        config_entry:
+          integration: kmd_easy_energy
 
 refresh:
   name: Reload cached data
@@ -36,7 +38,8 @@ refresh:
       description: Optional – refreshes all entries if omitted
       required: false
       selector:
-        text:
+        config_entry:
+          integration: kmd_easy_energy
 
 configure_utility:
   name: Configure utility & setup
@@ -161,7 +164,8 @@ configure_utility:
       name: Config entry ID
       required: false
       selector:
-        text:
+        config_entry:
+          integration: kmd_easy_energy
 
 reset_setup:
   name: Reset initial setup
@@ -171,7 +175,8 @@ reset_setup:
       name: Config entry ID
       required: false
       selector:
-        text:
+        config_entry:
+          integration: kmd_easy_energy
 
 start_mitid_sync:
   name: Start MitID sync
@@ -182,7 +187,8 @@ start_mitid_sync:
       description: Optional – defaults to the first entry
       required: false
       selector:
-        text:
+        config_entry:
+          integration: kmd_easy_energy
     utility_id:
       name: Utility ID
       description: Optional alternative to entry_id (e.g. kredslob)
@@ -209,7 +215,8 @@ sync:
       description: Optional – defaults to the first entry
       required: false
       selector:
-        text:
+        config_entry:
+          integration: kmd_easy_energy
     utility_id:
       name: Utility ID
       description: Optional alternative to entry_id (e.g. kredslob)

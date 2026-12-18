@@ -342,7 +342,7 @@ async def test_configure_utility_service_and_ws_reject_unsafe_portal_urls() -> N
         "file:///etc/passwd",
         "ftp://example.dk/",
         "https://localhost/",
-        "https://192.168.1.1/",
+        "https://10.0.0.1/",
         "https://homeassistant.local/",
     ):
         with pytest.raises(ServiceValidationError):

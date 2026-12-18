@@ -100,7 +100,7 @@ def test_validate_public_https_url_and_ssrf_blocks() -> None:
         "https://localhost/login",
         "https://127.0.0.1/login",
         "https://169.254.169.254/latest/meta-data",
-        "https://192.168.1.10/api",
+        "https://172.16.0.1/api",
         "https://[::1]/api",
         "https://ha.local/api",
         "https://service.internal/api",

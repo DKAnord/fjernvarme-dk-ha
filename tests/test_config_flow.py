@@ -524,7 +524,7 @@ async def test_kmd_portal_url_rejects_non_public_https_in_setup_and_reconfigure(
         "ftp://minvarme.kredslob.dk/",
         "https://localhost/",
         "https://127.0.0.1/",
-        "https://192.168.1.10/",
+        "https://172.16.0.1/",
         "https://homeassistant.local/",
         "https://",
         "",

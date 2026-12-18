@@ -40,14 +40,21 @@ def card_resource_url(version: str | None = None) -> str:
 
 
 def is_our_card_resource_url(url: str) -> bool:
-    """True if *url* points at the bundled card (current or legacy path)."""
+    """True if *url* points at the bundled card (current, legacy, or stale HACS path)."""
     raw = (url or "").strip()
     if not raw:
         return False
     path = urlsplit(raw).path.rstrip("/")
-    return any(
+    if any(
         path == candidate or path.endswith(candidate)
         for candidate in (CARD_RESOURCE_PATH, LEGACY_CARD_RESOURCE_PATH)
+    ):
+        return True
+    parts = [p for p in path.split("/") if p]
+    return (
+        len(parts) >= 3
+        and parts[0] == "hacsfiles"
+        and parts[-1] == CARD_JS_FILENAME
     )
 
 

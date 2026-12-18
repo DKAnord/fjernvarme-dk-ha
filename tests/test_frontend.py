@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = ROOT / "custom_components/kmd_easy_energy/manifest.json"
 CARD = ROOT / "custom_components/kmd_easy_energy/frontend/kmd-easy-energy-card.js"
 DIST = ROOT / "dist/kmd-easy-energy-card.js"
+
+
+def _manifest_version() -> str:
+    return str(json.loads(MANIFEST.read_text(encoding="utf-8"))["version"])
 
 
 def test_frontend_copies_identical() -> None:
@@ -23,7 +29,7 @@ def test_card_uses_event_and_service() -> None:
     assert "start_mitid_sync" not in js
     assert "mitid_otp_code" not in js
     assert "mitid_qr_svg" not in js
-    assert 'VER = "1.8.11"' in js
+    assert f'VER = "{_manifest_version()}"' in js
     assert "data-kmd-card-version" in js
     # Must not guess button.<utility_id>_sync as the only path
     assert "button.${activeUtilId" not in js

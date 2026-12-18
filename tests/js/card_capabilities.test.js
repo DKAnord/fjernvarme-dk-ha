@@ -1,28 +1,9 @@
 // Node harness: capability-driven rendering + E|Forsyning / Watts On backends (no real HA / network).
 "use strict";
-const fs = require("fs");
-const path = require("path");
 const assert = require("assert");
+const { loadCardEnv } = require("./harness");
 
-class FakeShadow {
-  constructor() { this.innerHTML = ""; this.els = {}; }
-  getElementById(id) {
-    if (!this.innerHTML.includes(`id="${id}"`)) return null;
-    if (!this.els[id]) this.els[id] = { id, value: "", listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; }, setAttribute() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} } };
-    return this.els[id];
-  }
-  querySelector() { return null; }
-  querySelectorAll() { return []; }
-}
-global.HTMLElement = class { attachShadow() { this.shadowRoot = new FakeShadow(); return this.shadowRoot; } };
-const defined = {};
-global.customElements = { get: (n) => defined[n], define: (n, c) => { defined[n] = c; } };
-global.window = global;
-global.document = { createElement: () => ({}) };
-global.setInterval = () => 0;
-global.clearInterval = () => {};
-eval(fs.readFileSync(path.join(__dirname, "../../custom_components/kmd_easy_energy/frontend/kmd-easy-energy-card.js"), "utf8"));
-const Card = defined["kmd-easy-energy-card"];
+const { Card, defined } = loadCardEnv();
 
 function mkHass(attrs, calls) {
   return {

@@ -1,7 +1,7 @@
-# Plug-and-Play Lovelace Dashboard Layouts for KMD Easy Energy
+# Plug-and-Play Lovelace Dashboard Layouts for Dansk Fjernvarme
 
 # Option A: 1-Card Plug-and-Play (includes smart utility login dropdown, sync bar,
-# 4 KPI cards, 5 interactive SVG charts, and 4 weather-correlated insights cards).
+# KPI cards, interactive SVG charts, and weather-correlated insights cards).
 # Replace `entity` with your `sensor.<utility>_overview` (or omit for auto-discovery).
 views:
   - title: Fjernvarme
@@ -17,8 +17,9 @@ views:
             # entity: sensor.kredslob_overview
             # utility_id: kredslob
             language: da
-            bonus_temp: 30
-            penalty_temp: 40
+            # Optional: uncomment to override per-utility / dynamic return-temp curves
+            # bonus_temp: 30
+            # penalty_temp: 40
             show_sync_bar: true
             grid_options:
               columns: full
@@ -35,5 +36,5 @@ views:
 #   icon: mdi:radiator
 #   icon_color: deep-orange
 #   tap_action:
-#     action: call-service
-#     service: kmd_easy_energy.refresh
+#     action: perform-action
+#     perform_action: kmd_easy_energy.sync

@@ -1,42 +1,12 @@
 // Node harness: card shows MitID QR from the websocket subscription and
 // alternates both frames every second (no real HA, no real MitID).
 "use strict";
-const fs = require("fs");
-const path = require("path");
 const assert = require("assert");
+const { loadCardEnv } = require("./harness");
 
-const els = {};
-const mkEl = (id) => ({ id, src: "", value: "", checked: false, style: {}, addEventListener() {}, setAttribute() {}, classList: { add() {}, remove() {}, toggle() {} } });
-class FakeShadow {
-  constructor() { this._html = ""; }
-  set innerHTML(h) { this._html = h; for (const k of Object.keys(els)) delete els[k]; }
-  get innerHTML() { return this._html; }
-  getElementById(id) {
-    if (!this._html.includes(`id="${id}"`)) return null;
-    if (!els[id]) {
-      els[id] = mkEl(id);
-      const m = this._html.match(new RegExp(`id="${id}"[^>]*src="([^"]*)"`));
-      if (m) els[id].src = m[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-    }
-    return els[id];
-  }
-  querySelector() { return null; }
-  querySelectorAll() { return []; }
-}
-global.HTMLElement = class { attachShadow() { this.shadowRoot = new FakeShadow(); return this.shadowRoot; } };
-const defined = {};
-global.customElements = { get: (n) => defined[n], define: (n, c) => { defined[n] = c; } };
-global.window = global;
-global.document = { createElement: () => ({}) };
-
-// Fake timers
-let timers = [];
-global.setInterval = (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; };
-global.clearInterval = (t) => { timers = timers.filter((x) => x !== t); };
-
-const src = fs.readFileSync(path.join(__dirname, "../../custom_components/kmd_easy_energy/frontend/kmd-easy-energy-card.js"), "utf8");
-eval(src);
-const Card = defined["kmd-easy-energy-card"];
+const env = loadCardEnv();
+const Card = env.Card;
+const timers = env.intervals;
 assert.ok(Card, "card defined");
 
 let subCb = null, subMsg = null;
@@ -59,7 +29,7 @@ const hass = {
 const card = new Card();
 card.setConfig({});
 card.hass = hass;
-assert.deepStrictEqual(subMsg, { type: "kmd_easy_energy/mitid/subscribe" });
+assert.deepStrictEqual(subMsg, { type: "kmd_easy_energy/mitid/subscribe", entry_id: "e1" });
 
 const html0 = card.shadowRoot.innerHTML;
 assert.ok(html0.includes("Kun hvis du opsætter på samme telefon som MitID-appen"), "new heading");

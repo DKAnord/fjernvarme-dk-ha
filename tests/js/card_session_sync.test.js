@@ -1,28 +1,9 @@
 // Node harness: session-based sync card behaviour (no real HA / MitID).
 "use strict";
-const fs = require("fs");
-const path = require("path");
 const assert = require("assert");
+const { loadCardEnv, MANIFEST_VERSION } = require("./harness");
 
-class FakeShadow {
-  constructor() { this.innerHTML = ""; this.els = {}; }
-  getElementById(id) {
-    if (!this.innerHTML.includes(`id="${id}"`)) return null;
-    if (!this.els[id]) this.els[id] = { id, value: "", listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; }, setAttribute() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} } };
-    return this.els[id];
-  }
-  querySelector() { return null; }
-  querySelectorAll() { return []; }
-}
-global.HTMLElement = class { attachShadow() { this.shadowRoot = new FakeShadow(); return this.shadowRoot; } };
-const defined = {};
-global.customElements = { get: (n) => defined[n], define: (n, c) => { defined[n] = c; } };
-global.window = global;
-global.document = { createElement: () => ({}) };
-global.setInterval = () => 0;
-global.clearInterval = () => {};
-eval(fs.readFileSync(path.join(__dirname, "../../custom_components/kmd_easy_energy/frontend/kmd-easy-energy-card.js"), "utf8"));
-const Card = defined["kmd-easy-energy-card"];
+const { Card } = loadCardEnv();
 
 function mkHass(attrs, calls) {
   return {
@@ -105,7 +86,7 @@ card.setConfig({});
 card.hass = mkHass({
   utility_id: "egedal-fjernvarme",
   utility_status: "pending_test",
-  integration_version: "1.8.11",
+  integration_version: MANIFEST_VERSION,
   sync_state: "error",
   sync_message: "Fejl for anna@example.com med token abcdefghijklmnopqrstuvwxyz123456",
 }, calls);
@@ -113,8 +94,8 @@ card.shadowRoot.getElementById("fbIssueBtn").listeners.click();
 assert.strictEqual(opened.length, 1);
 const issueUrl = new URL(opened[0]);
 const issueBody = issueUrl.searchParams.get("body");
-assert.ok(issueBody.includes("- **Card Version:** 1.8.11"), "issue includes Card Version");
-assert.ok(issueBody.includes("- **Integration Version:** 1.8.11"), "issue includes Integration Version");
+assert.ok(issueBody.includes(`- **Card Version:** ${MANIFEST_VERSION}`), "issue includes Card Version");
+assert.ok(issueBody.includes(`- **Integration Version:** ${MANIFEST_VERSION}`), "issue includes Integration Version");
 assert.ok(issueBody.includes("- **Sync State:** `error`"), "issue includes Sync State");
 assert.ok(issueBody.includes("- **Last Sync Message:** Fejl for [email] med token [redacted]"), "issue sanitizes sync message");
 assert.ok(!issueBody.includes("anna@example.com"), "issue does not leak email");
@@ -124,8 +105,8 @@ card.shadowRoot.getElementById("fbGithubBtn").listeners.click();
 assert.strictEqual(opened.length, 2);
 const confirmedUrl = new URL(opened[1]);
 const confirmedBody = confirmedUrl.searchParams.get("body");
-assert.ok(confirmedBody.includes("- **Card Version:** 1.8.11"), "confirmed includes Card Version");
-assert.ok(confirmedBody.includes("- **Integration Version:** 1.8.11"), "confirmed includes Integration Version");
+assert.ok(confirmedBody.includes(`- **Card Version:** ${MANIFEST_VERSION}`), "confirmed includes Card Version");
+assert.ok(confirmedBody.includes(`- **Integration Version:** ${MANIFEST_VERSION}`), "confirmed includes Integration Version");
 assert.ok(!confirmedBody.includes("Sync State:"), "confirmed omits Sync State");
 assert.ok(!confirmedBody.includes("Last Sync Message:"), "confirmed omits Last Sync Message");
 

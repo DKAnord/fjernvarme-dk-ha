@@ -1,87 +1,9 @@
 // Node harness: DanskForbrugCard (custom:dansk-forbrug-card) E2E tests (no real HA / network).
 "use strict";
-const fs = require("fs");
-const path = require("path");
 const assert = require("assert");
+const { loadCardEnv, MANIFEST_VERSION } = require("./harness");
 
-class FakeShadow {
-  constructor() { this._html = ""; this.els = {}; this._detailNodes = []; this._closeNodes = []; }
-  get innerHTML() { return this._html; }
-  set innerHTML(val) {
-    this._html = String(val || "");
-    this.els = {};
-    this._detailNodes = [];
-    this._closeNodes = [];
-    const seen = new Set();
-    const re = /data-detail="([^"]+)"/g;
-    let m;
-    while ((m = re.exec(this._html)) !== null) {
-      if (!seen.has(m[1])) {
-        seen.add(m[1]);
-        this._detailNodes.push({
-          dataset: { detail: m[1] },
-          listeners: {},
-          addEventListener(ev, fn) { this.listeners[ev] = fn; },
-        });
-      }
-    }
-    const closeRe = /<button[^>]*data-modal-close="1"[^>]*>/g;
-    while ((m = closeRe.exec(this._html)) !== null) {
-      const idMatch = m[0].match(/id="([^"]+)"/);
-      if (idMatch) {
-        this._closeNodes.push(this.getElementById(idMatch[1]));
-      } else {
-        this._closeNodes.push({
-          listeners: {},
-          addEventListener(ev, fn) { this.listeners[ev] = fn; },
-        });
-      }
-    }
-  }
-  getElementById(id) {
-    if (!this._html.includes(`id="${id}"`)) return null;
-    if (!this.els[id]) {
-      this.els[id] = {
-        id,
-        value: "",
-        children: [],
-        listeners: {},
-        appendChild(ch) { this.children.push(ch); },
-        addEventListener(ev, fn) { this.listeners[ev] = fn; },
-        setAttribute() {},
-        style: {},
-        classList: { add() {}, remove() {}, toggle() {} },
-      };
-    }
-    return this.els[id];
-  }
-  querySelector() { return null; }
-  querySelectorAll(sel) {
-    if (sel === "[data-detail]") return this._detailNodes;
-    if (sel === "[data-modal-close]") return this._closeNodes;
-    return [];
-  }
-}
-
-global.HTMLElement = class {
-  constructor() { this._attrs = {}; this._events = []; }
-  attachShadow() { this.shadowRoot = new FakeShadow(); return this.shadowRoot; }
-  setAttribute(k, v) { this._attrs[k] = v; }
-  dispatchEvent(ev) { this._events.push(ev); return true; }
-};
-global.CustomEvent = class {
-  constructor(type, init) { this.type = type; Object.assign(this, init || {}); }
-};
-const defined = {};
-global.customElements = { get: (n) => defined[n], define: (n, c) => { defined[n] = c; } };
-global.window = global;
-global.document = { createElement: (tag) => new (defined[tag] || global.HTMLElement)() };
-global.setInterval = () => 0;
-global.clearInterval = () => {};
-
-eval(fs.readFileSync(path.join(__dirname, "../../custom_components/kmd_easy_energy/frontend/kmd-easy-energy-card.js"), "utf8"));
-const Card = defined["dansk-forbrug-card"];
-const Editor = defined["dansk-forbrug-card-editor"];
+const { ForbrugCard: Card, ForbrugEditor: Editor } = loadCardEnv();
 
 const flush = () => new Promise((r) => setTimeout(r, 15));
 
@@ -292,7 +214,7 @@ async function run() {
   await flush();
 
   const html3 = card3.shadowRoot.innerHTML;
-  assert.strictEqual(card3._attrs["data-kmd-card-version"], "1.8.11", "sets version attribute");
+  assert.strictEqual(card3._attrs["data-kmd-card-version"], MANIFEST_VERSION, "sets version attribute");
   assert.strictEqual(wsCalls.length, 2, "issues hour and day WS queries");
   const hourCall = wsCalls.find((c) => c.period === "hour");
   assert.deepStrictEqual(hourCall.units, { energy: "kWh" }, "requests energy statistics normalized to kWh (#88)");

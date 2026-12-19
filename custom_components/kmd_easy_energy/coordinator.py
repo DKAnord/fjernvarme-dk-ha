@@ -187,6 +187,7 @@ from .kmd_supply import (
     MSG_NO_HEAT,
     KMDSupplySelectionError,
     classify_kmd_meter,
+    diagnostics_supplies,
     format_no_heat_message,
     meter_point_id,
     select_heat_meter,
@@ -533,6 +534,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         clean = sanitize_cache(base)
         clean.pop("eforsyning_password", None)
         clean.pop("mitid_qr_frames", None)
+        clean.pop("selected_supply_key", None)
+        if "kmd_supplies" in clean:
+            clean["kmd_supplies"] = diagnostics_supplies(clean.get("kmd_supplies"))
         if "meters" in clean:
             clean["meter_count"] = len(clean["meters"]) if isinstance(clean["meters"], list) else 0
             clean.pop("meters", None)
@@ -552,16 +556,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         customer_number: str | None = None,
     ) -> KMDClient:
         """Build a one-sync KMD client. The token lives only in this object."""
-        customer_id = (
-            customer_id
-            or self.entry.data.get(CONF_CUSTOMER_ID)
-            or self.entry.options.get(CONF_CUSTOMER_ID)
-        )
-        customer_number = (
-            customer_number
-            or self.entry.data.get(CONF_CUSTOMER_NUMBER)
-            or self.entry.options.get(CONF_CUSTOMER_NUMBER)
-        )
+        customer_id = customer_id or self._opt(CONF_CUSTOMER_ID)
+        customer_number = customer_number or self._opt(CONF_CUSTOMER_NUMBER)
         return KMDClient(
             async_get_clientsession(self.hass),
             access_token,
@@ -846,26 +842,16 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     def _base_meta(self) -> dict[str, Any]:
-        location = (
-            self.entry.options.get(CONF_LOCATION_NAME)
-            or self.entry.data.get(CONF_LOCATION_NAME)
-            or ""
-        )
-        mitid_user = str(
-            self.entry.options.get(CONF_MITID_USERNAME)
-            or self.entry.data.get(CONF_MITID_USERNAME)
-            or ""
-        ).strip()
+        location = self._opt(CONF_LOCATION_NAME, "") or ""
+        mitid_user = str(self._opt(CONF_MITID_USERNAME, "") or "").strip()
         masked_user = (
             f"{mitid_user[:2]}***{mitid_user[-1]}"
             if len(mitid_user) >= 4
             else ("***" if mitid_user else "")
         )
-        notify_svc = str(
-            self.entry.options.get(CONF_NOTIFY_SERVICE)
-            or self.entry.data.get(CONF_NOTIFY_SERVICE)
-            or ""
-        ).strip()
+        notify_svc = str(self._opt(CONF_NOTIFY_SERVICE, "") or "").strip()
+        raw_bonus = self._opt(CONF_BONUS_TEMP)
+        raw_penalty = self._opt(CONF_PENALTY_TEMP)
         raw_utility_id = str(self.entry.data.get(CONF_UTILITY_ID, "kredslob")).strip() or "kredslob"
         utility_id = raw_utility_id
         utility_status = str(self.entry.data.get(CONF_UTILITY_STATUS, "confirmed") or "confirmed")
@@ -891,16 +877,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "utility_status": utility_status,
             "portal_url": self._portal_url,
             "location": location,
-            "bonus_temp": float(
-                self.entry.options.get(CONF_BONUS_TEMP)
-                or self.entry.data.get(CONF_BONUS_TEMP)
-                or 30.0
-            ),
-            "penalty_temp": float(
-                self.entry.options.get(CONF_PENALTY_TEMP)
-                or self.entry.data.get(CONF_PENALTY_TEMP)
-                or 40.0
-            ),
+            "bonus_temp": float(raw_bonus) if raw_bonus not in (None, "") else 30.0,
+            "penalty_temp": float(raw_penalty) if raw_penalty not in (None, "") else 40.0,
             "backend": self.backend,
             "data_source": self.data_source,
             "auto_sync": self.auto_sync_enabled,
@@ -1329,18 +1307,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         first_sync = not (state.get("hourly_kwh") or [])
         try:
             accounts = await self.client.discover_accounts()
-            preferred_key = (
-                self.entry.options.get(CONF_KMD_SUPPLY)
-                or self.entry.data.get(CONF_KMD_SUPPLY)
-            )
-            preferred_mp = (
-                self.entry.options.get(CONF_MEASUREMENT_POINT_ID)
-                or self.entry.data.get(CONF_MEASUREMENT_POINT_ID)
-            )
-            preferred_cid = (
-                self.entry.options.get(CONF_CUSTOMER_ID)
-                or self.entry.data.get(CONF_CUSTOMER_ID)
-            )
+            preferred_key = self._opt(CONF_KMD_SUPPLY)
+            preferred_mp = self._opt(CONF_MEASUREMENT_POINT_ID)
+            preferred_cid = self._opt(CONF_CUSTOMER_ID)
             choice = select_heat_meter(
                 accounts,
                 preferred_key=str(preferred_key).strip() if preferred_key else None,
@@ -1823,13 +1792,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 raise KMDLoginError(
                     f"KMD afviste login (HTTP {err.status}) — prøv at synkronisere igen"
-                ) from err
+                ) from None
             _LOGGER.warning(
                 "KMD API error HTTP %s%s", err.status, f" on {ep}" if ep else ""
             )
             raise RuntimeError(
                 f"KMD API-fejl (HTTP {err.status}{f' på {ep}' if ep else ''})"
-            ) from err
+            ) from None
 
     async def async_sync_with_token(
         self,
@@ -1905,12 +1874,12 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 fetched = await client.async_fetch(today, years_back=1 if first_sync else 0)
             except EforsyningLoginError as err:
-                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from err
+                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from None
             except Exception as err:  # noqa: BLE001
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160)
                     or f"E|Forsyning-fejl ({type(err).__name__})"
-                ) from err
+                ) from None
             finally:
                 client.discard_credentials()
             apply_eforsyning_data(state, fetched, today)
@@ -2064,20 +2033,20 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         util_status = "ok" if (utilisations or cached_utils) else "empty"
                         util_fetched_on = today_s
                         util_fetched_slot = now_slot
-            except WattsOnAuthError as err:
+            except WattsOnAuthError:
                 raise KMDLoginError(
                     "Watts On-login er udløbet — vælg Genkonfigurer på integrationen og log ind igen"
-                ) from err
-            except WattsOnRateLimited as err:
-                raise RuntimeError("Watts On beder os vente (for mange forespørgsler)") from err
-            except WattsOnNotFound as err:
+                ) from None
+            except WattsOnRateLimited:
+                raise RuntimeError("Watts On beder os vente (for mange forespørgsler)") from None
+            except WattsOnNotFound:
                 raise RuntimeError(
                     "Fandt ikke Watts On-adressen til varmedata — se README (beta)"
-                ) from err
+                ) from None
             except WattsOnError as err:
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Watts On-fejl"
-                ) from err
+                ) from None
             finally:
                 client.discard()
             temp_weighting = resolve_tariff(
@@ -2162,15 +2131,15 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     cached_hourly_days=cached_hourly_days,
                 )
             except WebtoolsLoginError as err:
-                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from err
+                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from None
             except WebtoolsError as err:
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Webtools-fejl"
-                ) from err
+                ) from None
             except Exception as err:  # noqa: BLE001
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Webtools-fejl"
-                ) from err
+                ) from None
             finally:
                 await client.async_close()
                 client.discard_credentials()
@@ -2325,15 +2294,15 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                     )
             except VerdoLoginError as err:
-                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from err
+                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from None
             except VerdoError as err:
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Verdo-fejl"
-                ) from err
+                ) from None
             except Exception as err:  # noqa: BLE001
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Verdo-fejl"
-                ) from err
+                ) from None
             finally:
                 if client is not None:
                     client.discard_credentials()
@@ -2556,9 +2525,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if update_state:
             cur = dict(self.data or {})
             meta = self._base_meta()
-            if cur.get("bonus_temp") is not None and not (
-                self.entry.options.get(CONF_BONUS_TEMP) or self.entry.data.get(CONF_BONUS_TEMP)
-            ):
+            if cur.get("bonus_temp") is not None and not self._opt(CONF_BONUS_TEMP):
                 meta.pop("bonus_temp", None)
                 meta.pop("penalty_temp", None)
             cur.update(meta)
@@ -2620,11 +2587,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 options=opts if opts_changed else None,
             )
 
-        username = str(
-            self.entry.options.get(CONF_MITID_USERNAME)
-            or self.entry.data.get(CONF_MITID_USERNAME)
-            or ""
-        ).strip()
+        username = str(self._opt(CONF_MITID_USERNAME, "") or "").strip()
         if not username:
             self._push_sync_ui("error", "Fejl: Indtast dit MitID Bruger-ID først")
             return
@@ -2633,11 +2596,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.info("MitID sync already running")
             return
 
-        notify_svc = str(
-            self.entry.options.get(CONF_NOTIFY_SERVICE)
-            or self.entry.data.get(CONF_NOTIFY_SERVICE)
-            or ""
-        ).strip()
+        notify_svc = str(self._opt(CONF_NOTIFY_SERVICE, "") or "").strip()
         self._sync_task = self._create_background_task(
             self._async_run_mitid_flow(username, notify_svc),
             name=f"{DOMAIN}_{self.entry.entry_id}_mitid_sync",

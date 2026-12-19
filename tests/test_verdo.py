@@ -2138,3 +2138,96 @@ async def test_verdo_client_async_fetch_uses_aiohttp_and_transfers_cookies() -> 
     assert contract_calls["n"] == 2
     assert fetched["energy_source"] == "direct"
     assert fetched["daily_rows"] == [{"date": "2026-11-27", "kwh": 33.5}]
+
+
+def test_verdo_timeout_reraises_drop_raw_cause() -> None:
+    from kmd_easy_energy.api.verdo_client import _follow_redirects_and_forms
+
+    secret = "raw-verdo-timeout-secret"
+    timeout_err = TimeoutError(f"timed out with token={secret}")
+
+    # 1. meta-refresh GET timeout
+    meta_resp = SimpleNamespace(
+        url=PORTAL_URL,
+        text='<meta http-equiv="refresh" content="0;url=https://selvbetjening.verdo.dk/next">',
+    )
+    sess_meta = MagicMock()
+    sess_meta.get.side_effect = timeout_err
+    with pytest.raises(VerdoError) as exc_info:
+        _follow_redirects_and_forms(sess_meta, meta_resp, timeout=5)
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
+
+    # 2. auto GET form timeout
+    get_resp = SimpleNamespace(
+        url=PORTAL_URL,
+        text='<form method="get" action="https://netseidbroker.dk/auth"><input name="x" value="1"></form>',
+    )
+    sess_get = MagicMock()
+    sess_get.get.side_effect = timeout_err
+    with pytest.raises(VerdoError) as exc_info:
+        _follow_redirects_and_forms(sess_get, get_resp, timeout=5)
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
+
+    # 3. auto POST form timeout
+    post_resp = SimpleNamespace(
+        url=PORTAL_URL,
+        text=(
+            '<body onload="document.forms[0].submit()">'
+            '<form method="post" action="https://selvbetjening.verdo.dk/cb">'
+            '<input type="hidden" name="code" value="abc"></form></body>'
+        ),
+    )
+    sess_post = MagicMock()
+    sess_post.post.side_effect = timeout_err
+    with pytest.raises(VerdoError) as exc_info:
+        _follow_redirects_and_forms(sess_post, post_resp, timeout=5)
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
+
+    # 4. VerdoMitIDAuthenticator.finalize_and_get_session signin callback timeout
+    auth = VerdoMitIDAuthenticator.__new__(VerdoMitIDAuthenticator)
+    auth.portal_url = PORTAL_URL
+    auth.timeout = 5
+    auth._signin_url = f"{PORTAL_URL}signin-oidc"
+    auth._signin_referer = "https://netseidbroker.dk/"
+    auth._signin_payload = {}
+    auth.mitid_client = MagicMock(
+        complete_app_authentication=MagicMock(),
+        finalize_authentication_and_get_authorization_code=MagicMock(return_value="code-1"),
+    )
+    auth.session = MagicMock()
+    auth.session.post.side_effect = timeout_err
+    with pytest.raises(VerdoError) as exc_info:
+        auth.finalize_and_get_session()
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
+
+    # 5. VerdoClient.login_password email POST timeout
+    email_page = SimpleNamespace(
+        url="https://login.verdo.dk/step1",
+        text='<form action="/step1" method="post"><input type="email" name="email"></form>',
+        raise_for_status=lambda: None,
+    )
+    sess_pw1 = MagicMock()
+    sess_pw1.get.return_value = email_page
+    sess_pw1.post.side_effect = timeout_err
+    with pytest.raises(VerdoError) as exc_info:
+        VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, session=sess_pw1, retry_delay=0.0).login_password()
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
+
+    # 6. VerdoClient.login_password password POST timeout
+    pw_page = SimpleNamespace(
+        url="https://login.verdo.dk/step2",
+        text='<form action="/step2" method="post"><input type="password" name="Password"></form>',
+        raise_for_status=lambda: None,
+    )
+    sess_pw2 = MagicMock()
+    sess_pw2.get.return_value = email_page
+    sess_pw2.post.side_effect = [pw_page, timeout_err]
+    with pytest.raises(VerdoError) as exc_info:
+        VerdoClient(PORTAL_URL, DEMO_EMAIL, DEMO_PASS, session=sess_pw2, retry_delay=0.0).login_password()
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)

@@ -567,6 +567,23 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(unique_id_for(utility_id, portal_url))
         self._abort_if_unique_id_configured()
 
+    def _reconfigure_unique_id_update(
+        self, entry: config_entries.ConfigEntry, new_unique_id: str
+    ) -> tuple[bool, str | None]:
+        """Check for collisions and return an updated unique_id when identity changes."""
+        cur_unique_id = getattr(entry, "unique_id", None)
+        if not new_unique_id or new_unique_id == cur_unique_id:
+            return False, None
+        config_entries_mgr = getattr(self.hass, "config_entries", None)
+        if config_entries_mgr is not None:
+            for other in config_entries_mgr.async_entries(DOMAIN) or ():
+                if (
+                    getattr(other, "entry_id", None) != entry.entry_id
+                    and getattr(other, "unique_id", None) == new_unique_id
+                ):
+                    return True, None
+        return False, new_unique_id
+
     @staticmethod
     @callback
     def async_get_options_flow(
@@ -1290,9 +1307,15 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_CUSTOMER_ID,
                     ),
                 )
+                new_uid = unique_id_for(entry.data.get(CONF_UTILITY_ID), portal_url)
+                collision, uid_update = self._reconfigure_unique_id_update(entry, new_uid)
+                if collision:
+                    return self.async_abort(reason="already_configured")
                 kwargs: dict[str, Any] = {"data_updates": updates}
                 if cleaned_opts is not None:
                     kwargs["options"] = cleaned_opts
+                if uid_update is not None:
+                    kwargs["unique_id"] = uid_update
                 return self.async_update_reload_and_abort(entry, **kwargs)
 
         schema = vol.Schema(
@@ -1361,6 +1384,10 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     else:
                         errors[CONF_EF_SUPPLIER_ID] = "eforsyning_supplier_lookup_failed"
             if not errors:
+                new_uid = eforsyning_unique_id(supplier_id, username)
+                collision, uid_update = self._reconfigure_unique_id_update(entry, new_uid)
+                if collision:
+                    return self.async_abort(reason="already_configured")
                 try:
                     installs = await async_validate_eforsyning(
                         self.hass, username, password, supplier_id
@@ -1388,6 +1415,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     kwargs: dict[str, Any] = {"data_updates": updates}
                     if cleaned_opts is not None:
                         kwargs["options"] = cleaned_opts
+                    if uid_update is not None:
+                        kwargs["unique_id"] = uid_update
                     return self.async_update_reload_and_abort(entry, **kwargs)
         schema = vol.Schema(
             {
@@ -1555,6 +1584,10 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors[CONF_PORTAL_URL] = "webtools_portal_required"
                     portal_url = raw_url
                 if not errors:
+                    new_uid = webtools_unique_id(portal_url, username)
+                    collision, uid_update = self._reconfigure_unique_id_update(entry, new_uid)
+                    if collision:
+                        return self.async_abort(reason="already_configured")
                     try:
                         meters = await async_validate_webtools(
                             self.hass, portal_url, username, password
@@ -1584,6 +1617,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             kwargs: dict[str, Any] = {"data_updates": updates}
                             if cleaned_opts is not None:
                                 kwargs["options"] = cleaned_opts
+                            if uid_update is not None:
+                                kwargs["unique_id"] = uid_update
                             return self.async_update_reload_and_abort(entry, **kwargs)
         schema = vol.Schema(
             {
@@ -1828,6 +1863,10 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if not username or not password:
                     errors["base"] = "verdo_missing"
                 else:
+                    new_uid = verdo_unique_id(str(data.get(CONF_UTILITY_ID) or "verdo"), username)
+                    collision, uid_update = self._reconfigure_unique_id_update(entry, new_uid)
+                    if collision:
+                        return self.async_abort(reason="already_configured")
                     try:
                         contracts = await async_validate_verdo_password(
                             self.hass, portal_url, username, password
@@ -1869,8 +1908,16 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             kwargs: dict[str, Any] = {"data_updates": updates}
                             if new_opts is not None:
                                 kwargs["options"] = new_opts
+                            if uid_update is not None:
+                                kwargs["unique_id"] = uid_update
                             return self.async_update_reload_and_abort(entry, **kwargs)
             else:
+                new_uid = unique_id_for(
+                    str(data.get(CONF_UTILITY_ID) or "verdo-randers"), portal_url
+                )
+                collision, uid_update = self._reconfigure_unique_id_update(entry, new_uid)
+                if collision:
+                    return self.async_abort(reason="already_configured")
                 mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
                 notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
                 updates = {
@@ -1895,6 +1942,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 kwargs = {"data_updates": updates}
                 if new_opts is not None:
                     kwargs["options"] = new_opts
+                if uid_update is not None:
+                    kwargs["unique_id"] = uid_update
                 return self.async_update_reload_and_abort(entry, **kwargs)
 
         method_options = [

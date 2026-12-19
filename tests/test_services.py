@@ -380,3 +380,46 @@ async def test_configure_utility_service_and_ws_reject_unsafe_portal_urls() -> N
     )
     meta_updates = coord.async_set_setup_state.await_args.kwargs["meta_updates"]
     assert meta_updates["portal_url"] == "https://minvarme.kredslob.dk"
+
+
+@pytest.mark.asyncio
+async def test_configure_utility_penalty_autopairs_when_option_cleared_to_zero() -> None:
+    from kmd_easy_energy.const import CONF_BONUS_TEMP, CONF_PENALTY_TEMP
+
+    hass, entry, _ = _build_hass()
+    entry.data[CONF_PENALTY_TEMP] = 40.0
+    entry.options[CONF_PENALTY_TEMP] = 0.0
+    await _async_setup_services(hass)
+    admin_ctx = Context(user_id="admin-user")
+
+    await hass.services.async_call(
+        DOMAIN,
+        "configure_utility",
+        {"entry_id": "entry-1", CONF_BONUS_TEMP: 32.0},
+        blocking=True,
+        context=admin_ctx,
+    )
+    assert entry.options[CONF_BONUS_TEMP] == 32.0
+    assert entry.options[CONF_PENALTY_TEMP] == 32.0
+
+
+@pytest.mark.asyncio
+async def test_update_token_error_drops_raw_cause() -> None:
+    from homeassistant.exceptions import HomeAssistantError
+
+    hass, _, coord = _build_hass()
+    secret = "raw-jwt-secret-987654"
+    coord.async_sync_with_token = AsyncMock(side_effect=RuntimeError(f"boom ?access_token={secret}"))
+    await _async_setup_services(hass)
+    admin_ctx = Context(user_id="admin-user")
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "update_token",
+            {"entry_id": "entry-1", "access_token": "tok-abc"},
+            blocking=True,
+            context=admin_ctx,
+        )
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)

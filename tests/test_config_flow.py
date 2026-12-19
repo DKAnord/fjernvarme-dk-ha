@@ -561,3 +561,175 @@ async def test_kmd_portal_url_rejects_non_public_https_in_setup_and_reconfigure(
         res = await flow.async_step_reconfigure({CONF_PORTAL_URL: bad})
         assert res["type"] == "form"
         assert res["errors"][CONF_PORTAL_URL] == "invalid_portal_url"
+
+
+@pytest.mark.asyncio
+async def test_reconfigure_updates_unique_id_and_aborts_on_collision() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from kmd_easy_energy.config_flow import (
+        eforsyning_unique_id,
+        verdo_unique_id,
+        webtools_unique_id,
+    )
+    from kmd_easy_energy.const import (
+        BACKEND_EFORSYNING,
+        BACKEND_VERDO,
+        BACKEND_WEBTOOLS,
+        CONF_BACKEND,
+        CONF_EF_PASSWORD,
+        CONF_EF_SUPPLIER_ID,
+        CONF_EF_USERNAME,
+        CONF_PORTAL_URL,
+        CONF_UTILITY_ID,
+        CONF_VERDO_AUTH_METHOD,
+        CONF_VERDO_PASSWORD,
+        CONF_VERDO_USERNAME,
+        CONF_WT_ITEM_ID,
+        CONF_WT_PASSWORD,
+        CONF_WT_USERNAME,
+        DOMAIN,
+        VERDO_AUTH_MITID,
+        VERDO_AUTH_PASSWORD,
+    )
+
+    supplier_uuid = "B30A6948-2461-4827-B8EB-5D93169CCB8B"
+    existing_entries: list[SimpleNamespace] = []
+    flow = KMDEasyEnergyConfigFlow()
+    flow.hass = MagicMock()
+    flow.hass.services.async_services.return_value = {"notify": {}}
+    flow.hass.config_entries.async_entries = MagicMock(
+        side_effect=lambda d: existing_entries if d == DOMAIN else []
+    )
+    flow.async_update_reload_and_abort = MagicMock(
+        side_effect=lambda e, **kw: {"type": "abort", "reason": "reconfigure_successful", **kw}
+    )
+    flow.async_abort = MagicMock(side_effect=lambda *, reason, **kw: {"type": "abort", "reason": reason})
+
+    # 1. KMD custom portal URL change updates unique_id
+    kmd_entry = SimpleNamespace(
+        entry_id="e-kmd",
+        title="Custom",
+        unique_id="custom:old.example.dk",
+        data={CONF_UTILITY_ID: "custom", CONF_PORTAL_URL: "https://old.example.dk/"},
+        options={},
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=kmd_entry)
+    kmd_res = await flow.async_step_reconfigure({CONF_PORTAL_URL: "https://new.example.dk/"})
+    assert kmd_res["unique_id"] == "custom:new.example.dk"
+
+    # 2. E|Forsyning updates unique_id and aborts on collision with another entry
+    ef_entry = SimpleNamespace(
+        entry_id="e-ef",
+        title="Sorø",
+        unique_id=eforsyning_unique_id(supplier_uuid, "111"),
+        data={
+            CONF_BACKEND: BACKEND_EFORSYNING,
+            CONF_EF_USERNAME: "111",
+            CONF_EF_PASSWORD: "pin",
+            CONF_EF_SUPPLIER_ID: supplier_uuid,
+        },
+        options={},
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=ef_entry)
+    with patch(
+        "kmd_easy_energy.config_flow.async_validate_eforsyning",
+        AsyncMock(return_value=[{"InstallationNr": "1"}]),
+    ):
+        ef_res = await flow.async_step_reconfigure_eforsyning(
+            {CONF_EF_USERNAME: "222", CONF_EF_PASSWORD: "", CONF_EF_SUPPLIER_ID: supplier_uuid}
+        )
+    assert ef_res["unique_id"] == eforsyning_unique_id(supplier_uuid, "222")
+
+    existing_entries.append(
+        SimpleNamespace(entry_id="other-ef", unique_id=eforsyning_unique_id(supplier_uuid, "999"))
+    )
+    ef_dup = await flow.async_step_reconfigure_eforsyning(
+        {CONF_EF_USERNAME: "999", CONF_EF_PASSWORD: "", CONF_EF_SUPPLIER_ID: supplier_uuid}
+    )
+    assert ef_dup == {"type": "abort", "reason": "already_configured"}
+
+    # 3. Webtools updates unique_id and aborts on collision
+    wt_entry = SimpleNamespace(
+        entry_id="e-wt",
+        title="FRB",
+        unique_id=webtools_unique_id("https://a.example.dk/", "alice"),
+        data={
+            CONF_BACKEND: BACKEND_WEBTOOLS,
+            CONF_PORTAL_URL: "https://a.example.dk/",
+            CONF_WT_USERNAME: "alice",
+            CONF_WT_PASSWORD: "pw",
+            CONF_WT_ITEM_ID: "m1",
+        },
+        options={},
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=wt_entry)
+    with patch(
+        "kmd_easy_energy.config_flow.async_validate_webtools",
+        AsyncMock(return_value=[{"id": "m1", "category": "EnergyKeyMeter"}]),
+    ):
+        wt_res = await flow.async_step_reconfigure_webtools(
+            {CONF_WT_USERNAME: "bob", CONF_WT_PASSWORD: "", CONF_PORTAL_URL: "https://b.example.dk/"}
+        )
+    assert wt_res["unique_id"] == webtools_unique_id("https://b.example.dk/", "bob")
+
+    existing_entries.append(
+        SimpleNamespace(
+            entry_id="other-wt",
+            unique_id=webtools_unique_id("https://c.example.dk/", "carol"),
+        )
+    )
+    wt_dup = await flow.async_step_reconfigure_webtools(
+        {CONF_WT_USERNAME: "carol", CONF_WT_PASSWORD: "", CONF_PORTAL_URL: "https://c.example.dk/"}
+    )
+    assert wt_dup == {"type": "abort", "reason": "already_configured"}
+
+    # 4. Verdo updates unique_id on email change, mode switch, and aborts on collision
+    vd_entry = SimpleNamespace(
+        entry_id="e-vd",
+        title="Verdo",
+        unique_id=verdo_unique_id("verdo-randers", "old@example.dk"),
+        data={
+            CONF_BACKEND: BACKEND_VERDO,
+            CONF_UTILITY_ID: "verdo-randers",
+            CONF_PORTAL_URL: "https://selvbetjening.verdo.dk/",
+            CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+            CONF_VERDO_USERNAME: "old@example.dk",
+            CONF_VERDO_PASSWORD: "pw",
+        },
+        options={},
+    )
+    flow._get_reconfigure_entry = MagicMock(return_value=vd_entry)
+    with patch(
+        "kmd_easy_energy.config_flow.async_validate_verdo_password",
+        AsyncMock(return_value=[{"cid": "1", "contract": "2"}]),
+    ):
+        vd_pw = await flow.async_step_reconfigure_verdo(
+            {
+                CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+                CONF_VERDO_USERNAME: "new@example.dk",
+                CONF_VERDO_PASSWORD: "",
+            }
+        )
+    assert vd_pw["unique_id"] == verdo_unique_id("verdo-randers", "new@example.dk")
+
+    vd_mitid = await flow.async_step_reconfigure_verdo(
+        {CONF_VERDO_AUTH_METHOD: VERDO_AUTH_MITID, "mitid_username": "u1"}
+    )
+    assert vd_mitid["unique_id"] == "verdo-randers"
+
+    existing_entries.append(
+        SimpleNamespace(
+            entry_id="other-vd",
+            unique_id=verdo_unique_id("verdo-randers", "taken@example.dk"),
+        )
+    )
+    vd_dup = await flow.async_step_reconfigure_verdo(
+        {
+            CONF_VERDO_AUTH_METHOD: VERDO_AUTH_PASSWORD,
+            CONF_VERDO_USERNAME: "taken@example.dk",
+            CONF_VERDO_PASSWORD: "",
+        }
+    )
+    assert vd_dup == {"type": "abort", "reason": "already_configured"}

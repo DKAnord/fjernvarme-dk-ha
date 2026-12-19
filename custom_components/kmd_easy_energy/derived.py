@@ -1383,16 +1383,16 @@ def enrich_derived(
     if tariff.motivation_mode == "cooling":
         state["motivation_status"] = cooling_motivation_status(
             cooling_ref,
-            tariff.cooling_min_temp,
-            tariff.cooling_bonus_temp,
+            bonus_min_c=tariff.cooling_bonus_temp,
+            penalty_max_c=tariff.cooling_min_temp,
             allow_bonus=tariff.motivation_bonus,
             tiers=tariff.cooling_tiers,
         )
         state["motivation_dkk_per_kwh"] = cooling_motivation_dkk_per_kwh(
             cooling_ref,
-            tariff.cooling_min_temp,
-            tariff.cooling_bonus_temp,
-            tariff.motivation_dkk_per_kwh_per_k,
+            bonus_min_c=tariff.cooling_bonus_temp,
+            penalty_max_c=tariff.cooling_min_temp,
+            rate=tariff.motivation_dkk_per_kwh_per_k,
             max_dkk_per_kwh=max_adj,
             allow_bonus=tariff.motivation_bonus,
             bonus_rate=tariff.motivation_bonus_dkk_per_kwh_per_k,

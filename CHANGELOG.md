@@ -10,6 +10,10 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 - **Tema-kontrast, layout, `unavailable`-status & lokalisering:** Ensartede `:host` / `:host([dark])`-fallbacks for `--_card-bg`, `--_fg` og `--_fg-muted` samt WCAG AA-skærpede lys-tilstands-farver (`.badge.ok`, `.pill-ok`, `.pill-warn`, `.fresh-pill.today`, `.bn-ico.ok`, `.pbar-top`); tydelig advarselsstatus ved `unavailable`/`unknown`-sensorer i stedet for grøn "Synkroniseret i dag"; klippet `fit_line`-tendenslinje i temperaturkorrelationsgrafen, `flex-wrap` på `.chart-head`, `44px` trykflader på knapper/editorfelter samt HiDPI-polerede inline-links og nav-chips (`36px`/`32px`); korrekt engelsk talformatering i `language: "en"`, capability-gating på temperaturkorrelation og streng `_resolveEntity`-opslag.
 - **Regressions-tests:** Tilføjet `tests/js/card_qa_regressions.test.js` og opdateret den engelske forventning i `tests/js/card_capabilities.test.js` (`16.000` → `16,000`).
 
+### Rettet — Backend, konfiguration & privatliv
+- **Afledt køling, options-præcedens & `unique_id`:** Rettet keyword-only/ombyttede tærskler i `derived.py` (`insights.py`), samtlige 7 `entry.options`/`entry.data`-præcedens- og falsy-clear-steder (`coordinator.py`, `__init__.py`), samt `entry.unique_id`-opdatering og kollisionstjek i `reconfigure_*` flows (uden at tilføje `async_step_reauth`).
+- **Payload-redaktion & fejlrensning:** `dashboard_payload()` redakterer nu ubrugte `kmd_supplies` og fjerner `selected_supply_key`; saniterede undtagelses-reraises (`from None`) i `api/verdo_client.py`, `__init__.py` og `coordinator.py` bevarer ikke længere rå `__cause__`. Dækket af 8 nye regressionstests (`713 passed`).
+
 ## [1.9.0] - 2026-12-19
 
 ### ⚠️ Opgraderingsnote (Recorder-metadata / langtidsstatistik)

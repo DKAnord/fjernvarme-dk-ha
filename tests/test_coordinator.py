@@ -2788,3 +2788,294 @@ async def test_async_sync_verdo_prefers_async_fetch_and_falls_back_to_sync(tmp_p
         await coord.async_sync_verdo()
     sync_client.fetch.assert_called_once()
     sync_client.discard_credentials.assert_called_once()
+
+
+def test_enrich_derived_cooling_motivation_mode_uses_keyword_thresholds() -> None:
+    from datetime import date as _date
+
+    from kmd_easy_energy.derived import enrich_derived
+    from kmd_easy_energy.tariff import ResolvedTariff
+
+    tariff = ResolvedTariff(
+        price_dkk_per_kwh=0.75,
+        price_dkk_per_m3=None,
+        motivation_dkk_per_kwh_per_k=0.02,
+        bonus_temp=None,
+        penalty_temp=None,
+        normal_hdd_year=3000.0,
+        tariff_year=2026,
+        source="test",
+        source_note=None,
+        utility_id="test-cool",
+        motivation_bonus=True,
+        motivation_mode="cooling",
+        cooling_min_temp=25.0,
+        cooling_bonus_temp=30.0,
+    )
+    entry = SimpleNamespace(data={"utility_id": "test-cool"}, options={})
+
+    def _run(cooling_c: float) -> dict:
+        state = {"cooling": {"annual": {"2026": cooling_c}}, "daily_kwh_history": {}}
+        with patch("kmd_easy_energy.derived.resolve_tariff", return_value=tariff):
+            enrich_derived(
+                state,
+                entry=entry,
+                backend="kmd",
+                today=_date(2026, 6, 15),
+                opt_fn=lambda _k, d=None: d,
+                outdoor_temp_summary_fn=lambda _s: {},
+                entity_capabilities_fn=lambda _s: frozenset(),
+                effective_capabilities_fn=lambda _s: [],
+                utilities=[],
+            )
+        return state
+
+    neutral = _run(28.0)
+    assert neutral["motivation_status"] == "neutral"
+    assert neutral["motivation_dkk_per_kwh"] == 0.0
+
+    penalty = _run(22.0)
+    assert penalty["motivation_status"] == "penalty"
+    assert penalty["motivation_dkk_per_kwh"] > 0
+
+    bonus = _run(33.0)
+    assert bonus["motivation_status"] == "bonus"
+    assert bonus["motivation_dkk_per_kwh"] < 0
+
+
+@pytest.mark.asyncio
+async def test_options_precedence_and_falsy_clears_across_coordinator(tmp_path: Path) -> None:
+    from kmd_easy_energy.const import (
+        CONF_BONUS_TEMP,
+        CONF_CUSTOMER_ID,
+        CONF_CUSTOMER_NUMBER,
+        CONF_KMD_SUPPLY,
+        CONF_LOCATION_NAME,
+        CONF_MEASUREMENT_POINT_ID,
+        CONF_MITID_USERNAME,
+        CONF_NOTIFY_SERVICE,
+        CONF_PENALTY_TEMP,
+    )
+
+    store = FakeStore({})
+    coord, _, entry, _ = make_coordinator(tmp_path, store=store)
+    entry.data = {
+        **entry.data,
+        CONF_CUSTOMER_ID: "OLD_CID",
+        CONF_CUSTOMER_NUMBER: "OLD_CNUM",
+        CONF_LOCATION_NAME: "OldCity",
+        CONF_MITID_USERNAME: "olduser",
+        CONF_NOTIFY_SERVICE: "notify.old",
+        CONF_KMD_SUPPLY: "OLD_CID::OLD_MP",
+        CONF_MEASUREMENT_POINT_ID: "OLD_MP",
+        CONF_BONUS_TEMP: 30.0,
+        CONF_PENALTY_TEMP: 40.0,
+    }
+    entry.options = {
+        CONF_CUSTOMER_ID: "NEW_CID",
+        CONF_CUSTOMER_NUMBER: "NEW_CNUM",
+        CONF_LOCATION_NAME: "",
+        CONF_MITID_USERNAME: "",
+        CONF_NOTIFY_SERVICE: "",
+        CONF_KMD_SUPPLY: "",
+        CONF_MEASUREMENT_POINT_ID: "",
+        CONF_BONUS_TEMP: 0.0,
+        CONF_PENALTY_TEMP: 0.0,
+    }
+
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=MagicMock()):
+        client = coord._make_client("tok-xyz")
+    assert client._customer_id == "NEW_CID"
+    assert client._customer_number == "NEW_CNUM"
+
+    entry.options[CONF_CUSTOMER_ID] = ""
+    with patch("kmd_easy_energy.coordinator.async_get_clientsession", return_value=MagicMock()):
+        cleared_client = coord._make_client("tok-xyz")
+    assert cleared_client._customer_id is None
+
+    with patch("kmd_easy_energy.coordinator.cached_utilities", return_value=None):
+        meta = coord._base_meta()
+    assert meta["location"] == ""
+    assert meta["notify_service"] == ""
+    assert meta["has_mitid_username"] is False
+    assert meta["bonus_temp"] == 0.0
+    assert meta["penalty_temp"] == 0.0
+
+    # _push_sync_ui preserves tariff-computed bonus_temp/penalty_temp when option is cleared to 0.0
+    coord.data = {"bonus_temp": 33.5, "penalty_temp": 42.5}
+    coord.async_set_updated_data = MagicMock()
+    coord._fire_mitid_event = MagicMock()
+    coord._push_sync_ui("syncing", "Working")
+    pushed = coord.async_set_updated_data.call_args.args[0]
+    assert pushed["bonus_temp"] == 33.5
+    assert pushed["penalty_temp"] == 42.5
+
+    # _async_fetch_from_kmd honours explicit "" clears for preferred supply keys
+    from kmd_easy_energy.kmd_supply import KMDSupplySelectionError
+
+    fake_kmd = MagicMock()
+    fake_kmd.discover_accounts = AsyncMock(return_value=[])
+    coord.client = fake_kmd
+    with patch(
+        "kmd_easy_energy.coordinator.select_heat_meter",
+        return_value={
+            "status": "no_heat",
+            "supplies": {"customer_count": 0, "meter_count": 0, "kinds": [], "meters": []},
+        },
+    ) as sel_mock:
+        entry.options[CONF_CUSTOMER_ID] = ""
+        with pytest.raises(KMDSupplySelectionError):
+            await coord._async_fetch_from_kmd({})
+    assert sel_mock.call_args.kwargs["preferred_key"] is None
+    assert sel_mock.call_args.kwargs["preferred_customer_id"] is None
+    assert sel_mock.call_args.kwargs["preferred_measurement_point_id"] is None
+    coord.client = None
+
+    # async_start_mitid_sync honours explicit "" clear for mitid_username and notify_service
+    coord._push_sync_ui = MagicMock()
+    await coord.async_start_mitid_sync()
+    assert coord._push_sync_ui.call_args.args[0] == "error"
+
+    entry.options[CONF_MITID_USERNAME] = "optuser"
+
+    def _fake_bg(coro, name=None):
+        coro.close()
+        return MagicMock(done=lambda: True)
+
+    coord._create_background_task = _fake_bg
+    with patch.object(coord, "_async_run_mitid_flow", new=MagicMock(return_value=MagicMock(close=lambda: None))) as run_mock:
+        await coord.async_start_mitid_sync()
+    assert run_mock.call_args.args == ("optuser", "")
+
+
+def test_dashboard_payload_redacts_kmd_supplies_and_selected_supply_key(tmp_path: Path) -> None:
+    store = FakeStore({})
+    coord, _, _, _ = make_coordinator(tmp_path, store=store)
+    coord.data = {
+        "selected_supply_key": "CUST_SECRET::MP_SECRET",
+        "kmd_supplies": {
+            "customer_count": 1,
+            "meter_count": 1,
+            "kinds": ["heat"],
+            "selection": "auto",
+            "selected_kind": "heat",
+            "meters": [
+                {
+                    "kind": "heat",
+                    "units": ["kWh"],
+                    "customer_index": 0,
+                    "key": "CUST_SECRET::MP_SECRET",
+                    "selected": True,
+                }
+            ],
+        },
+        "meters": [{"id": "raw-meter-id"}],
+    }
+
+    payload = coord.dashboard_payload()
+    assert "selected_supply_key" not in payload
+    assert "meters" not in payload
+    assert payload["meter_count"] == 1
+    supplies = payload["kmd_supplies"]
+    assert supplies["customer_count"] == 1
+    assert supplies["selected_kind"] == "heat"
+    assert "key" not in supplies["meters"][0]
+    assert "CUST_SECRET" not in str(payload)
+    assert "MP_SECRET" not in str(payload)
+
+
+@pytest.mark.asyncio
+async def test_coordinator_sanitized_reraises_drop_raw_cause(tmp_path: Path) -> None:
+    import aiohttp
+
+    from yarl import URL
+
+    from kmd_easy_energy.api.eforsyning_client import EforsyningLoginError
+    from kmd_easy_energy.api.verdo_client import VerdoLoginError
+    from kmd_easy_energy.api.wattson_client import WattsOnAuthError, WattsOnError
+    from kmd_easy_energy.api.webtools_client import WebtoolsLoginError
+    from kmd_easy_energy.const import (
+        BACKEND_EFORSYNING,
+        BACKEND_VERDO,
+        BACKEND_WATTSON,
+        BACKEND_WEBTOOLS,
+        CONF_BACKEND,
+        CONF_WATTS_REFRESH_TOKEN,
+    )
+    from kmd_easy_energy.coordinator import KMDLoginError
+
+    secret = "raw-secret-token-value-123"
+    store = FakeStore({})
+    coord, _, entry, _ = make_coordinator(tmp_path, store=store)
+
+    # KMD HTTP 401 and 500
+    for status, exc_cls in ((401, KMDLoginError), (500, RuntimeError)):
+        req_info = aiohttp.RequestInfo(
+            url=URL(f"https://minvarme.kredslob.dk/api/profile/get?token={secret}"),
+            method="GET",
+            headers={},
+            real_url=URL(f"https://minvarme.kredslob.dk/api/profile/get?token={secret}"),
+        )
+        raw_err = aiohttp.ClientResponseError(req_info, (), status=status, message=f"err {secret}")
+        fake_kmd = MagicMock()
+        fake_kmd.discover_accounts = AsyncMock(side_effect=raw_err)
+        coord.client = fake_kmd
+        with pytest.raises(exc_cls) as exc_info:
+            await coord._async_fetch_from_kmd({})
+        assert exc_info.value.__cause__ is None
+        assert secret not in str(exc_info.value)
+    coord.client = None
+
+    # E|Forsyning
+    entry.data = {**entry.data, CONF_BACKEND: BACKEND_EFORSYNING}
+    ef_client = MagicMock()
+    ef_client.async_fetch = AsyncMock(side_effect=EforsyningLoginError(f"bad ?token={secret}"))
+    with patch.object(coord, "_make_eforsyning_client", return_value=ef_client):
+        with pytest.raises(KMDLoginError) as exc_info:
+            await coord.async_sync_eforsyning()
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
+
+    # Watts On
+    entry.data = {
+        **entry.data,
+        CONF_BACKEND: BACKEND_WATTSON,
+        CONF_WATTS_REFRESH_TOKEN: "rt-1",
+    }
+    for err, exc_cls in (
+        (WattsOnAuthError(f"auth {secret}"), KMDLoginError),
+        (WattsOnError(f"boom ?token={secret}"), RuntimeError),
+    ):
+        w_client = MagicMock(requests=0)
+        w_client.async_devices = AsyncMock(side_effect=err)
+        with patch.object(coord, "_make_wattson_client", return_value=w_client):
+            with pytest.raises(exc_cls) as exc_info:
+                await coord.async_sync_wattson()
+        assert exc_info.value.__cause__ is None
+        assert secret not in str(exc_info.value)
+
+    # Webtools
+    entry.data = {**entry.data, CONF_BACKEND: BACKEND_WEBTOOLS}
+    wt_client = MagicMock()
+    wt_client.async_fetch = AsyncMock(side_effect=WebtoolsLoginError(f"fail ?token={secret}"))
+    wt_client.async_close = AsyncMock()
+    with (
+        patch("kmd_easy_energy.coordinator.async_get_webtools_ssl_context", AsyncMock(return_value=None)),
+        patch.object(coord, "_make_webtools_client", return_value=wt_client),
+    ):
+        with pytest.raises(KMDLoginError) as exc_info:
+            await coord.async_sync_webtools()
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
+
+    # Verdo
+    entry.data = {**entry.data, CONF_BACKEND: BACKEND_VERDO}
+    vd_client = SimpleNamespace(
+        async_fetch=AsyncMock(side_effect=VerdoLoginError(f"fail ?token={secret}")),
+        discard_credentials=MagicMock(),
+    )
+    with patch.object(coord, "_make_verdo_client", return_value=vd_client):
+        with pytest.raises(KMDLoginError) as exc_info:
+            await coord.async_sync_verdo()
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)

@@ -251,7 +251,7 @@ def _follow_redirects_and_forms(
                     raise VerdoError(
                         f"Verdo timeout ved viderestilling ({_sanitize_endpoint_label(refresh_url)}) "
                         f"— serveren svarede ikke inden for {timeout} s"
-                    ) from err
+                    ) from None
                 raise
             cur.raise_for_status()
             continue
@@ -278,7 +278,7 @@ def _follow_redirects_and_forms(
                         raise VerdoError(
                             f"Verdo timeout ved viderestilling ({_sanitize_endpoint_label(action)}) "
                             f"— serveren svarede ikke inden for {timeout} s"
-                        ) from err
+                        ) from None
                     raise
                 cur.raise_for_status()
                 followed = True
@@ -299,7 +299,7 @@ def _follow_redirects_and_forms(
                         raise VerdoError(
                             f"Verdo timeout ved viderestilling ({_sanitize_endpoint_label(action)}) "
                             f"— serveren svarede ikke inden for {timeout} s"
-                        ) from err
+                        ) from None
                     raise
                 cur.raise_for_status()
                 followed = True
@@ -768,7 +768,7 @@ class VerdoMitIDAuthenticator:
                 raise VerdoError(
                     f"Verdo timeout ved MitID-callback ({_sanitize_endpoint_label(self._signin_url)}) "
                     f"— serveren svarede ikke inden for {self.timeout} s"
-                ) from err
+                ) from None
             raise
         r_signin.raise_for_status()
         r_final = _follow_redirects_and_forms(
@@ -880,7 +880,7 @@ class VerdoClient:
                 raise VerdoError(
                     f"Verdo timeout ved login ({_sanitize_endpoint_label(email_action)}) "
                     f"— serveren svarede ikke inden for {self.timeout} s"
-                ) from err
+                ) from None
             raise
         r_email_post.raise_for_status()
         r_pw_page = _follow_redirects_and_forms(self.session, r_email_post, timeout=self.timeout)
@@ -912,7 +912,7 @@ class VerdoClient:
                 raise VerdoError(
                     f"Verdo timeout ved login ({_sanitize_endpoint_label(pw_action)}) "
                     f"— serveren svarede ikke inden for {self.timeout} s"
-                ) from err
+                ) from None
             raise
         r_pw_post.raise_for_status()
         r_final = _follow_redirects_and_forms(

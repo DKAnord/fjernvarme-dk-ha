@@ -275,9 +275,9 @@ async def _token_request(
                 if delay > 0:
                     await asyncio.sleep(delay)
                 continue
-            raise WattsOnError(f"token endpoint unreachable: {type(err).__name__}") from err
+            raise WattsOnError(f"token endpoint unreachable: {type(err).__name__}") from None
         except aiohttp.ClientError as err:
-            raise WattsOnError(f"token endpoint unreachable: {type(err).__name__}") from err
+            raise WattsOnError(f"token endpoint unreachable: {type(err).__name__}") from None
     if not isinstance(body, dict) or not body.get("access_token") or not body.get("refresh_token"):
         raise WattsOnError("token endpoint returned no tokens")
     return body
@@ -490,9 +490,9 @@ class WattsOnClient:
                         if delay > 0:
                             await asyncio.sleep(delay)
                         continue
-                    raise WattsOnError(f"API unreachable: {type(err).__name__}") from err
+                    raise WattsOnError(f"API unreachable: {type(err).__name__}") from None
                 except (aiohttp.ClientError, ValueError) as err:
-                    raise WattsOnError(f"API unreachable: {type(err).__name__}") from err
+                    raise WattsOnError(f"API unreachable: {type(err).__name__}") from None
         raise WattsOnAuthError("API rejected a fresh access token")
 
     async def async_user_id(self) -> str:

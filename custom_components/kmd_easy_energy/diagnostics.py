@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
@@ -14,11 +14,17 @@ from .const import DOMAIN
 from .coordinator import KMDEasyEnergyCoordinator
 from .kmd_supply import diagnostics_supplies
 from .mitid_runner import sanitize_error_message
+from .util import redact_secret
+
+REDACTED = "**REDACTED**"
 
 # Keys that must never appear in a diagnostics download (tokens, MitID user,
 # meter/customer identifiers, addresses, cookies, emails and other personal data).
+# Matching in _redact_data() is case- and separator-insensitive; exact variants
+# are also retained for callers passing TO_REDACT directly to async_redact_data.
 TO_REDACT = {
     "access_token",
+    "accessToken",
     "token",
     "refresh_token",
     "authorization",
@@ -36,10 +42,25 @@ TO_REDACT = {
     "secret",
     "Secret",
     "client_secret",
+    "api_key",
+    "apikey",
+    "otp",
     "jwt",
     "JWT",
     "session",
     "Session",
+    "session_id",
+    "user_id",
+    "title",
+    "unique_id",
+    "location",
+    "location_id",
+    "owner_name",
+    "serial",
+    "device_serial",
+    "url",
+    "error",
+    "body",
     "mitid_username",
     "mitid_username_masked",
     "mitid_otp_code",
@@ -48,6 +69,7 @@ TO_REDACT = {
     "customer_id",
     "customer_number",
     "CustomerId",
+    "customerId",
     "CustomerNumber",
     "Customer-Id",
     "Customer-Number",
@@ -63,6 +85,7 @@ TO_REDACT = {
     "Username",
     "user_name",
     "InstallationId",
+    "installationId",
     "installation_id",
     "InstallationNr",
     "installation_nr",
@@ -80,6 +103,7 @@ TO_REDACT = {
     "MeterSerial",
     "meter_serial",
     "SerialNumber",
+    "serialNumber",
     "serial_number",
     "MaalerNr",
     "maaler_nr",
@@ -98,6 +122,7 @@ TO_REDACT = {
     "HouseNumber",
     "house_number",
     "PostalCode",
+    "postalCode",
     "postal_code",
     "PostNr",
     "postnr",
@@ -111,6 +136,7 @@ TO_REDACT = {
     "Email",
     "email_address",
     "EmailAddress",
+    "emailAddress",
     "EmailAdresse",
     "emailAdresse",
     "phone",
@@ -170,12 +196,92 @@ TO_REDACT = {
     "meter_infos",
 }
 
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+
+def _normalize_key(key: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(key).lower())
+
+
+_TO_REDACT_NORMALIZED = frozenset(_normalize_key(k) for k in TO_REDACT)
+
+_SAFE_UNIT_NAMES = frozenset(
+    {
+        "kwh",
+        "mwh",
+        "gj",
+        "wh",
+        "m3",
+        "m³",
+        "°c",
+        "c",
+        "k",
+        "kw",
+        "mw",
+        "l",
+        "l/h",
+        "l/t",
+        "m3/h",
+        "m³/h",
+        "kwh/m2",
+        "kwh/m²",
+        "dkk",
+        "kr",
+    }
+)
+
+# Bounded, non-overlapping label pattern (O(n) linear scaling; supports Danish/Latin Unicode).
+_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+\-æøåÆØÅäöüß])"
+    r"[A-Za-z0-9._%+\-æøåÆØÅäöüß]{1,64}"
+    r"@"
+    r"(?:[A-Za-z0-9\-æøåÆØÅäöüß]{1,63}\.){1,10}"
+    r"[A-Za-zæøåÆØÅäöüß]{2,24}"
+    r"(?![A-Za-z0-9æøåÆØÅäöüß])"
+)
 _UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
 )
-_CPR_RE = re.compile(r"\b\d{6}-?\d{4}\b")
-_GSRN_RE = re.compile(r"\b57\d{16}\b")
+_CORR_UUID_RE = re.compile(
+    r"(?<![A-Za-z0-9_])((?:correlation_id|request_id|trace_id|id)=)"
+    r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+    r"(?![0-9a-fA-F-])",
+    re.IGNORECASE,
+)
+_PATH_UUID_RE = re.compile(
+    r"(/)([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?=[/?#\s]|$)"
+)
+_CPR_RE = re.compile(
+    r"(?<!\d)"
+    r"(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])\d{2}[-–— ]?\d{4}"
+    r"(?!\d)"
+    r"|"
+    r"(?<!\d)"
+    r"(?:0[1-9]|[12]\d|3[01]) (?:0[1-9]|1[0-2]) \d{2}[-–— ]?\d{4}"
+    r"(?!\d)"
+)
+_GSRN_RE = re.compile(r"(?<!\d)57\d{16}(?!\d)")
+_PHONE_RE = re.compile(
+    r"(?<!\d)"
+    r"(?:\+45[.\- ]?|0045[.\- ]?)"
+    r"(?:[2-9]\d[.\- ]\d{2}[.\- ]\d{2}[.\- ]\d{2}"
+    r"|[2-9]\d{3}[.\- ]\d{4}"
+    r"|[2-9]\d[.\- ]\d{6}"
+    r"|[2-9]\d{7})"
+    r"(?!\d)"
+    r"|"
+    r"(?<!\d)"
+    r"(?!((?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?!\d))"
+    r"(?!((?:19|20)\d{2}-(?:19|20)\d{2})(?!\d))"
+    r"(?:[2-9]\d[.\- ]\d{2}[.\- ]\d{2}[.\- ]\d{2}"
+    r"|[2-9]\d{3}[.\- ]\d{4}"
+    r"|[2-9]\d[.\- ]\d{6}"
+    r"|[2-9]\d{7})"
+    r"(?!\d)"
+    r"|"
+    r"(?<!\d)\+(?!45\b)\d{1,3}[.\- ]\d{2,4}(?:[.\- ]\d{2,4}){1,3}(?!\d)"
+)
+_URL_IN_TEXT_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]{0,15}://|(?<=[\s(\"'=,:])//)[^\s\"'<>)]+"
+)
 
 
 def _series_len(value: Any) -> int:
@@ -184,42 +290,146 @@ def _series_len(value: Any) -> int:
     return 0
 
 
+def _sanitize_text(
+    text: str,
+    *,
+    max_len: int | None = None,
+    preserve_corr_uuid: bool = False,
+    uuid_replacement: str | None = "[REDACTED]",
+) -> str:
+    """Scrub secrets, emails, GSRNs, CPRs, phones, and UUIDs BEFORE any truncation."""
+    if not text:
+        return text
+    saved_uuids: list[str] = []
+    if preserve_corr_uuid:
+        def _stash(m: re.Match[str]) -> str:
+            idx = len(saved_uuids)
+            saved_uuids.append(m.group(0))
+            return f"\x00CORRUUID{idx}\x00"
+
+        text = _CORR_UUID_RE.sub(_stash, text)
+
+    cleaned = sanitize_error_message(text, max_len=max(len(text), 4096) + 1024)
+    cleaned = _EMAIL_RE.sub("[REDACTED]", cleaned)
+    cleaned = _GSRN_RE.sub("[REDACTED]", cleaned)
+    if uuid_replacement is not None:
+        cleaned = _UUID_RE.sub(uuid_replacement, cleaned)
+    else:
+        cleaned = _PATH_UUID_RE.sub(r"\1DEVICE_ID", cleaned)
+    cleaned = _CPR_RE.sub("[REDACTED]", cleaned)
+    cleaned = _PHONE_RE.sub("[REDACTED]", cleaned)
+
+    if saved_uuids:
+        for idx, orig in enumerate(saved_uuids):
+            cleaned = cleaned.replace(f"\x00CORRUUID{idx}\x00", orig)
+
+    if max_len is not None:
+        return cleaned[:max_len]
+    return cleaned
+
+
 def _sanitize_sync_message(msg: Any) -> str | None:
-    """Sanitize sync_message so tokens, emails, UUIDs, CPRs, and GSRNs never leak."""
+    """Sanitize sync_message so tokens, emails, CPRs, phones, and GSRNs never leak."""
     if not msg:
         return None
-    text = sanitize_error_message(str(msg), max_len=220)
-    text = _EMAIL_RE.sub("[REDACTED]", text)
-    text = _UUID_RE.sub("[REDACTED]", text)
-    text = _GSRN_RE.sub("[REDACTED]", text)
-    text = _CPR_RE.sub("[REDACTED]", text)
+    text = _sanitize_text(
+        str(msg),
+        max_len=220,
+        preserve_corr_uuid=True,
+        uuid_replacement=None,
+    )
     return text or None
 
 
 def _strip_url_query(url: Any) -> Any:
-    """Strip query params, fragments, and embedded userinfo from URLs."""
-    if not isinstance(url, str) or "://" not in url:
+    """Strip query params, fragments, embedded userinfo, and path PII from URLs."""
+    if not isinstance(url, str):
         return url
+    is_proto_rel = url.startswith("//")
+    if not is_proto_rel and "://" not in url:
+        return _sanitize_text(url, preserve_corr_uuid=True, uuid_replacement=None)
     try:
         parts = urlsplit(url)
-        netloc = parts.hostname or ""
-        if parts.port:
-            netloc = f"{netloc}:{parts.port}"
-        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+        host = parts.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = f"{host}:{parts.port}" if parts.port else host
+        clean_path = _sanitize_text(
+            parts.path,
+            preserve_corr_uuid=False,
+            uuid_replacement="DEVICE_ID",
+        )
+        return urlunsplit((parts.scheme, netloc, clean_path, "", ""))
     except ValueError:
         return "[REDACTED]"
 
 
 def _sanitize_wattson_endpoint(value: Any) -> Any:
-    """Redact literal UUIDs or query strings from Watts On endpoint/probe strings."""
+    """Redact literal UUIDs, query secrets, and PII from Watts On endpoint/probe strings."""
     if isinstance(value, str):
-        cleaned = _UUID_RE.sub("DEVICE_ID", value)
-        return sanitize_error_message(cleaned, max_len=220)
-    if isinstance(value, dict):
-        return {k: _sanitize_wattson_endpoint(v) for k, v in value.items()}
+        return _sanitize_text(value, max_len=220, uuid_replacement="DEVICE_ID")
+    if isinstance(value, Mapping):
+        return {
+            (_sanitize_text(k, uuid_replacement="DEVICE_ID") if isinstance(k, str) else k): (
+                _sanitize_wattson_endpoint(v)
+            )
+            for k, v in value.items()
+        }
     if isinstance(value, list):
         return [_sanitize_wattson_endpoint(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_wattson_endpoint(v) for v in value)
+    if isinstance(value, (set, frozenset)):
+        return sorted((_sanitize_wattson_endpoint(v) for v in value), key=str)
     return value
+
+
+def _sanitize_unit_names(units: Any) -> list[str]:
+    out: list[str] = []
+    for u in units or []:
+        if not isinstance(u, Mapping):
+            continue
+        raw_name = u.get("Name") or u.get("Description")
+        if raw_name is None or raw_name == "":
+            continue
+        name = str(raw_name).strip()
+        if name.lower() in _SAFE_UNIT_NAMES:
+            out.append(name)
+        else:
+            out.append("[REDACTED]")
+    return out
+
+
+def _redact_data(obj: Any, *, _depth: int = 0, _max_depth: int = 32) -> Any:
+    """Recursive case/separator-insensitive redactor handling dict keys, tuple, and set."""
+    if _depth > _max_depth:
+        return REDACTED
+    if isinstance(obj, Mapping):
+        out: dict[Any, Any] = {}
+        for k, v in obj.items():
+            red_k = (
+                _sanitize_text(k, preserve_corr_uuid=True, uuid_replacement=None)
+                if isinstance(k, str)
+                else k
+            )
+            if _normalize_key(k) in _TO_REDACT_NORMALIZED:
+                out[red_k] = REDACTED if v is not None else None
+            else:
+                out[red_k] = _redact_data(v, _depth=_depth + 1, _max_depth=_max_depth)
+        return out
+    if isinstance(obj, list):
+        return [_redact_data(item, _depth=_depth + 1, _max_depth=_max_depth) for item in obj]
+    if isinstance(obj, tuple):
+        return tuple(_redact_data(item, _depth=_depth + 1, _max_depth=_max_depth) for item in obj)
+    if isinstance(obj, (set, frozenset)):
+        return sorted(
+            (_redact_data(item, _depth=_depth + 1, _max_depth=_max_depth) for item in obj),
+            key=str,
+        )
+    if isinstance(obj, str):
+        sanitized = _URL_IN_TEXT_RE.sub(lambda m: str(_strip_url_query(m.group(0))), obj) if "://" in obj or obj.startswith("//") else obj
+        return _sanitize_text(sanitized, preserve_corr_uuid=True, uuid_replacement=None)
+    return obj
 
 
 def _sanitize_entry_mapping(mapping: dict[str, Any]) -> dict[str, Any]:
@@ -259,7 +469,11 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
             k: (
                 _sanitize_wattson_endpoint(wattson_raw.get(k))
                 if k in ("endpoint", "probe")
-                else wattson_raw.get(k)
+                else (
+                    {dk: wattson_raw[k].get(dk) for dk in ("kind", "type", "unit")}
+                    if k == "device" and isinstance(wattson_raw.get(k), Mapping)
+                    else wattson_raw.get(k)
+                )
             )
             for k in (
                 "endpoint",
@@ -345,11 +559,7 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
         "meter_count": _series_len(data.get("meters")),
         "kmd_supplies": diagnostics_supplies(data.get("kmd_supplies")),
         "has_selected_supply": bool(data.get("selected_supply_key")),
-        "available_unit_names": [
-            u.get("Name") or u.get("Description")
-            for u in (data.get("available_units") or [])
-            if isinstance(u, dict)
-        ],
+        "available_unit_names": _sanitize_unit_names(data.get("available_units")),
         "weather_archive_fetched_on": data.get("weather_archive_fetched_on"),
         "outdoor_temp": _outdoor_summary(data.get("outdoor_temp")),
         "statistics_imported_on": data.get("statistics_imported_on"),
@@ -378,4 +588,4 @@ async def async_get_config_entry_diagnostics(
             None if coordinator is None else (coordinator.data or {})
         ),
     }
-    return async_redact_data(raw, TO_REDACT)
+    return _redact_data(raw)

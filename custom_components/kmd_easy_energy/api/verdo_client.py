@@ -114,6 +114,10 @@ _ASYNC_TRANSIENT_EXC = (
 class VerdoError(BackendError):
     """Base error for Verdo Selvbetjening communication."""
 
+    def __init__(self, message: str = "", *, is_timeout: bool = False) -> None:
+        super().__init__(message)
+        self.is_timeout = is_timeout
+
 
 class VerdoLoginError(VerdoError, BackendAuthError):
     """Raised when Verdo login fails (bad credentials, MitID error, or missing session)."""
@@ -196,8 +200,9 @@ def _get_with_timeout_retry(
                 continue
             label = step or _sanitize_endpoint_label(url)
             raise VerdoError(
-                f"Verdo timeout ({label}) — portalen svarede ikke inden for {timeout} s"
-            ) from err
+                f"Verdo timeout ({label}) — portalen svarede ikke inden for {timeout} s",
+                is_timeout=True,
+            ) from None
 
 
 def normalize_verdo_url(raw: str | None) -> str:
@@ -685,8 +690,8 @@ class VerdoMitIDAuthenticator:
                 base64.b64decode(aux["coreClient"]["checksum"])
             ).decode("ascii")
             auth_session_id = str(aux["parameters"]["authenticationSessionId"])
-        except Exception as err:  # noqa: BLE001
-            raise VerdoLoginError("Kunne ikke læse MitID-sessionsdata fra Verdo") from err
+        except Exception:  # noqa: BLE001
+            raise VerdoLoginError("Kunne ikke læse MitID-sessionsdata fra Verdo") from None
 
         login_form = soup.find("form", {"id": "loginForm"}) or soup.find(
             "form", action=re.compile(r"signin", re.I)
@@ -714,11 +719,12 @@ class VerdoMitIDAuthenticator:
         except Exception as err:
             if _is_timeout_error(err):
                 raise VerdoError(
-                    f"MitID timeout ved opstart af MitID-session — serveren svarede ikke inden for {self.timeout} s"
-                ) from err
+                    f"MitID timeout ved opstart af MitID-session — serveren svarede ikke inden for {self.timeout} s",
+                    is_timeout=True,
+                ) from None
             translated = translate_mitid_start_error(err)
             if translated is not err:
-                raise translated from err
+                raise translated from None
             raise
 
     def poll_once(self) -> dict[str, Any]:
@@ -742,8 +748,9 @@ class VerdoMitIDAuthenticator:
         except Exception as err:
             if _is_timeout_error(err):
                 raise VerdoError(
-                    f"MitID timeout ved afslutning af MitID-godkendelse — serveren svarede ikke inden for {self.timeout} s"
-                ) from err
+                    f"MitID timeout ved afslutning af MitID-godkendelse — serveren svarede ikke inden for {self.timeout} s",
+                    is_timeout=True,
+                ) from None
             raise
 
         signin_url = _validate_verdo_auth_url(
@@ -981,9 +988,9 @@ class VerdoClient:
         resp.raise_for_status()
         try:
             return resp.json()
-        except ValueError as err:
+        except ValueError:
             if "/login" in (getattr(resp, "url", "") or "").lower():
-                raise VerdoLoginError("Verdo-session udløbet ved opslag af kontrakter") from err
+                raise VerdoLoginError("Verdo-session udløbet ved opslag af kontrakter") from None
             raise
 
     def list_heat_contracts(self) -> list[dict[str, Any]]:
@@ -1004,7 +1011,9 @@ class VerdoClient:
             try:
                 payload = self._fetch_contracts_payload(active_only=active_only)
             except VerdoError as err:
-                if err.__cause__ is not None and _is_timeout_error(err.__cause__):
+                if getattr(err, "is_timeout", False) or (
+                    err.__cause__ is not None and _is_timeout_error(err.__cause__)
+                ):
                     last_timeout_err = err
                     attempts += 1
                     elapsed = time.monotonic() - started
@@ -1619,7 +1628,9 @@ class VerdoClient:
                                 }
                             )
             except VerdoError as err:
-                if err.__cause__ is not None and _is_timeout_error(err.__cause__):
+                if getattr(err, "is_timeout", False) or (
+                    err.__cause__ is not None and _is_timeout_error(err.__cause__)
+                ):
                     _LOGGER.warning(
                         "Verdo hourly chart timed out on %s; keeping %d hourly intervals and daily/monthly/yearly data",
                         day_s,
@@ -1725,11 +1736,12 @@ class VerdoClient:
                     continue
                 label = step or _sanitize_endpoint_label(url)
                 raise VerdoError(
-                    f"Verdo timeout ({label}) — portalen svarede ikke inden for {self.timeout} s"
-                ) from err
+                    f"Verdo timeout ({label}) — portalen svarede ikke inden for {self.timeout} s",
+                    is_timeout=True,
+                ) from None
             except aiohttp.ClientError as err:
                 label = step or _sanitize_endpoint_label(url)
-                raise VerdoError(f"Verdo netværksfejl ({label}): {type(err).__name__}") from err
+                raise VerdoError(f"Verdo netværksfejl ({label}): {type(err).__name__}") from None
         raise VerdoError(f"Verdo HTTP-fejl ({step or _sanitize_endpoint_label(url)})")
 
     async def _async_fetch_contracts_payload(
@@ -1752,9 +1764,9 @@ class VerdoClient:
             raise VerdoError(f"HTTP {status} for {redact_url(final_url)[:120]}")
         try:
             return json.loads(text)
-        except ValueError as err:
+        except ValueError:
             if "/login" in final_url.lower():
-                raise VerdoLoginError("Verdo-session udløbet ved opslag af kontrakter") from err
+                raise VerdoLoginError("Verdo-session udløbet ved opslag af kontrakter") from None
             raise
 
     async def _async_warm_mit_forbrug(
@@ -1800,7 +1812,9 @@ class VerdoClient:
                     aio_session, active_only=active_only, retry_policy=retry_policy
                 )
             except VerdoError as err:
-                if err.__cause__ is not None and _is_timeout_error(err.__cause__):
+                if getattr(err, "is_timeout", False) or (
+                    err.__cause__ is not None and _is_timeout_error(err.__cause__)
+                ):
                     last_timeout_err = err
                     elapsed = time.monotonic() - started
                     if attempt + 1 >= self.contract_poll_max_attempts or (
@@ -2439,7 +2453,9 @@ class VerdoClient:
                                     }
                                 )
                 except VerdoError as err:
-                    if err.__cause__ is not None and _is_timeout_error(err.__cause__):
+                    if getattr(err, "is_timeout", False) or (
+                    err.__cause__ is not None and _is_timeout_error(err.__cause__)
+                ):
                         _LOGGER.warning(
                             "Verdo async hourly chart timed out on %s; keeping %d intervals",
                             day_s,

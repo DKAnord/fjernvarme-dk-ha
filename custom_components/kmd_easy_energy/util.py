@@ -6,10 +6,11 @@ import ipaddress
 import json
 import logging
 import re
-from collections.abc import Iterable
+import socket
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -21,28 +22,167 @@ _LOGGER = logging.getLogger(__name__)
 SENSITIVE_CACHE_KEYS = (
     "mitid_otp_code",
     "mitid_qr_svg",
+    "mitid_qr_frames",
+    "mitid_username",
+    "mitid_username_masked",
     "access_token",
     "otp_code",
+    "otp",
     "qr_svg",
     "Authorization",
     "authorization",
+    "bearer",
+    "cookie",
+    "cookies",
+    "set-cookie",
+    "session",
+    "session_id",
+    "sessionId",
+    "wt3SessionId",
     "refresh_token",
+    "id_token",
+    "code",
+    "code_verifier",
+    "client_secret",
+    "api_key",
+    "secret",
+    "password",
     "wattson_refresh_token",
+    "wattson_redirect_url",
+    "wattson_user_id",
+    "wattson_device_id",
+    "webtools_username",
     "webtools_password",
     "webtools_session_id",
+    "webtools_item_id",
+    "verdo_username",
     "verdo_password",
     "verdo_token",
+    "verdo_cid",
+    "verdo_contract",
+    "eforsyning_username",
     "eforsyning_password",
+    "eforsyning_installation_id",
+    "Address",
+    "Adresse",
+    "cpr",
+    "email",
+    "phone",
+    "telefon",
+    "mobil",
+    "CustomerName",
+    "ForbrugerNavn",
+    "KundeNavn",
+    "InstallationId",
+    "MeasurementPointId",
+    "gsrn",
 )
 
+
+def _norm_key(key: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(key).lower())
+
+
+_SENSITIVE_CACHE_KEYS_NORM = frozenset(_norm_key(k) for k in SENSITIVE_CACHE_KEYS)
+
+_QS_SECRET_NAMES = (
+    r"code|access_token|id_token|refresh_token|token|client_secret|cid|contract|"
+    r"session_?id|wt3sessionid|samlresponse|samlrequest|relaystate|code_verifier|"
+    r"api_?key|otp|password|passwd|pass|pw|secret|email|cpr|auth|key|sig|signature|"
+    r"x-amz-signature|x-amz-security-token|x-amz-credential"
+)
 _REDACT_QS = re.compile(
-    r"([?&#](?:code|access_token|id_token|refresh_token|token|client_secret|cid|contract)=)[^&#\s]+",
+    rf"([?&#](?:{_QS_SECRET_NAMES})=)[^&#\s\"'<>]+",
     re.IGNORECASE,
 )
-_REDACT_VERDO_TOKEN = re.compile(r"(token\$eq:)[^&\s$]+", re.IGNORECASE)
-_REDACT_BEARER = re.compile(r"(Bearer )\S+", re.IGNORECASE)
+_REDACT_QS_BARE = re.compile(
+    rf"(?:^|[?&#])(?:{_QS_SECRET_NAMES})=",
+    re.IGNORECASE,
+)
+_REDACT_QS_VALUE = re.compile(
+    r"([?&#][^=&#\s\"'<>]+)=([^&#\s\"'<>]*%[^&#\s\"'<>]*)",
+    re.IGNORECASE,
+)
+_REDACT_VERDO_TOKEN = re.compile(r"(token\$eq:)[^&\s$\"'#<>]+", re.IGNORECASE)
+_REDACT_VERDO_TOKEN_ENC = re.compile(
+    r"(token(?:%24|%2524)eq(?:%3a|%253a))([^&\s\"'#<>]+)",
+    re.IGNORECASE,
+)
+_VERDO_ENC_DELIM = re.compile(r"%(?:25)?24", re.IGNORECASE)
+_REDACT_SCHEME_USERINFO = re.compile(r"(?<![A-Za-z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,15}://)[^/\s?#@]+@")
+_REDACT_PROTO_REL_USERINFO = re.compile(r"(^|[\s(\"'=,:])//[^/\s?#@]+@")
+_REDACT_BEARER = re.compile(r"(Bearer\s+)\S+", re.IGNORECASE)
+_REDACT_BASIC = re.compile(r"(Authorization:\s*Basic\s+)\S+|\b(Basic\s+)[A-Za-z0-9+/=]{6,}", re.IGNORECASE)
+_REDACT_AUTH_TOKEN_SCHEME = re.compile(
+    r"(Authorization:\s*Token\s+)\S+|\b(Token\s+)[A-Za-z0-9_.\-]{12,}",
+    re.IGNORECASE,
+)
+_REDACT_COOKIE_HEADERS = re.compile(
+    r"((?:Set-)?Cookie|X-API-Key)(\s*:\s*)[^\r\n]+",
+    re.IGNORECASE,
+)
+_REDACT_AUTH_HEADER = re.compile(
+    r"(Authorization[ \t]*:)(?!\s*(?:(?:Bearer|Basic|Token)\s+)?\[REDACTED\])[^\r\n]+",
+    re.IGNORECASE,
+)
+# JWE (5 dot-separated parts, incl. empty encrypted key), classic JWT (3 parts), unsigned alg:none JWT.
+_REDACT_JWT_OR_JWE = re.compile(
+    r"(?<![A-Za-z0-9_-])"
+    r"eyJ[A-Za-z0-9_-]{8,}"
+    r"(?:\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
+    r"|\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)"
+    r"(?![A-Za-z0-9_-])"
+)
+_REDACT_PROVIDER_TOKENS = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:"
+    r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}"
+    r"|glpat-[A-Za-z0-9_\-]{12,}"
+    r"|hf_[A-Za-z0-9]{16,}"
+    r"|npm_[A-Za-z0-9]{16,}"
+    r"|(?:AKIA|ASIA)[0-9A-Z]{16}"
+    r"|sk[-_](?:test|live|proj|svcacct|ant-api\d+)[-_A-Za-z0-9]{8,}"
+    r"|whsec_[A-Za-z0-9]{10,}"
+    r")(?![A-Za-z0-9_-])"
+)
+_REDACT_KV_SECRET = re.compile(
+    r"(?<![A-Za-z0-9_])"
+    r"((?:[A-Za-z0-9_]{0,32}_)?(?:API_?KEY|CLIENT_?SECRET|ACCESS_?TOKEN|REFRESH_?TOKEN|ID_?TOKEN|"
+    r"AUTH_?TOKEN|TOKEN|JWT|SECRET|PASSWORD|PASSWD|PASS|PWD|ADGANGSKODE|KODEORD|"
+    r"OTP(?:_?CODE)?|PRIVATE_?KEY)"
+    r"\s*[:=]\s*)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;\"'&<>]+)",
+    re.IGNORECASE,
+)
+_PEM_BEGIN_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----",
+    re.IGNORECASE,
+)
+_PEM_END_RE = re.compile(
+    r"-----END [A-Z0-9 ]*(?:PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----",
+    re.IGNORECASE,
+)
+_NUMERIC_OR_HEX_LABEL_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|\d+)$")
 _SAFE_UTILITY_ID_RE = re.compile(r"[a-z0-9_-]+")
 _BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localhost", ".localdomain", ".home.arpa")
+
+
+def _is_ip_literal(host: str) -> bool:
+    """True for canonical IPv4/IPv6 and non-canonical octal/hex/short IPv4 forms."""
+    candidate = host.strip("[]")
+    try:
+        ipaddress.ip_address(candidate)
+        return True
+    except ValueError:
+        pass
+    try:
+        socket.inet_aton(candidate)
+        return True
+    except OSError:
+        pass
+    labels = candidate.split(".")
+    if labels and all(_NUMERIC_OR_HEX_LABEL_RE.fullmatch(lbl) for lbl in labels):
+        return True
+    return False
 
 
 def validate_public_https_url(
@@ -54,7 +194,8 @@ def validate_public_https_url(
 
     Rejects non-HTTPS schemes (``http://``, ``file://``, ``ftp://``, ``data:``),
     embedded credentials, non-443 ports, IP literals (IPv4/IPv6 including
-    loopback, RFC1918, link-local/metadata), single-label hostnames, and
+    octal/hex/short/integer IPv4, loopback, RFC1918, link-local/metadata),
+    control characters, single-label hostnames, and
     ``.local``/``.internal``/``.localhost`` hosts.
 
     When ``allow_hosts`` is supplied, the hostname must match one of the entries
@@ -62,12 +203,12 @@ def validate_public_https_url(
     Returns the normalized URL (with explicit ``:443`` stripped) or ``None``.
     """
     raw = str(url or "").strip()
-    if not raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+    if not raw or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
         return None
     parsed = urlparse(raw)
     if parsed.scheme.lower() != "https":
         return None
-    if parsed.username or parsed.password:
+    if parsed.username or parsed.password or "@" in parsed.netloc:
         return None
     try:
         port = parsed.port
@@ -80,11 +221,8 @@ def validate_public_https_url(
         return None
     if host == "localhost" or host.endswith(_BLOCKED_HOST_SUFFIXES):
         return None
-    try:
-        ipaddress.ip_address(host.strip("[]"))
+    if _is_ip_literal(host):
         return None
-    except ValueError:
-        pass
     if allow_hosts is not None:
         matched = False
         for entry in allow_hosts:
@@ -103,29 +241,135 @@ def validate_public_https_url(
     return urlunparse(("https", host, parsed.path, parsed.params, parsed.query, parsed.fragment))
 
 
+def _redact_pem_blocks(text: str) -> str:
+    """Linear-time removal of PEM/PGP private key blocks (avoids ReDoS on unclosed blocks)."""
+    if "-----" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    while True:
+        begin = _PEM_BEGIN_RE.search(text, pos)
+        if not begin:
+            out.append(text[pos:])
+            break
+        out.append(text[pos : begin.start()])
+        out.append("[REDACTED]")
+        end = _PEM_END_RE.search(text, begin.end())
+        if not end:
+            break
+        pos = end.end()
+    return "".join(out)
+
+
+def _redact_verdo_enc_match(match: re.Match[str]) -> str:
+    prefix, tail = match.group(1), match.group(2)
+    delim = _VERDO_ENC_DELIM.search(tail)
+    if delim:
+        return f"{prefix}[REDACTED]{tail[delim.start():]}"
+    return f"{prefix}[REDACTED]"
+
+
+def _redact_encoded_qs_match(match: re.Match[str]) -> str:
+    prefix, val = match.group(1), match.group(2)
+    decoded = val
+    for _ in range(2):
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+        if (
+            _REDACT_QS_BARE.search(decoded)
+            or _REDACT_VERDO_TOKEN.search(decoded)
+            or _REDACT_SCHEME_USERINFO.search(decoded)
+        ):
+            return f"{prefix}=[REDACTED]"
+    return match.group(0)
+
+
 def redact_url(url: str | None) -> str:
-    """Redact OIDC codes, Verdo filter tokens, and sensitive query params in URLs before logging."""
+    """Redact userinfo, OIDC/SAML/API tokens, encoded query secrets, and Verdo filters in URLs."""
     if not url:
         return ""
-    text = _REDACT_QS.sub(r"\1[REDACTED]", str(url))
-    return _REDACT_VERDO_TOKEN.sub(r"\1[REDACTED]", text)
+    text = str(url)
+    text = _REDACT_SCHEME_USERINFO.sub(r"\1", text)
+    text = _REDACT_PROTO_REL_USERINFO.sub(r"\1//", text)
+    text = _REDACT_QS.sub(r"\1[REDACTED]", text)
+    if "%" in text:
+        text = _REDACT_VERDO_TOKEN_ENC.sub(_redact_verdo_enc_match, text)
+        text = _REDACT_QS_VALUE.sub(_redact_encoded_qs_match, text)
+    text = _REDACT_VERDO_TOKEN.sub(r"\1[REDACTED]", text)
+    return text
 
 
 def redact_secret(value: str | None) -> str:
-    """Redact bearer tokens and query secrets in a log fragment."""
+    """Redact bearer/basic/token auth, cookies, JWTs/JWEs, PEMs, API keys, KV secrets, and URLs."""
     if not value:
         return ""
-    text = _REDACT_BEARER.sub(r"\1[REDACTED]", str(value))
-    return redact_url(text)
+    text = _redact_pem_blocks(str(value))
+    text = _REDACT_COOKIE_HEADERS.sub(r"\1\2[REDACTED]", text)
+    text = _REDACT_BEARER.sub(r"\1[REDACTED]", text)
+    text = _REDACT_BASIC.sub(lambda m: f"{m.group(1) or m.group(2)}[REDACTED]", text)
+    text = _REDACT_AUTH_TOKEN_SCHEME.sub(lambda m: f"{m.group(1) or m.group(2)}[REDACTED]", text)
+    text = _REDACT_AUTH_HEADER.sub(r"\1 [REDACTED]", text)
+    text = _REDACT_JWT_OR_JWE.sub("[REDACTED]", text)
+    text = _REDACT_PROVIDER_TOKENS.sub("[REDACTED]", text)
+    text = redact_url(text)
+    text = _REDACT_KV_SECRET.sub(r"\1[REDACTED]", text)
+    return text
+
+
+def _sanitize_cache_value(value: Any, *, _depth: int = 0, _max_depth: int = 32) -> Any:
+    if _depth > _max_depth:
+        return None
+    if isinstance(value, Mapping):
+        out: dict[Any, Any] = {}
+        for k, v in value.items():
+            if _norm_key(k) in _SENSITIVE_CACHE_KEYS_NORM:
+                continue
+            out[k] = _sanitize_cache_value(v, _depth=_depth + 1, _max_depth=_max_depth)
+        return out
+    if isinstance(value, list):
+        return [_sanitize_cache_value(v, _depth=_depth + 1, _max_depth=_max_depth) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_cache_value(v, _depth=_depth + 1, _max_depth=_max_depth) for v in value)
+    if isinstance(value, set):
+        return [_sanitize_cache_value(v, _depth=_depth + 1, _max_depth=_max_depth) for v in value]
+    return value
 
 
 def sanitize_cache(state: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of coordinator state safe to persist privately."""
-    clean = {k: v for k, v in state.items() if k not in SENSITIVE_CACHE_KEYS}
+    """Return a deeply sanitized copy of coordinator state safe to persist privately."""
+    clean = _sanitize_cache_value(state)
+    if not isinstance(clean, dict):
+        return {}
     if clean.get("sync_state") not in (None, "idle"):
         clean["sync_state"] = "idle"
         clean["sync_message"] = ""
+    elif clean.get("sync_message"):
+        clean["sync_message"] = redact_secret(str(clean["sync_message"]))[:220]
     return clean
+
+
+def strip_url_userinfo_host(portal_url: str | None) -> str:
+    """Return normalized ``hostname`` (plus non-default port if present) with userinfo stripped."""
+    parsed = urlparse((portal_url or "").strip())
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if port and not (
+        (parsed.scheme.lower() == "https" and port == 443)
+        or (parsed.scheme.lower() == "http" and port == 80)
+    ):
+        return f"{host}:{port}"
+    return host
 
 
 def unique_id_for(utility_id: str | None, portal_url: str | None = None) -> str:
@@ -133,9 +377,7 @@ def unique_id_for(utility_id: str | None, portal_url: str | None = None) -> str:
     uid = (utility_id or "").strip().lower()
     if uid and uid != "custom":
         return uid
-    host = urlparse((portal_url or "").strip()).netloc.lower()
-    if host.startswith("www."):
-        host = host[4:]
+    host = strip_url_userinfo_host(portal_url)
     return f"custom:{host}" if host else "custom"
 
 

@@ -295,9 +295,9 @@ def eforsyning_unique_id(supplier_id: str, username: str) -> str:
 
 def webtools_unique_id(portal_url: str, username: str) -> str:
     """One entry per Webtools host + username, without storing username in clear."""
-    host = urlparse(portal_url).netloc.lower()
-    if host.startswith("www."):
-        host = host[4:]
+    from .util import strip_url_userinfo_host
+
+    host = strip_url_userinfo_host(portal_url)
     norm_user = str(username or "").strip().lower()
     digest = hashlib.sha256(f"{host}|{norm_user}".encode()).hexdigest()[:12]
     return f"webtools:{host}:{digest}"

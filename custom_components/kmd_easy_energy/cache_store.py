@@ -96,7 +96,7 @@ _SAFE_METER_SUMMARY_KEYS = ("Type", "MeterTypeId", "MeterTypeName", "Consumption
 
 def sanitize_meters_for_cache(meters: Any) -> list[dict[str, Any]]:
     """Strip PII (InstallationId, MeasurementPointId, MeterNumber, Address) from meters."""
-    if not isinstance(meters, list):
+    if not isinstance(meters, (list, tuple)):
         return []
     out: list[dict[str, Any]] = []
     for item in meters:
@@ -390,9 +390,11 @@ class CacheStore:
             await self._hass.async_add_executor_job(
                 delete_legacy_www_cache, self._legacy_paths
             )
-        clean = sanitize_cache(state or {})
+        raw_state = state or {}
+        clean = sanitize_cache(raw_state)
+        cache_changed = clean != raw_state
         schema_changed = migrate_cache_schema(clean)
-        return clean, (migrated_legacy or schema_changed)
+        return clean, (migrated_legacy or cache_changed or schema_changed)
 
     async def async_load(self) -> dict[str, Any]:
         state = await self._store.async_load()

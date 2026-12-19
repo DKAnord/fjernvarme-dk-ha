@@ -25,7 +25,7 @@ import qrcode.image.svg
 from bs4 import BeautifulSoup
 
 from ..mitid_browserclient.BrowserClient import BrowserClient
-from ..util import redact_url, validate_public_https_url
+from ..util import redact_secret, redact_url, validate_public_https_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -369,7 +369,12 @@ def oidc_code_missing_error(url: str, html: str) -> RuntimeError:
 
 def discovery_failed_error(portal_url: str, err: Exception | None = None) -> RuntimeError:
     """User-facing Danish error when OIDC client settings cannot be discovered."""
-    _LOGGER.error("OIDC discovery failed for %s: %s", portal_url, err or "no client settings found")
+    detail = (
+        f"{type(err).__name__}: {redact_secret(str(err))[:200]}"
+        if err is not None
+        else "no client settings found"
+    )
+    _LOGGER.error("OIDC discovery failed for %s: %s", redact_url(portal_url)[:200], detail)
     return RuntimeError(MSG_DISCOVERY_FAILED)
 
 
@@ -731,7 +736,7 @@ class KMDMitIDAuthenticator:
         except RuntimeError:
             raise
         except Exception as err:  # noqa: BLE001
-            raise discovery_failed_error(portal_url, err) from err
+            raise discovery_failed_error(portal_url, err) from None
 
     def _discover_oidc_config_uncached(self, portal_url: str) -> dict[str, str]:
         """Breadth-first crawl (max MAX_DISCOVERY_FETCHES public GETs) for OIDC settings.
@@ -951,7 +956,7 @@ class KMDMitIDAuthenticator:
         except Exception as err:
             translated = translate_mitid_start_error(err)
             if translated is not err:
-                raise translated from err
+                raise translated from None
             raise
 
     def poll_once(self) -> dict[str, Any]:

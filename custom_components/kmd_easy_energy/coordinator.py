@@ -529,7 +529,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def dashboard_payload(self) -> dict[str, Any]:
         """Return a sanitized full dashboard data payload for WebSocket consumers."""
         base = dict(self.data or {})
-        base.update(self._base_meta())
+        meta = self._base_meta()
+        if "tariff" in base:
+            meta.pop("bonus_temp", None)
+            meta.pop("penalty_temp", None)
+        base.update(meta)
         clean = sanitize_cache(base)
         clean.pop("eforsyning_password", None)
         clean.pop("mitid_qr_frames", None)
@@ -885,22 +889,27 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 utility_status = "confirmed"
             if not location and matched.get("city"):
                 location = str(matched["city"])
+
+        def _explicit_pos_temp(key: str) -> float | None:
+            raw = self.entry.options.get(key)
+            if raw is None:
+                raw = self.entry.data.get(key)
+            if raw is None or raw == "":
+                return None
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                return None
+            return val if val > 0 else None
+
         return {
             "utility": self.entry.data.get(CONF_UTILITY) or self.entry.title or "KMD Easy Energy",
             "utility_id": utility_id,
             "utility_status": utility_status,
             "portal_url": self._portal_url,
             "location": location,
-            "bonus_temp": float(
-                self.entry.options.get(CONF_BONUS_TEMP)
-                or self.entry.data.get(CONF_BONUS_TEMP)
-                or 30.0
-            ),
-            "penalty_temp": float(
-                self.entry.options.get(CONF_PENALTY_TEMP)
-                or self.entry.data.get(CONF_PENALTY_TEMP)
-                or 40.0
-            ),
+            "bonus_temp": _explicit_pos_temp(CONF_BONUS_TEMP),
+            "penalty_temp": _explicit_pos_temp(CONF_PENALTY_TEMP),
             "backend": self.backend,
             "data_source": self.data_source,
             "auto_sync": self.auto_sync_enabled,
@@ -1862,7 +1871,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._initial_setup_complete = True
                 state["initial_setup_complete"] = True
                 meta = self._base_meta()
-                if state.get("bonus_temp") is not None:
+                if "tariff" in state:
                     meta.pop("bonus_temp", None)
                     meta.pop("penalty_temp", None)
                 state.update(meta)
@@ -1932,7 +1941,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._initial_setup_complete = True
             state["initial_setup_complete"] = True
             meta = self._base_meta()
-            if state.get("bonus_temp") is not None:
+            if "tariff" in state:
                 meta.pop("bonus_temp", None)
                 meta.pop("penalty_temp", None)
             state.update(meta)
@@ -2556,11 +2565,11 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if update_state:
             cur = dict(self.data or {})
             meta = self._base_meta()
-            if cur.get("bonus_temp") is not None and not (
-                self.entry.options.get(CONF_BONUS_TEMP) or self.entry.data.get(CONF_BONUS_TEMP)
-            ):
-                meta.pop("bonus_temp", None)
-                meta.pop("penalty_temp", None)
+            if "tariff" in cur:
+                if meta.get("bonus_temp") is None:
+                    meta.pop("bonus_temp", None)
+                if meta.get("penalty_temp") is None:
+                    meta.pop("penalty_temp", None)
             cur.update(meta)
             if self._initial_setup_complete is not None:
                 cur["initial_setup_complete"] = self._initial_setup_complete

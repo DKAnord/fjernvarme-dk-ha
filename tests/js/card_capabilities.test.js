@@ -959,7 +959,7 @@ fcDdEnCard.hass = mkHass({
 }, []);
 const fcDdEnHtml = fcDdEnCard.shadowRoot.innerHTML;
 assert.ok(
-  fcDdEnHtml.includes("+2% vs. budget (16.000 kWh) · 01.01.2026 - 31.12.2026 · degree-days"),
+  fcDdEnHtml.includes("+2% vs. budget (16,000 kWh) · 01.01.2026 - 31.12.2026 · degree-days"),
   "shows English degree-days suffix on Forecast KPI when source is degree_day"
 );
 

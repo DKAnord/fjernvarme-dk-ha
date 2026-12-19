@@ -4,6 +4,12 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 
 ## [Unreleased]
 
+### Rettet — Frontend-kort, livscyklus, kontrast & UX
+- **Uafhængig kortregistrering & livscyklus-sikring:** Alle 4 custom element-tags registreres nu med uafhængige `customElements.get`-guards og dedupliceret `window.customCards`-tilføjelse; `isConnected`-guards beskytter MitID-abonnement/QR-timer, `saveTokenBtn` (inkl. fejlhåndtering), `_callAdminCommand`-fallback og `DanskForbrugCard._fetchStatsIfNeeded` mod opdateringer efter disconnect; `KmdEasyEnergyCard.setConfig()` nulstiller midlertidig modal-/wizard-/MitID-tilstand og skifter MitID-abonnement ved ændret `entity`.
+- **Sikker navigation, tilgængelighed & editorer:** `dfNavigate()` og alle genvejslinks tillader nu kun relative same-origin-stier (`/^\/(?!\/).../`); modal-`Escape` og fokusretur virker nu på tværs af begge kort; begge kort-editorer opdaterer felter in-place ved `setConfig()` (bevarer fokus og åben `<details>`-sektion), og `KmdEasyEnergyCardEditor` fjerner tomme strengnøgler.
+- **Tema-kontrast, layout, `unavailable`-status & lokalisering:** Ensartede `:host` / `:host([dark])`-fallbacks for `--_card-bg`, `--_fg` og `--_fg-muted` samt WCAG AA-skærpede lys-tilstands-farver (`.badge.ok`, `.pill-ok`, `.pill-warn`, `.fresh-pill.today`, `.bn-ico.ok`, `.pbar-top`); tydelig advarselsstatus ved `unavailable`/`unknown`-sensorer i stedet for grøn "Synkroniseret i dag"; klippet `fit_line`-tendenslinje i temperaturkorrelationsgrafen, `flex-wrap` på `.chart-head`, `44px` trykflader på knapper/editorfelter samt HiDPI-polerede inline-links og nav-chips (`36px`/`32px`); korrekt engelsk talformatering i `language: "en"`, capability-gating på temperaturkorrelation og streng `_resolveEntity`-opslag.
+- **Regressions-tests:** Tilføjet `tests/js/card_qa_regressions.test.js` og opdateret den engelske forventning i `tests/js/card_capabilities.test.js` (`16.000` → `16,000`).
+
 ## [1.9.0] - 2026-12-19
 
 ### ⚠️ Opgraderingsnote (Recorder-metadata / langtidsstatistik)

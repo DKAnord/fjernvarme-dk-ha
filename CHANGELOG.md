@@ -4,6 +4,8 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-19
+
 ### ⚠️ Opgraderingsnote (Recorder-metadata / langtidsstatistik)
 - **Samlet Recorder-metadata-oprydning for tre sensorer:** For at følge Home Assistants langtidsstatistik- og `device_class`-standarder er metadata på følgende tre eksisterende sensorer opdateret i én samlet ændring:
   - `KMDNormalizedAnnualSensor` (`normalized_annual`): skiftet til `device_class=None` og `state_class=SensorStateClass.MEASUREMENT` (vejruafhængigt normalårsestimat i `kWh` er ikke en monoton måleraflæsning).

@@ -2788,3 +2788,160 @@ async def test_async_sync_verdo_prefers_async_fetch_and_falls_back_to_sync(tmp_p
         await coord.async_sync_verdo()
     sync_client.fetch.assert_called_once()
     sync_client.discard_credentials.assert_called_once()
+
+
+def test_enrich_derived_cooling_motivation_linear_and_tiered(tmp_path: Path) -> None:
+    import datetime as dt_mod
+    from kmd_easy_energy.derived import enrich_derived
+
+    today = dt_mod.date(2026, 11, 15)
+    yr_s = str(today.year)
+
+    linear_utils = [
+        {
+            "id": "cool-linear",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.60,
+                    "motivation_mode": "cooling",
+                    "cooling_min_temp": 25.0,
+                    "cooling_bonus_temp": 36.0,
+                    "motivation_dkk_per_kwh_per_k": 0.01,
+                    "motivation_bonus": True,
+                }
+            ],
+        },
+        {
+            "id": "cool-tiered",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.50,
+                    "motivation_mode": "cooling",
+                    "cooling_tiers": [
+                        {"below_c": 20.0, "dkk_per_kwh": 0.05},
+                        {"below_c": 30.0, "dkk_per_kwh": 0.025},
+                    ],
+                }
+            ],
+        },
+    ]
+
+    coord, _, entry, _ = make_coordinator(tmp_path, utility_id="cool-linear")
+    # Penalty case: 22.0 °C < 25.0 °C -> +0.03 DKK/kWh
+    state_pen = {"cooling": {"annual": {yr_s: 22.0}, "latest": 22.0}}
+    enrich_derived(
+        state_pen,
+        entry=entry,
+        backend="kmd",
+        today=today,
+        opt_fn=coord._opt,
+        outdoor_temp_summary_fn=coord._outdoor_temp_summary,
+        entity_capabilities_fn=coord._entity_capabilities_for,
+        effective_capabilities_fn=coord.capabilities,
+        utilities=linear_utils,
+    )
+    assert state_pen["motivation_status"] == "penalty"
+    assert state_pen["motivation_dkk_per_kwh"] == 0.03
+    assert state_pen["bonus_temp"] is None
+    assert state_pen["penalty_temp"] is None
+
+    # Bonus case: 39.0 °C > 36.0 °C -> -0.03 DKK/kWh
+    state_bon = {"cooling": {"annual": {yr_s: 39.0}, "latest": 39.0}}
+    enrich_derived(
+        state_bon,
+        entry=entry,
+        backend="kmd",
+        today=today,
+        opt_fn=coord._opt,
+        outdoor_temp_summary_fn=coord._outdoor_temp_summary,
+        entity_capabilities_fn=coord._entity_capabilities_for,
+        effective_capabilities_fn=coord.capabilities,
+        utilities=linear_utils,
+    )
+    assert state_bon["motivation_status"] == "bonus"
+    assert state_bon["motivation_dkk_per_kwh"] == -0.03
+
+    # Tiered cooling case: 18.0 °C < 20.0 °C -> +0.05 DKK/kWh
+    coord_t, _, entry_t, _ = make_coordinator(tmp_path, utility_id="cool-tiered")
+    state_tier = {"cooling": {"annual": {yr_s: 18.0}, "latest": 18.0}}
+    enrich_derived(
+        state_tier,
+        entry=entry_t,
+        backend="kmd",
+        today=today,
+        opt_fn=coord_t._opt,
+        outdoor_temp_summary_fn=coord_t._outdoor_temp_summary,
+        entity_capabilities_fn=coord_t._entity_capabilities_for,
+        effective_capabilities_fn=coord_t.capabilities,
+        utilities=linear_utils,
+    )
+    assert state_tier["motivation_status"] == "penalty"
+    assert state_tier["motivation_dkk_per_kwh"] == 0.05
+
+
+@pytest.mark.asyncio
+async def test_base_meta_and_sync_preserve_none_and_dynamic_thresholds(tmp_path: Path) -> None:
+    import datetime as dt_mod
+    from kmd_easy_energy.const import CONF_BONUS_TEMP, CONF_PENALTY_TEMP
+
+    # 1. Unmotivated utility (envafors): _base_meta(), _async_finish_backend_sync(),
+    #    _push_sync_ui(), and dashboard_payload() must keep bonus_temp/penalty_temp as None.
+    store = FakeStore({})
+    coord, hass, entry, _ = make_coordinator(
+        tmp_path,
+        store=store,
+        utility="Envafors / SK Forsyning",
+        utility_id="envafors",
+        portal_url="https://www.envafors.dk/",
+    )
+    coord._state_lock = None
+    coord._sync_lock = None
+    coord._suppressed_entry_snapshots = None
+    coord._last_entry_snapshot = None
+    coord._last_user_config_fp = None
+    coord._consecutive_auth_failures = 0
+    coord._auto_retry_unsub = None
+    coord._integration_version = "1.9.0"
+    coord.registered_entity_capabilities = None
+    coord.started_auto_sync_signature = None
+    coord.async_set_updated_data = MagicMock(side_effect=lambda d: setattr(coord, "data", d))
+    coord._async_update_weather = AsyncMock()
+    coord._async_import_statistics = AsyncMock()
+
+    meta = coord._base_meta()
+    assert meta["bonus_temp"] is None
+    assert meta["penalty_temp"] is None
+
+    state: dict = {"annual": {"2026": 1000}, "monthly": {"2026": {"Jan": 500}}}
+    await coord._async_finish_backend_sync(state, dt_mod.date(2026, 11, 15))
+    assert coord.data["bonus_temp"] is None
+    assert coord.data["penalty_temp"] is None
+
+    coord._push_sync_ui("idle", "")
+    assert coord.data["bonus_temp"] is None
+    assert coord.data["penalty_temp"] is None
+
+    payload = coord.dashboard_payload()
+    assert payload["bonus_temp"] is None
+    assert payload["penalty_temp"] is None
+
+    # 2. Motivated / dynamic threshold in coord.data with "tariff" present:
+    #    dashboard_payload() preserves tariff-resolved thresholds (never clobbered to None or 30/40).
+    coord.data = {
+        **coord.data,
+        "tariff": {"utility_id": "kredslob", "bonus_temp": 29.5, "penalty_temp": 38.5},
+        "bonus_temp": 29.5,
+        "penalty_temp": 38.5,
+    }
+    dyn_payload = coord.dashboard_payload()
+    assert dyn_payload["bonus_temp"] == 29.5
+    assert dyn_payload["penalty_temp"] == 38.5
+
+    # 3. Explicit user override in entry.options: _base_meta() reflects explicit values.
+    entry.options = {CONF_BONUS_TEMP: 28.0, CONF_PENALTY_TEMP: 37.0}
+    override_meta = coord._base_meta()
+    assert override_meta["bonus_temp"] == 28.0
+    assert override_meta["penalty_temp"] == 37.0
+

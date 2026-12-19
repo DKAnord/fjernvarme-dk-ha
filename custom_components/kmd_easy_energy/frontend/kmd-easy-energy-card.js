@@ -177,6 +177,7 @@
     { id: "hillerod-forsyning", name: "Hillerød Forsyning", city: "Hillerød", url: "https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme", status: "confirmed", backend: "wattson" },
     { id: "verdo-randers", name: "Verdo Varme (Randers)", city: "Randers", url: "https://selvbetjening.verdo.dk/", status: "confirmed", backend: "verdo" },
     { id: "verdo-herning", name: "Verdo Varme (Herning)", city: "Herning", url: "https://selvbetjening.verdo.dk/", status: "confirmed", backend: "verdo" },
+    { id: "guldborgsund-forsyning", name: "Guldborgsund Forsyning", city: "Nykøbing F / Guldborgsund", url: "https://forsyningonline.dk/guldborgsund/login", status: "pending_test", backend: "forsyningonline" },
   ];
 
   const I18N = {
@@ -1538,14 +1539,16 @@
       const backend = a.backend || "kmd";
       const isKmdBackend = backend === "kmd";
       const hasMitid = capList ? capList.includes("mitid") : backend === "kmd";
-      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On", webtools: "KMD EnergyKey / Webtools", verdo: "Verdo Selvbetjening" }[backend] || "KMD Easy Energy");
+      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On", webtools: "KMD EnergyKey / Webtools", verdo: "Verdo Selvbetjening", forsyningonline: "Forsyning Online" }[backend] || "KMD Easy Energy");
       const loginHow = backend === "wattson"
         ? (isEn ? "Login with your Watts On account (browser login, password is not stored)" : "Login med din Watts On-konto (browser-login, din adgangskode gemmes ikke)")
         : (backend === "webtools"
           ? (isEn ? "Login with username and password from Webtools (no MitID)" : "Login med brugernavn og adgangskode fra Webtools (ingen MitID)")
           : (backend === "verdo"
             ? (isEn ? "Login with email and password from Verdo Self-service (no MitID)" : "Login med e-mail og adgangskode fra Verdo Selvbetjening (ingen MitID)")
-            : (isEn ? "Login with consumer number/PIN or email/password" : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode")));
+            : (backend === "forsyningonline"
+              ? (isEn ? "Login with username and password from Forsyning Online (no MitID)" : "Login med brugernavn og adgangskode fra Forsyning Online (ingen MitID)")
+              : (isEn ? "Login with consumer number/PIN or email/password" : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode"))));
       const rawStateNum = st && st.state !== "unknown" && st.state !== "unavailable" && st.state !== "" && st.state !== null && st.state !== undefined
         ? Number(st.state)
         : NaN;
@@ -2030,6 +2033,34 @@
         }
       }
       const activeManualHint = (manualHint && !dismissedHints.has(manualHint.key)) ? manualHint : null;
+      const betaProbe = (a.beta_probe && typeof a.beta_probe === "object") ? a.beta_probe : null;
+      const betaIssueNum = Number(betaProbe?.issue_number || 155);
+      const betaSummary = String(betaProbe?.summary_text || "").trim();
+      const showBetaReq = utilStatus !== "confirmed" && (backend === "forsyningonline" || Boolean(betaProbe));
+      const betaMsg = betaProbe?.probe_only
+        ? (isEn
+          ? `Login to <b>${esc(activeUtil.name)}</b> succeeded, but 0 district-heating rows matched yet. Copy the sanitized test log and share it on <b>#${betaIssueNum}</b> so we can finish the parser.`
+          : `Login mod <b>${esc(activeUtil.name)}</b> lykkedes, men 0 fjernvarmerækker matchede endnu. Kopiér den rensede test-log og del den i <b>#${betaIssueNum}</b>, så vi kan færdiggøre parseren.`)
+        : (hasData
+          ? (isEn
+            ? `Data was extracted from <b>${esc(activeUtil.name)}</b>! Copy the sanitized test log and share it on <b>#${betaIssueNum}</b> so we can verify and mark the utility as ✅ Confirmed.`
+            : `Data er hentet fra <b>${esc(activeUtil.name)}</b>! Kopiér den rensede test-log og del den i <b>#${betaIssueNum}</b>, så vi kan bekræfte værket som ✅ Bekræftet.`)
+          : (isEn
+            ? `Beta test for <b>${esc(activeUtil.name)}</b> (#${betaIssueNum}). Run your first sync, then copy the sanitized test log and share it on GitHub.`
+            : `Beta-test for <b>${esc(activeUtil.name)}</b> (#${betaIssueNum}). Kør første synkronisering, kopiér den rensede test-log og del den på GitHub.`));
+      const betaFeedbackBar = showBetaReq
+        ? `<div class="beta-req-bar" data-section="beta-feedback-required" role="region" aria-label="${esc(isEn ? `Required test feedback #${betaIssueNum}` : `Tilbagemelding påkrævet #${betaIssueNum}`)}">
+            <div class="beta-req-head">
+              <span class="beta-req-title">🧪 ${isEn ? `Feedback required (#${betaIssueNum})` : `Tilbagemelding påkrævet (#${betaIssueNum})`}</span>
+              <div class="bn-btns">
+                <button class="btn primary" id="betaCopyLogBtn">${this._fbCopied ? (isEn ? "✅ Copied!" : "✅ Kopieret!") : (isEn ? "📋 Copy test log" : "📋 Kopiér test-log")}</button>
+                <button class="btn" id="betaOpenIssueBtn">${isEn ? `💬 Open #${betaIssueNum} ↗` : `💬 Åbn #${betaIssueNum} på GitHub ↗`}</button>
+              </div>
+            </div>
+            <div>${betaMsg}</div>
+            ${betaSummary ? `<details class="beta-req-details"><summary>${isEn ? "Preview sanitized test log (no tokens, GUIDs, names or consumption values)" : "Forhåndsvis renset test-log (ingen tokens, GUID'er, navne eller forbrugstal)"}</summary><pre class="beta-req-pre">${esc(betaSummary)}</pre></details>` : ""}
+          </div>`
+        : "";
       const costHint = activeManualHint
         ? `<div class="manual-hint" data-section="manual-hint" data-hint-key="${esc(activeManualHint.key)}" role="note">
             <span class="mh-txt">💡 ${esc(activeManualHint.text)} <button class="link-btn" id="costHintSetupBtn">${esc(activeManualHint.btn)}</button></span>
@@ -2164,6 +2195,27 @@
             padding: 10px 14px; border-radius: 16px; font-size: 12.5px; font-weight: 600;
             background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35);
           }
+          .beta-req-bar {
+            display: flex; flex-direction: column; gap: 8px;
+            padding: 12px 14px; border-radius: 16px; font-size: 12.5px; line-height: 1.45;
+            background: rgba(245,158,11,0.14); border: 1.5px solid rgba(217,119,6,0.55);
+            color: var(--_fg);
+          }
+          .beta-req-head {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+          }
+          .beta-req-title { font-weight: 800; font-size: 13px; }
+          .beta-req-details { font-size: 12px; color: var(--_fg-muted); }
+          .beta-req-details summary { cursor: pointer; font-weight: 600; color: var(--_fg); }
+          .beta-req-pre {
+            margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; font-size: 11px;
+            line-height: 1.38; overflow-x: auto; max-height: 220px; white-space: pre-wrap;
+            word-break: break-word; background: color-mix(in srgb, var(--_card-bg) 82%, transparent);
+            border: 1px solid rgba(148,163,184,0.3); color: var(--_fg);
+          }
+          :host([dark]) .beta-req-bar {
+            background: rgba(245,158,11,0.16); border-color: rgba(251,191,36,0.55);
+          }
           .fb-foot {
             display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
             padding-top: 8px; border-top: 1px solid rgba(148,163,184,0.22); font-size: 12.5px; color: var(--_fg-muted);
@@ -2295,6 +2347,7 @@
           :host([dark]) .val { fill: var(--_fg); stroke: var(--_card-bg); }
         </style>
         <div class="wrap" id="wrap">
+          ${betaFeedbackBar}
           ${cfg.show_sync_bar !== false ? (showOnboarding && !hasMitid ? efOnboard : showOnboarding ? `
           <div class="onboard" id="onboardCard"${!isInitialSetup ? ` role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(isEn ? "Utility settings" : "Værk & indstillinger")}"` : ""}>
             <div class="ob-head">
@@ -2447,7 +2500,7 @@
           ${tempSourceNote}
           ${mitidLiveBox}
           ${costHint}
-          ${(utilStatus !== "confirmed" && hasData) ? `
+          ${(utilStatus !== "confirmed" && hasData && !showBetaReq) ? `
           <div class="fb-bar">
             <span>${isEn ? `🎉 Does <b>${esc(activeUtil.name)}</b> work for you? Help move it to ✅ Confirmed:` : `🎉 Virker <b>${esc(activeUtil.name)}</b> hos dig? Hjælp med at flytte værket til ✅ Bekræftet:`}</span>
             <div class="bn-btns">
@@ -3371,7 +3424,9 @@
               ? "KMD EnergyKey / Webtools (Brugernavn + adgangskode)"
               : backend === "verdo"
                 ? (hasMitid ? "Verdo Selvbetjening (MitID)" : "Verdo Selvbetjening (E-mail + adgangskode)")
-                : "Pure-HA MitID (SRP + OIDC PKCE)";
+                : backend === "forsyningonline"
+                  ? (hasMitid ? "Forsyning Online (MitID)" : "Forsyning Online (Brugernavn + adgangskode)")
+                  : "Pure-HA MitID (SRP + OIDC PKCE)";
         const integrationVer = a.integration_version ? String(a.integration_version) : "ukendt";
         const lines = [
           `### Utility Verification Report (${kind})`,
@@ -3390,6 +3445,15 @@
           if (a.sync_message) {
             lines.push(`- **Last Sync Message:** ${sanitizeIssueNote(a.sync_message)}`);
           }
+        }
+        if (betaSummary) {
+          lines.push(
+            ``,
+            `#### Sanitized Probe Log (#${betaIssueNum})`,
+            "```text",
+            betaSummary,
+            "```",
+          );
         }
         lines.push(
           ``,
@@ -3417,8 +3481,12 @@
       ["fbIssueBtn", "obFbIssueBtn"].forEach((id) => {
         this.shadowRoot.getElementById(id)?.addEventListener("click", () => openGhFeedback("Issue"));
       });
-      ["fbCopyBtn", "obFbCopyBtn"].forEach((id) => {
+      ["fbCopyBtn", "obFbCopyBtn", "betaCopyLogBtn"].forEach((id) => {
         this.shadowRoot.getElementById(id)?.addEventListener("click", copyFeedback);
+      });
+      this.shadowRoot.getElementById("betaOpenIssueBtn")?.addEventListener("click", async () => {
+        await copyFeedback();
+        window.open(`https://github.com/DKAnord/fjernvarme-dk-ha/issues/${betaIssueNum}#new_comment_field`, "_blank", "noopener");
       });
       if (this._pendingSetupFocus === "dialog" && onboardCard && showOnboarding && !isInitialSetup) {
         this._pendingSetupFocus = null;

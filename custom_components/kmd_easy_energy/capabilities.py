@@ -13,6 +13,7 @@ from typing import Any
 
 from .const import (
     BACKEND_EFORSYNING,
+    BACKEND_FORSYNINGONLINE,
     BACKEND_KMD,
     BACKEND_VERDO,
     BACKEND_WATTSON,
@@ -132,6 +133,23 @@ BACKEND_CAPABILITIES: dict[str, frozenset[str]] = {
             CAP_AUTO_SYNC,
         }
     ),
+    # Forsyning Online (365Portal, e.g. Guldborgsund Forsyning): heat data discovered
+    # dynamically from /api/relay/page; supports username+password (auto_sync) or MitID.
+    BACKEND_FORSYNINGONLINE: frozenset(
+        {
+            CAP_HOURLY,
+            CAP_DAILY,
+            CAP_MONTHLY,
+            CAP_TEMPERATURES,
+            CAP_COOLING,
+            CAP_VOLUME,
+            CAP_COST,
+            CAP_SETTLEMENT,
+            CAP_MITID,
+            CAP_REMINDER,
+            CAP_AUTO_SYNC,
+        }
+    ),
 }
 
 # Capabilities that a backend may or may not deliver: their entities are only
@@ -167,6 +185,9 @@ DETECTED_CAPABILITIES: dict[str, frozenset[str]] = {
         {CAP_HOURLY, CAP_TEMPERATURES, CAP_COOLING, CAP_VOLUME, CAP_FORECAST, CAP_SETTLEMENT}
     ),
     BACKEND_VERDO: frozenset({CAP_HOURLY, CAP_COOLING, CAP_VOLUME, CAP_SETTLEMENT}),
+    BACKEND_FORSYNINGONLINE: frozenset(
+        {CAP_HOURLY, CAP_TEMPERATURES, CAP_COOLING, CAP_VOLUME, CAP_SETTLEMENT}
+    ),
 }
 
 _DATA_CAPS = (

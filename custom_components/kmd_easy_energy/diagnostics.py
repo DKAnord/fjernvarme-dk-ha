@@ -194,6 +194,16 @@ TO_REDACT = {
     "meter_ids_consumption",
     "meter_ids_production",
     "meter_infos",
+    # Forsyning Online (365Portal) credentials / identifiers
+    "forsyningonline_username",
+    "forsyningonline_password",
+    "forsyningonline_location_guid",
+    "forsyningonline_relation_id",
+    "locationGuid",
+    "relationId",
+    "customerLocationId",
+    "userDescription",
+    "userDescription2",
 }
 
 
@@ -458,6 +468,20 @@ def _outdoor_summary(value: Any) -> dict[str, Any] | None:
     return {k: value.get(k) for k in _OUTDOOR_KEYS}
 
 
+def _sanitize_fo_probe_log(value: Any) -> Any:
+    """Defense-in-depth scrub of UUIDs and PII in Forsyning Online probe_log summary_text."""
+    if not isinstance(value, Mapping):
+        return value
+    out = dict(value)
+    if isinstance(out.get("summary_text"), str):
+        lines = out["summary_text"].splitlines()
+        out["summary_text"] = "\n".join(
+            _sanitize_text(line, preserve_corr_uuid=False, uuid_replacement="[REDACTED]")
+            for line in lines
+        )
+    return out
+
+
 def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
     """Compact, non-PII snapshot of coordinator state for support dumps."""
     data = data or {}
@@ -539,6 +563,27 @@ def _summarize_coordinator(data: dict[str, Any] | None) -> dict[str, Any]:
             )
         }
         if data.get("verdo")
+        else None,
+        "forsyningonline": {
+            k: (
+                _sanitize_fo_probe_log((data.get("forsyningonline") or {}).get(k))
+                if k == "probe_log"
+                else (data.get("forsyningonline") or {}).get(k)
+            )
+            for k in (
+                "energy_unit",
+                "energy_source",
+                "daily_rows_last_fetch",
+                "monthly_points_last_fetch",
+                "annual_years_last_fetch",
+                "hourly_points_stored",
+                "requests_last_sync",
+                "detected",
+                "probe_only",
+                "probe_log",
+            )
+        }
+        if data.get("forsyningonline")
         else None,
         "location": data.get("location"),
         "last_sync": data.get("last_sync"),

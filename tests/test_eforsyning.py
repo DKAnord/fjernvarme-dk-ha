@@ -994,10 +994,18 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     wattson = {u["id"] for u in data["utilities"] if u.get("backend") == "wattson"}
     webtools = {u["id"] for u in data["utilities"] if u.get("backend") == "webtools"}
     verdo = {u["id"] for u in data["utilities"] if u.get("backend") == "verdo"}
-    others = eforsyning | wattson | webtools | verdo
+    forsyningonline = {
+        u["id"] for u in data["utilities"] if u.get("backend") == "forsyningonline"
+    }
+    others = eforsyning | wattson | webtools | verdo | forsyningonline
     assert wattson >= {"aalborg-forsyning", "forsyning-helsingor", "fjernvarme-fyn", "hillerod-forsyning"}
     assert webtools == {"frederiksberg-forsyning"}
     assert verdo == {"verdo-randers", "verdo-herning"}
+    assert forsyningonline == {"guldborgsund-forsyning"}
+    assert (
+        _format_utility_label(by_id["guldborgsund-forsyning"])
+        == "🧪 Guldborgsund Forsyning (Nykøbing F / Guldborgsund) — Forsyning Online (beta #155, test-log)"
+    )
     frb = by_id["frederiksberg-forsyning"]
     assert frb["backend"] == "webtools"
     assert frb["portal_url"] == "https://webtools.frb-forsyning.dk/"

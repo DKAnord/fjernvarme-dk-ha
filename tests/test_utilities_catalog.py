@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "custom_components" / "kmd_easy_energy"
 CATALOG_PATH = PKG / "utilities.json"
 
-VALID_BACKENDS = {"kmd", "eforsyning", "wattson", "verdo", "webtools"}
+VALID_BACKENDS = {"kmd", "eforsyning", "wattson", "verdo", "webtools", "forsyningonline"}
 VALID_STATUSES = {"confirmed", "pending_test"}
 VALID_TIERS = {"confirmed", "verified_portal"}
 KMD_CODE_RE = re.compile(r"^\d{7}$")
@@ -55,6 +55,12 @@ def test_utilities_catalog_ids_names_backends_and_statuses() -> None:
         assert (status == "confirmed") == (tier == "confirmed"), (
             f"{uid}: status={status!r} inconsistent with tier={tier!r}"
         )
+
+    by_id = {u["id"]: u for u in utilities}
+    guld = by_id["guldborgsund-forsyning"]
+    assert guld["backend"] == "forsyningonline"
+    assert guld["status"] == "pending_test"
+    assert {t["year"] for t in guld["tariffs"]} == {2026, 2027}
 
 
 def test_utilities_catalog_urls_coordinates_uuids_and_kmd_codes() -> None:

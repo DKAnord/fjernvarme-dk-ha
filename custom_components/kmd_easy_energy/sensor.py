@@ -23,7 +23,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import BACKEND_FORSYNINGONLINE, DOMAIN
 from .capabilities import (
     CAP_BENCHMARK,
     CAP_BILLING,
@@ -241,6 +241,9 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "webtools_hours",
             "verdo",
             "verdo_hours",
+            "forsyningonline",
+            "forsyningonline_hours",
+            "beta_probe",
             "cost_estimate",
             "monthly_dkk",
             "sync_message",
@@ -433,6 +436,28 @@ def effective_motivation_info(data: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _beta_probe_attrs(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return compact PII-free beta probe report for unconfirmed Forsyning Online entries."""
+    if data.get("backend") != BACKEND_FORSYNINGONLINE:
+        return {}
+    if data.get("utility_status") == "confirmed":
+        return {}
+    meta = data.get("forsyningonline") if isinstance(data.get("forsyningonline"), Mapping) else {}
+    probe = meta.get("probe_log") if isinstance(meta.get("probe_log"), Mapping) else {}
+    summary = str(probe.get("summary_text") or "")
+    if len(summary) > 2400:
+        summary = summary[:2388] + "\n...(afkortet)"
+    return {
+        "beta_probe": {
+            "issue_number": 155,
+            "probe_only": bool(meta.get("probe_only", probe.get("probe_only", False))),
+            "requests_last_sync": int(meta.get("requests_last_sync") or probe.get("requests_used") or 0),
+            "counts": dict(probe.get("counts") or {}),
+            "summary_text": summary,
+        }
+    }
+
+
 class KMDOverviewSensor(KMDBaseSensor):
     """Full dashboard sensor exposing annual/monthly/daily/hourly/weather/insights/billing."""
 
@@ -522,6 +547,7 @@ class KMDOverviewSensor(KMDBaseSensor):
             "benchmark": data.get("benchmark") or {},
             "available_units": data.get("available_units") or [],
             **_sync_attrs(self.coordinator),
+            **_beta_probe_attrs(data),
         }
 
 

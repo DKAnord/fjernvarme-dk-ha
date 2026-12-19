@@ -4447,10 +4447,46 @@
           "fixed_fee_dkk_per_m2_year": 15.375,
           "fixed_fee_dkk_per_year": 600.0,
           "source": "https://www.verdo.com/media/11882/takstblad-samlet-herning.pdf",
-          "source_note": "Takstblad Verdo Varme Herning ApS, gældende fra 2027-01-01 inkl. moms: Energi 0,4612 kr./kWh (0,3689 ekskl.), fjernvarmevand 3,1250 kr./m³ (2,5000 ekskl.), effektbidrag 15,375 kr./m²/år (12,30 ekskl.), abonnement 600,00 kr./år (480,00 ekskl.). Krav til minimumsafkøling: 25 °C."
+          "source_note": "Takstblad Verdo Varme Herning ApS, gældende fra 2027-01-01 inkl. moms: Energi 0,4612 kr./kWh (0,3689 ekskl.), fjernvarmevand 3,1250 kr./m³ (2,5000 ekskl.), effektbidrag 15,375 kr./m²/år (12,30 ekskl.), abonnement (alm. måler) 600,00 kr./år (480,00 ekskl.). Krav til minimumsafkøling: 25 °C."
+        }
+      ]
+    },
+    {
+      "id": "guldborgsund-forsyning",
+      "name": "Guldborgsund Forsyning",
+      "city": "Nykøbing F / Guldborgsund",
+      "portal_url": "https://forsyningonline.dk/guldborgsund/login",
+      "forsyningonline_prefix": "guldborgsund",
+      "status": "pending_test",
+      "tier": "verified_portal",
+      "auth_method": "Brugernavn/adgangskode eller MitID (Forsyning Online)",
+      "backend": "forsyningonline",
+      "latitude": 54.769,
+      "longitude": 11.874,
+      "notes": "Forsyning Online (issue #155 — afventer 1. live-test). Understøtter både brugernavn + adgangskode (automatisk daglig synkronisering) og MitID. Filtrerer automatisk drikkevand fra og henter kun fjernvarme (kWh og m³). Guldborgsund anbefaler >35 °C i årsafkøling og opkræver m³-gennemstrømningsbidrag.",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.562,
+          "price_dkk_per_m3": 2.34,
+          "fixed_fee_dkk_per_m2_year": 30.27,
+          "fixed_fee_dkk_per_year": 260.67,
+          "source": "https://www.guldborgsundforsyning.dk/thogoagr/2025/11/Alle-takster-2026-varme.pdf",
+          "source_note": "Takstblad Guldborgsund Varme 2026 inkl. moms: 0,5620 kr./kWh (0,4500 ekskl. moms), gennemstrømning 2,34 kr./m³ (1,87 ekskl. moms), arealbidrag 30,27 kr./m²/år jf. BBR (24,21 ekskl. moms), målerbidrag op til Q5 260,67 kr./år (208,53 ekskl. moms)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.572,
+          "price_dkk_per_m3": 2.38,
+          "fixed_fee_dkk_per_m2_year": 22.27,
+          "fixed_fee_dkk_per_year": 267.5,
+          "source": "https://www.guldborgsundforsyning.dk/thogoagr/2026/11/Takster-2027-varme-og-service.pdf",
+          "source_note": "Takstblad Guldborgsund Varme 2027 inkl. moms: 0,5720 kr./kWh (0,4580 ekskl. moms), gennemstrømning 2,38 kr./m³ (1,90 ekskl. moms), arealbidrag 22,27 kr./m²/år jf. BBR (17,82 ekskl. moms), målerbidrag op til Q5 267,50 kr./år (214,00 ekskl. moms)."
         }
       ]
     }
   ],
-  "last_updated": "2026-12-17"
+  "last_updated": "2026-12-19"
 }

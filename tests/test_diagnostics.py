@@ -234,6 +234,138 @@ def test_diagnostics_redacts_verdo_secrets_and_summarizes_non_pii() -> None:
         assert redacted_payload[k] == "**REDACTED**"
 
 
+def test_forsyningonline_diagnostics_redaction_and_probe_log() -> None:
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from homeassistant.helpers.redact import async_redact_data
+    from kmd_easy_energy.diagnostics import TO_REDACT, async_get_config_entry_diagnostics
+
+    probe_log = {
+        "version": 1,
+        "auth_method": "password",
+        "portal_prefix": "guldborgsund",
+        "locations_count": 1,
+        "probe_only": True,
+        "requests_used": 6,
+        "attempts": [{"attempt_stage": "1_menu", "outcome": "pages_fetched", "detail": "candidates=1"}],
+        "menu_labels": ["Varme Forbrug"],
+        "skipped_labels": ["Vand"],
+        "pages_seen": [
+            {
+                "page_label": "Varme",
+                "element_counts": {"chart": 1, "tabs": 1},
+                "tabs_labels": ["År", "Måned", "Døgn", "Time"],
+                "button_labels": [],
+                "form_fields": [],
+                "charts": [],
+                "tables": [],
+            }
+        ],
+        "counts": {
+            "annual_years": 0,
+            "monthly_months": 0,
+            "daily_rows": 0,
+            "hourly_points": 0,
+            "m3_days": 0,
+            "cooling_days": 0,
+            "temp_days": 0,
+        },
+        "summary_text": (
+            "Forsyning Online probe (#155) | leak=alice@example.invalid "
+            "uuid=12345678-1234-1234-1234-123456789abc phone=20304050 cpr=010290-1234"
+        ),
+    }
+
+    entry = SimpleNamespace(
+        entry_id="e_fo",
+        title="Guldborgsund Forsyning",
+        unique_id="fo:guldborgsund-forsyning:deadbeef",
+        domain="kmd_easy_energy",
+        version=1,
+        data={
+            "backend": "forsyningonline",
+            "utility_id": "guldborgsund-forsyning",
+            "forsyningonline_auth_method": "password",
+            "forsyningonline_username": "fo-user@example.invalid",
+            "forsyningonline_password": "super-secret-fo-password",
+            "forsyningonline_location_guid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "forsyningonline_relation_id": "REL-998877",
+        },
+        options={},
+    )
+    hass = SimpleNamespace(
+        data={
+            "kmd_easy_energy": {
+                "e_fo": SimpleNamespace(
+                    data={
+                        "backend": "forsyningonline",
+                        "forsyningonline": {
+                            "energy_unit": "kWh",
+                            "energy_source": "chart_daily",
+                            "daily_rows_last_fetch": 0,
+                            "monthly_points_last_fetch": 0,
+                            "annual_years_last_fetch": 0,
+                            "hourly_points_stored": 0,
+                            "requests_last_sync": 6,
+                            "detected": [],
+                            "probe_only": True,
+                            "probe_log": probe_log,
+                        },
+                        "locationGuid": "11111111-2222-3333-4444-555555555555",
+                        "relationId": "REL-123456",
+                        "customerLocationId": "CUST-LOC-123",
+                        "userDescription": "Test Person",
+                        "userDescription2": "Hemmelig Vej 9",
+                    }
+                )
+            }
+        }
+    )
+    diag = asyncio.run(async_get_config_entry_diagnostics(hass, entry))
+    dumped = json.dumps(diag, default=str)
+    for secret in (
+        "fo-user@example.invalid",
+        "super-secret-fo-password",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "REL-998877",
+        "11111111-2222-3333-4444-555555555555",
+        "REL-123456",
+        "CUST-LOC-123",
+        "Test Person",
+        "Hemmelig Vej 9",
+        "alice@example.invalid",
+        "12345678-1234-1234-1234-123456789abc",
+        "20304050",
+        "010290-1234",
+    ):
+        assert secret not in dumped, f"leaked {secret!r}"
+
+    pl = diag["coordinator"]["forsyningonline"]["probe_log"]
+    assert pl["attempts"] == probe_log["attempts"]
+    assert pl["menu_labels"] == ["Varme Forbrug"]
+    assert pl["skipped_labels"] == ["Vand"]
+    assert pl["pages_seen"] == probe_log["pages_seen"]
+    assert pl["counts"] == probe_log["counts"]
+    assert "Forsyning Online probe (#155)" in pl["summary_text"]
+
+    red = async_redact_data(
+        {
+            "forsyningonline_username": "u",
+            "forsyningonline_password": "p",
+            "forsyningonline_location_guid": "g",
+            "forsyningonline_relation_id": "r",
+            "locationGuid": "lg",
+            "relationId": "ri",
+            "customerLocationId": "cli",
+            "userDescription": "ud1",
+            "userDescription2": "ud2",
+        },
+        TO_REDACT,
+    )
+    assert all(v == "**REDACTED**" for v in red.values())
+
+
 @pytest.mark.asyncio
 async def test_diagnostics_tightened_redaction_and_runtime_data() -> None:
     import json

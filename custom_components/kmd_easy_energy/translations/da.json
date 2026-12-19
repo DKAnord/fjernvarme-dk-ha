@@ -196,6 +196,58 @@
           "verdo_username": "Den e-mailadresse, du bruger til at logge ind på Verdo Selvbetjening.",
           "verdo_password": "Lad feltet stå tomt for at beholde den gemte adgangskode."
         }
+      },
+      "forsyningonline_auth_method": {
+        "title": "Forsyning Online — Login-metode ({utility_name})",
+        "description": "Status: {status_badge}\nPortal: {portal_url}\n{notes}\n\nVælg hvordan du vil logge ind på Forsyning Online (beta #155):\n- **Brugernavn + adgangskode:** Automatisk daglig synkronisering i baggrunden (gemmes kun lokalt i Home Assistant og fjernes i diagnostik).\n- **MitID:** QR-kode eller 4-cifret engangskode direkte i Home Assistant (ingen adgangskode gemmes; manuel synkronisering).\n\nEfter første synkronisering bedes du kopiere den rensede test-log fra banneret på kortet og dele den i issue #155.",
+        "data": {
+          "forsyningonline_auth_method": "Login-metode"
+        }
+      },
+      "forsyningonline_mitid": {
+        "title": "Forsyning Online — MitID ({utility_name})",
+        "description": "Status: {status_badge}\nLogin-portal: {portal_url}\n\nIndtast dit MitID Bruger-ID (eller udfyld det på dashboard-kortet). Tilføj derefter kortet \"Dansk Fjernvarme: Dashboard\" og tryk 🚀 Gem & Start MitID-synkronisering. Kopiér derefter den rensede test-log fra kortet og del den i issue #155.",
+        "data": {
+          "mitid_username": "MitID Bruger-ID (gemmes kun lokalt i HA)",
+          "notify_service": "Mobil push-service (valgfri, f.eks. mobile_app_min_telefon)",
+          "location_name": "By / Lokationsnavn"
+        }
+      },
+      "forsyningonline_password": {
+        "title": "Forsyning Online — Brugernavn & Adgangskode ({utility_name})",
+        "description": "Status: {status_badge}\nPortal: {portal_url}\n\nLog ind med det brugernavn/e-mail og den adgangskode, du bruger på Forsyning Online. Der bruges ikke MitID, og integrationen synkroniserer automatisk hver dag. Oplysningerne gemmes kun i Home Assistant, logges aldrig og fjernes i diagnostik. Hvis ingen varmerækker matcher automatisk endnu, færdiggøres opsætningen stadig i test-tilstand med en anonymiseret test-log til issue #155.",
+        "data": {
+          "forsyningonline_username": "Brugernavn / E-mail",
+          "forsyningonline_password": "Adgangskode",
+          "location_name": "By / Lokationsnavn"
+        },
+        "data_description": {
+          "forsyningonline_username": "Det brugernavn eller den e-mailadresse, du bruger til at logge ind på Forsyning Online.",
+          "forsyningonline_password": "Din adgangskode til Forsyning Online (gemmes kun i Home Assistant)."
+        }
+      },
+      "forsyningonline_location": {
+        "title": "Vælg forbrugssted",
+        "description": "Din Forsyning Online-konto har flere forbrugssteder. Vælg det, denne opsætning skal vise.",
+        "data": {
+          "forsyningonline_location_guid": "Forbrugssted"
+        }
+      },
+      "reconfigure_forsyningonline": {
+        "title": "Opdater Forsyning Online ({utility_name})",
+        "description": "Portal: {portal_url}\nSkift mellem Brugernavn + adgangskode og MitID, eller opdater dine loginoplysninger. Lad adgangskodefeltet stå tomt for at beholde den gemte.",
+        "data": {
+          "forsyningonline_auth_method": "Login-metode",
+          "forsyningonline_username": "Brugernavn / E-mail (hvis brugernavn + adgangskode vælges)",
+          "forsyningonline_password": "Adgangskode (tom = behold)",
+          "mitid_username": "MitID Bruger-ID (hvis MitID vælges)",
+          "notify_service": "Mobil push-service (valgfri, til MitID)",
+          "location_name": "By / Lokationsnavn"
+        },
+        "data_description": {
+          "forsyningonline_username": "Det brugernavn eller den e-mailadresse, du bruger til at logge ind på Forsyning Online.",
+          "forsyningonline_password": "Lad feltet stå tomt for at beholde den gemte adgangskode."
+        }
       }
     },
     "abort": {
@@ -227,6 +279,9 @@
       "verdo_invalid_auth": "Verdo Selvbetjening afviste e-mail eller adgangskode.",
       "verdo_cannot_connect": "Kunne ikke forbinde til Verdo Selvbetjening (tjek netværk og prøv igen).",
       "verdo_no_heat_contract": "Fandt ingen fjernvarmekontrakt (Varme) på denne Verdo-konto.",
+      "fo_missing": "Udfyld både brugernavn/e-mail og adgangskode.",
+      "fo_invalid_auth": "Forsyning Online afviste brugernavn eller adgangskode.",
+      "fo_cannot_connect": "Kunne ikke forbinde til Forsyning Online (tjek netværk og prøv igen).",
       "invalid_portal_url": "Indtast en gyldig offentlig HTTPS-portaladresse (f.eks. minvarme.kredslob.dk)."
     }
   },

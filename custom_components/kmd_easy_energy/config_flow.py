@@ -55,6 +55,13 @@ from .api.webtools_client import (
     async_get_webtools_ssl_context,
     normalize_webtools_url,
 )
+from .api.forsyningonline_client import (
+    ForsyningOnlineError,
+    ForsyningOnlineLoginError,
+    extract_forsyningonline_prefix,
+    normalize_forsyningonline_url,
+    validate_forsyningonline_password,
+)
 from .api.verdo_client import (
     VerdoClient,
     VerdoError,
@@ -66,6 +73,7 @@ from .const import (
     AUTO_SYNC_BACKENDS,
     AUTO_SYNC_INTERVAL_HOURS,
     BACKEND_EFORSYNING,
+    BACKEND_FORSYNINGONLINE,
     BACKEND_KMD,
     BACKEND_VERDO,
     BACKEND_WATTSON,
@@ -82,6 +90,12 @@ from .const import (
     CONF_EF_PASSWORD,
     CONF_EF_SUPPLIER_ID,
     CONF_EF_USERNAME,
+    CONF_FO_AUTH_METHOD,
+    CONF_FO_LOCATION_GUID,
+    CONF_FO_PASSWORD,
+    CONF_FO_PREFIX,
+    CONF_FO_RELATION_ID,
+    CONF_FO_USERNAME,
     CONF_CUSTOMER_ID,
     CONF_KMD_SUPPLY,
     CONF_MEASUREMENT_POINT_ID,
@@ -133,6 +147,9 @@ from .const import (
     DEFAULT_SYNC_REMINDER_BY_BACKEND,
     DEFAULT_WT_ITEM_CATEGORY,
     DOMAIN,
+    FO_AUTH_MITID,
+    FO_AUTH_PASSWORD,
+    FORSYNINGONLINE_DEFAULT_PORTAL_URL,
     VERDO_AUTH_MITID,
     VERDO_AUTH_PASSWORD,
     VERDO_DEFAULT_PORTAL_URL,
@@ -361,6 +378,42 @@ def _verdo_contract_label(idx: int, contract: dict[str, Any]) -> str:
     return f"🔥 Varme {idx}"
 
 
+def forsyningonline_unique_id(utility_id: str, username: str) -> str:
+    """One entry per Forsyning Online utility + username login (email never stored in unique_id)."""
+    uid = str(utility_id or "forsyningonline").strip().lower()
+    norm_user = str(username or "").strip().lower()
+    digest = hashlib.sha256(f"{uid}|{norm_user}".encode()).hexdigest()[:12]
+    return f"fo:{uid}:{digest}"
+
+
+async def async_validate_forsyningonline_password(
+    hass: Any,
+    portal_url: str,
+    username: str,
+    password: str,
+    *,
+    prefix: str | None = None,
+) -> list[dict[str, Any]]:
+    """Validate username+password once on Forsyning Online and return locations."""
+    return await hass.async_add_executor_job(
+        lambda: validate_forsyningonline_password(
+            portal_url, username, password, prefix=prefix
+        )
+    )
+
+
+def _fo_location_label(idx: int, loc: dict[str, Any]) -> str:
+    uname = str(loc.get("utilityName") or "").strip()
+    desc = str(loc.get("description") or "").strip()
+    if uname and desc:
+        return f"🔥 {uname} — {desc}"
+    if desc:
+        return f"🔥 Forbrugssted {idx} ({desc})"
+    if uname:
+        return f"🔥 {uname} #{idx}"
+    return f"🔥 Forbrugssted {idx}"
+
+
 def _has_duplicate_installation_nr(installs: list[dict[str, Any]]) -> bool:
     return len(installs) > 1 and len({str(i.get("InstallationNr")) for i in installs}) < len(installs)
 
@@ -419,6 +472,10 @@ def _format_utility_label(u: dict[str, Any]) -> str:
         if u.get("status") == "confirmed":
             return f"✅ {u['name']}{city} — Verdo Selvbetjening (bekræftet live)"
         return f"🧪 {u['name']}{city} — Verdo Selvbetjening (MitID eller e-mail/kode)"
+    if utility_backend(u) == BACKEND_FORSYNINGONLINE:
+        if u.get("status") == "confirmed":
+            return f"✅ {u['name']}{city} — Forsyning Online (bekræftet live)"
+        return f"🧪 {u['name']}{city} — Forsyning Online (beta #155, test-log)"
     if u.get("status") == "confirmed":
         return f"✅ {u['name']}{city} — Bekræftet / Confirmed"
     if tier == "candidate":
@@ -560,6 +617,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._wt_meters: list[dict[str, Any]] = []
         self._verdo_pending: dict[str, Any] = {}
         self._verdo_contracts: list[dict[str, Any]] = []
+        self._fo_pending: dict[str, Any] = {}
+        self._fo_locations: list[dict[str, Any]] = []
 
     async def _async_set_entry_unique_id(
         self, utility_id: str | None, portal_url: str | None
@@ -621,6 +680,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_webtools()
             if utility_backend(self._selected_utility) == BACKEND_VERDO:
                 return await self.async_step_verdo_auth_method()
+            if utility_backend(self._selected_utility) == BACKEND_FORSYNINGONLINE:
+                return await self.async_step_forsyningonline_auth_method()
             return await self.async_step_auth()
 
         options: list[SelectOptionDict] = [
@@ -1275,6 +1336,8 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_reconfigure_webtools(user_input)
         if entry.data.get(CONF_BACKEND) == BACKEND_VERDO:
             return await self.async_step_reconfigure_verdo(user_input)
+        if entry.data.get(CONF_BACKEND) == BACKEND_FORSYNINGONLINE:
+            return await self.async_step_reconfigure_forsyningonline(user_input)
 
         if user_input is not None:
             try:
@@ -1989,6 +2052,378 @@ class KMDEasyEnergyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
+    # ------------------------------------------------------------------
+    # Forsyning Online (365Portal, e.g. Guldborgsund Forsyning — #155)
+    # ------------------------------------------------------------------
+    async def async_step_forsyningonline_auth_method(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Step 2 for Forsyning Online: pick Username+Password or MitID."""
+        u = self._selected_utility
+        if user_input is not None:
+            method = str(user_input.get(CONF_FO_AUTH_METHOD) or FO_AUTH_PASSWORD).strip().lower()
+            if method == FO_AUTH_MITID:
+                return await self.async_step_forsyningonline_mitid()
+            return await self.async_step_forsyningonline_password()
+
+        options = [
+            SelectOptionDict(
+                value=FO_AUTH_PASSWORD,
+                label="Brugernavn + adgangskode (automatisk daglig synkronisering)",
+            ),
+            SelectOptionDict(
+                value=FO_AUTH_MITID,
+                label="MitID (QR / engangskode direkte i Home Assistant)",
+            ),
+        ]
+        return self.async_show_form(
+            step_id="forsyningonline_auth_method",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_FO_AUTH_METHOD, default=FO_AUTH_PASSWORD): SelectSelector(
+                        SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST)
+                    )
+                }
+            ),
+            description_placeholders={
+                "utility_name": str(u.get("name") or "Guldborgsund Forsyning"),
+                "portal_url": str(u.get("portal_url") or FORSYNINGONLINE_DEFAULT_PORTAL_URL),
+                "status_badge": _status_badge(u.get("status")),
+                "notes": str(u.get("notes") or ""),
+            },
+        )
+
+    async def async_step_forsyningonline_mitid(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Forsyning Online setup with MitID (no password stored)."""
+        u = self._selected_utility
+        portal_url = normalize_forsyningonline_url(
+            str(u.get("portal_url") or FORSYNINGONLINE_DEFAULT_PORTAL_URL)
+        )
+        prefix = extract_forsyningonline_prefix(portal_url, u.get("forsyningonline_prefix"))
+        if user_input is not None:
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
+            mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+            notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
+
+            entry_data: dict[str, Any] = {
+                CONF_BACKEND: BACKEND_FORSYNINGONLINE,
+                CONF_FO_AUTH_METHOD: FO_AUTH_MITID,
+                CONF_FO_PREFIX: prefix,
+                CONF_UTILITY: u.get("name") or "Guldborgsund Forsyning",
+                CONF_UTILITY_ID: u.get("id", "guldborgsund-forsyning"),
+                CONF_UTILITY_STATUS: u.get("status", "pending_test"),
+                CONF_PORTAL_URL: portal_url,
+                CONF_LOCATION_NAME: location_name,
+            }
+            if mitid_username:
+                entry_data[CONF_MITID_USERNAME] = mitid_username
+            if notify_service:
+                entry_data[CONF_NOTIFY_SERVICE] = notify_service
+            if u.get("latitude") is not None:
+                entry_data[CONF_UTILITY_LATITUDE] = u["latitude"]
+                entry_data[CONF_UTILITY_LONGITUDE] = u["longitude"]
+
+            await self._async_set_entry_unique_id(
+                entry_data[CONF_UTILITY_ID], entry_data[CONF_PORTAL_URL]
+            )
+            return self.async_create_entry(
+                title=entry_data[CONF_UTILITY],
+                data=entry_data,
+            )
+
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_MITID_USERNAME, default=""): str,
+                vol.Optional(CONF_NOTIFY_SERVICE, default=""): _notify_service_selector(self.hass),
+                vol.Optional(CONF_LOCATION_NAME, default=u.get("city", "")): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="forsyningonline_mitid",
+            data_schema=schema,
+            description_placeholders={
+                "utility_name": str(u.get("name") or "Guldborgsund Forsyning"),
+                "portal_url": portal_url,
+                "status_badge": _status_badge(u.get("status")),
+            },
+        )
+
+    async def async_step_forsyningonline_password(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Forsyning Online setup with username + password (supports auto-sync)."""
+        errors: dict[str, str] = {}
+        u = self._selected_utility
+        portal_url = normalize_forsyningonline_url(
+            str(u.get("portal_url") or FORSYNINGONLINE_DEFAULT_PORTAL_URL)
+        )
+        prefix = extract_forsyningonline_prefix(portal_url, u.get("forsyningonline_prefix"))
+        if user_input is not None:
+            username = _clean_input(user_input.get(CONF_FO_USERNAME))
+            password = str(user_input.get(CONF_FO_PASSWORD) or "")
+            location_name = _clean_input(user_input.get(CONF_LOCATION_NAME) or u.get("city"))
+            if not username or not password:
+                errors["base"] = "fo_missing"
+            else:
+                await self.async_set_unique_id(
+                    forsyningonline_unique_id(str(u.get("id") or "forsyningonline"), username)
+                )
+                self._abort_if_unique_id_configured()
+                try:
+                    locations = await async_validate_forsyningonline_password(
+                        self.hass, portal_url, username, password, prefix=prefix
+                    )
+                except ForsyningOnlineLoginError:
+                    errors["base"] = "fo_invalid_auth"
+                except ForsyningOnlineError:
+                    errors["base"] = "fo_cannot_connect"
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Unexpected Forsyning Online error during setup")
+                    errors["base"] = "unknown"
+                else:
+                    self._fo_pending = {
+                        CONF_BACKEND: BACKEND_FORSYNINGONLINE,
+                        CONF_FO_AUTH_METHOD: FO_AUTH_PASSWORD,
+                        CONF_FO_PREFIX: prefix,
+                        CONF_UTILITY: u.get("name") or "Guldborgsund Forsyning",
+                        CONF_UTILITY_ID: u.get("id", "guldborgsund-forsyning"),
+                        CONF_UTILITY_STATUS: u.get("status", "pending_test"),
+                        CONF_PORTAL_URL: portal_url,
+                        CONF_LOCATION_NAME: location_name,
+                        CONF_FO_USERNAME: username,
+                        CONF_FO_PASSWORD: password,
+                    }
+                    if u.get("latitude") is not None:
+                        self._fo_pending[CONF_UTILITY_LATITUDE] = u["latitude"]
+                        self._fo_pending[CONF_UTILITY_LONGITUDE] = u["longitude"]
+                    self._fo_locations = locations
+                    if len(locations) > 1:
+                        return await self.async_step_forsyningonline_location()
+                    if locations:
+                        self._fo_pending[CONF_FO_LOCATION_GUID] = locations[0]["locationGuid"]
+                        self._fo_pending[CONF_FO_RELATION_ID] = locations[0].get("relationId") or ""
+                    # 0 locations proceeds gracefully into Probe-Mode!
+                    return self._create_forsyningonline_password_entry()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_FO_USERNAME, default=""): str,
+                vol.Required(CONF_FO_PASSWORD): _PASSWORD_SELECTOR,
+                vol.Optional(CONF_LOCATION_NAME, default=u.get("city", "")): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="forsyningonline_password",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "utility_name": str(u.get("name") or "Guldborgsund Forsyning"),
+                "portal_url": portal_url,
+                "status_badge": _status_badge(u.get("status")),
+            },
+        )
+
+    async def async_step_forsyningonline_location(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the supply location when the Forsyning Online account has more than one."""
+        if user_input is not None:
+            chosen_guid = str(user_input[CONF_FO_LOCATION_GUID])
+            chosen = next(
+                (loc for loc in self._fo_locations if loc["locationGuid"] == chosen_guid),
+                None,
+            )
+            self._fo_pending[CONF_FO_LOCATION_GUID] = chosen_guid
+            if chosen:
+                self._fo_pending[CONF_FO_RELATION_ID] = chosen.get("relationId") or ""
+            return self._create_forsyningonline_password_entry()
+
+        options = [
+            SelectOptionDict(value=str(loc["locationGuid"]), label=_fo_location_label(i, loc))
+            for i, loc in enumerate(self._fo_locations, 1)
+        ]
+        return self.async_show_form(
+            step_id="forsyningonline_location",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_FO_LOCATION_GUID, default=options[0]["value"]
+                    ): SelectSelector(
+                        SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN)
+                    )
+                }
+            ),
+        )
+
+    def _create_forsyningonline_password_entry(self) -> ConfigFlowResult:
+        data = dict(self._fo_pending)
+        self._fo_pending = {}
+        self._fo_locations = []
+        return self.async_create_entry(
+            title=str(data.get(CONF_UTILITY) or "Guldborgsund Forsyning"),
+            data=data,
+            options={
+                CONF_AUTO_SYNC: DEFAULT_AUTO_SYNC,
+                CONF_AUTO_SYNC_HOUR: DEFAULT_AUTO_SYNC_HOUR,
+                CONF_SYNC_REMINDER: False,
+            },
+        )
+
+    async def async_step_reconfigure_forsyningonline(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Update Forsyning Online auth method (Password vs MitID) and credentials."""
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+        data = dict(entry.data)
+        portal_url = normalize_forsyningonline_url(
+            str(data.get(CONF_PORTAL_URL) or FORSYNINGONLINE_DEFAULT_PORTAL_URL)
+        )
+        prefix = extract_forsyningonline_prefix(portal_url, data.get(CONF_FO_PREFIX))
+        cur_method = str(data.get(CONF_FO_AUTH_METHOD) or FO_AUTH_PASSWORD).strip().lower()
+
+        if user_input is not None:
+            method = str(user_input.get(CONF_FO_AUTH_METHOD) or cur_method).strip().lower()
+            location_name = _clean_input(
+                user_input.get(CONF_LOCATION_NAME) or data.get(CONF_LOCATION_NAME)
+            )
+            if method == FO_AUTH_PASSWORD:
+                username = _clean_input(user_input.get(CONF_FO_USERNAME))
+                password = str(user_input.get(CONF_FO_PASSWORD) or "") or str(
+                    data.get(CONF_FO_PASSWORD) or ""
+                )
+                if not username or not password:
+                    errors["base"] = "fo_missing"
+                else:
+                    new_uid = forsyningonline_unique_id(
+                        str(data.get(CONF_UTILITY_ID) or "forsyningonline"), username
+                    )
+                    collision, uid_update = self._reconfigure_unique_id_update(entry, new_uid)
+                    if collision:
+                        return self.async_abort(reason="already_configured")
+                    try:
+                        locations = await async_validate_forsyningonline_password(
+                            self.hass, portal_url, username, password, prefix=prefix
+                        )
+                    except ForsyningOnlineLoginError:
+                        errors["base"] = "fo_invalid_auth"
+                    except ForsyningOnlineError:
+                        errors["base"] = "fo_cannot_connect"
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.exception("Unexpected Forsyning Online error during reconfigure")
+                        errors["base"] = "unknown"
+                    else:
+                        updates: dict[str, Any] = {
+                            CONF_FO_AUTH_METHOD: FO_AUTH_PASSWORD,
+                            CONF_FO_PREFIX: prefix,
+                            CONF_FO_USERNAME: username,
+                            CONF_FO_PASSWORD: password,
+                            CONF_LOCATION_NAME: location_name,
+                        }
+                        if locations and not data.get(CONF_FO_LOCATION_GUID):
+                            updates[CONF_FO_LOCATION_GUID] = locations[0]["locationGuid"]
+                            updates[CONF_FO_RELATION_ID] = locations[0].get("relationId") or ""
+                        new_opts = _options_without_shadowed(
+                            entry,
+                            (
+                                CONF_PORTAL_URL,
+                                CONF_LOCATION_NAME,
+                                CONF_MITID_USERNAME,
+                                CONF_NOTIFY_SERVICE,
+                            ),
+                        )
+                        if cur_method != FO_AUTH_PASSWORD:
+                            new_opts = dict(new_opts if new_opts is not None else entry.options)
+                            new_opts.setdefault(CONF_AUTO_SYNC, DEFAULT_AUTO_SYNC)
+                            new_opts.setdefault(CONF_AUTO_SYNC_HOUR, DEFAULT_AUTO_SYNC_HOUR)
+                            new_opts[CONF_SYNC_REMINDER] = False
+                        kwargs: dict[str, Any] = {"data_updates": updates}
+                        if new_opts is not None:
+                            kwargs["options"] = new_opts
+                        if uid_update is not None:
+                            kwargs["unique_id"] = uid_update
+                        return self.async_update_reload_and_abort(entry, **kwargs)
+            else:
+                new_uid = unique_id_for(
+                    str(data.get(CONF_UTILITY_ID) or "guldborgsund-forsyning"), portal_url
+                )
+                collision, uid_update = self._reconfigure_unique_id_update(entry, new_uid)
+                if collision:
+                    return self.async_abort(reason="already_configured")
+                mitid_username = _clean_input(user_input.get(CONF_MITID_USERNAME))
+                notify_service = _clean_input(user_input.get(CONF_NOTIFY_SERVICE))
+                updates = {
+                    CONF_FO_AUTH_METHOD: FO_AUTH_MITID,
+                    CONF_FO_PREFIX: prefix,
+                    CONF_MITID_USERNAME: mitid_username,
+                    CONF_NOTIFY_SERVICE: notify_service,
+                    CONF_LOCATION_NAME: location_name,
+                    CONF_FO_PASSWORD: "",
+                }
+                new_opts = _options_without_shadowed(
+                    entry,
+                    (
+                        CONF_PORTAL_URL,
+                        CONF_LOCATION_NAME,
+                        CONF_MITID_USERNAME,
+                        CONF_NOTIFY_SERVICE,
+                    ),
+                )
+                if cur_method != FO_AUTH_MITID:
+                    new_opts = dict(new_opts if new_opts is not None else entry.options)
+                    new_opts[CONF_SYNC_REMINDER] = True
+                kwargs = {"data_updates": updates}
+                if new_opts is not None:
+                    kwargs["options"] = new_opts
+                if uid_update is not None:
+                    kwargs["unique_id"] = uid_update
+                return self.async_update_reload_and_abort(entry, **kwargs)
+
+        method_options = [
+            SelectOptionDict(
+                value=FO_AUTH_PASSWORD,
+                label="Brugernavn + adgangskode (automatisk daglig synkronisering)",
+            ),
+            SelectOptionDict(
+                value=FO_AUTH_MITID,
+                label="MitID (QR / engangskode direkte i Home Assistant)",
+            ),
+        ]
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_FO_AUTH_METHOD, default=cur_method): SelectSelector(
+                    SelectSelectorConfig(options=method_options, mode=SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Optional(
+                    CONF_FO_USERNAME, default=str(data.get(CONF_FO_USERNAME) or "")
+                ): str,
+                vol.Optional(CONF_FO_PASSWORD, default=""): _PASSWORD_SELECTOR,
+                vol.Optional(
+                    CONF_MITID_USERNAME, default=str(data.get(CONF_MITID_USERNAME) or "")
+                ): str,
+                vol.Optional(
+                    CONF_NOTIFY_SERVICE,
+                    default=str(data.get(CONF_NOTIFY_SERVICE, "")).replace("notify.", "").strip(),
+                ): _notify_service_selector(
+                    self.hass, str(data.get(CONF_NOTIFY_SERVICE, ""))
+                ),
+                vol.Optional(
+                    CONF_LOCATION_NAME, default=str(data.get(CONF_LOCATION_NAME) or "")
+                ): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="reconfigure_forsyningonline",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "utility_name": str(data.get(CONF_UTILITY) or entry.title),
+                "portal_url": portal_url,
+            },
+        )
+
 
 class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
     """Handle options for KMD Easy Energy."""
@@ -2041,12 +2476,19 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
             and str(opts.get(CONF_VERDO_AUTH_METHOD, VERDO_AUTH_MITID)).strip().lower()
             == VERDO_AUTH_PASSWORD
         )
-        uses_mitid = (backend == BACKEND_KMD) or (
-            backend == BACKEND_VERDO and not verdo_password_mode
+        fo_password_mode = (
+            backend == BACKEND_FORSYNINGONLINE
+            and str(opts.get(CONF_FO_AUTH_METHOD, FO_AUTH_PASSWORD)).strip().lower()
+            == FO_AUTH_PASSWORD
+        )
+        uses_mitid = (
+            (backend == BACKEND_KMD)
+            or (backend == BACKEND_VERDO and not verdo_password_mode)
+            or (backend == BACKEND_FORSYNINGONLINE and not fo_password_mode)
         )
         reminder_default = (
             False
-            if verdo_password_mode
+            if (verdo_password_mode or fo_password_mode)
             else DEFAULT_SYNC_REMINDER_BY_BACKEND.get(backend, DEFAULT_SYNC_REMINDER)
         )
         fields: dict[Any, Any] = {
@@ -2143,7 +2585,7 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
                 ): bool,
             }
         )
-        if backend in AUTO_SYNC_BACKENDS or verdo_password_mode:
+        if backend in AUTO_SYNC_BACKENDS or verdo_password_mode or fo_password_mode:
             default_iv = DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND.get(
                 backend, DEFAULT_AUTO_SYNC_INTERVAL_HOURS
             )

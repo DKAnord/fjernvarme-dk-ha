@@ -1515,4 +1515,67 @@ assert.ok(!minimalNo124Html.includes('data-kpi="cooling"'), "no cooling KPI with
   assert.strictEqual(portalCard.shadowRoot.getElementById("efAreaM2Input").value, "", "portal BBR area leaves manual input value empty");
 }
 
+// 16) Forsyning Online (#155): non-dismissible beta feedback bar in Probe-Mode & Data Mode, hidden once Confirmed.
+{
+  const foBase = {
+    backend: "forsyningonline",
+    data_source: "Forsyning Online",
+    utility: "Guldborgsund Forsyning",
+    utility_id: "guldborgsund-forsyning",
+    portal_url: "https://forsyningonline.dk/guldborgsund/login",
+    auto_sync: true,
+    auto_sync_hour: 6,
+  };
+  // (a) Probe-Mode (no data yet, probe_only=true)
+  const foProbe = render(Object.assign({}, foBase, {
+    utility_status: "pending_test",
+    initial_setup_complete: false,
+    annual: {}, monthly: {}, daily: {}, hourly: {},
+    capabilities: ["auto_sync"],
+    beta_probe: {
+      issue_number: 155,
+      probe_only: true,
+      requests_last_sync: 4,
+      counts: { annual_years: 0, monthly_months: 0, daily_rows: 0, hourly_points: 0 },
+      summary_text: "Forsyning Online probe (#155) | mode=probe_only",
+    },
+  }), []);
+  const probeHtml = foProbe.shadowRoot.innerHTML;
+  assert.ok(probeHtml.includes('data-section="beta-feedback-required"'), "probe mode renders required beta banner");
+  assert.ok(probeHtml.includes('id="betaCopyLogBtn"') && probeHtml.includes('id="betaOpenIssueBtn"'), "probe mode renders copy & open #155 buttons");
+  assert.ok(probeHtml.includes("Forsyning Online probe (#155) | mode=probe_only"), "probe mode renders sanitized summary preview");
+  assert.ok(!probeHtml.includes("dismissBeta"), "beta banner has no dismiss button");
+
+  // (b) Data Mode (unconfirmed, hasData=true) -> keeps required banner, omits duplicate .fb-bar
+  const foData = render(Object.assign({}, foBase, {
+    utility_status: "pending_test",
+    initial_setup_complete: true,
+    annual: { "2026": 4500 },
+    monthly: { "2026": { Jan: 600 } },
+    daily: { days: { "1": 15 }, month: "Dec 2026", total: 15, gennemsnit: 15 },
+    capabilities: ["auto_sync", "daily", "monthly"],
+    beta_probe: {
+      issue_number: 155,
+      probe_only: false,
+      requests_last_sync: 7,
+      counts: { annual_years: 1, monthly_months: 1, daily_rows: 1, hourly_points: 0 },
+      summary_text: "Forsyning Online probe (#155) | mode=data_extracted",
+    },
+  }), []);
+  const dataHtml = foData.shadowRoot.innerHTML;
+  assert.ok(dataHtml.includes('data-section="beta-feedback-required"'), "data mode keeps required beta banner");
+  assert.ok(!dataHtml.includes('class="fb-bar"'), "duplicate soft fb-bar suppressed when required banner is visible");
+
+  // (c) Confirmed Mode -> hides required banner
+  const foConfirmed = render(Object.assign({}, foBase, {
+    utility_status: "confirmed",
+    initial_setup_complete: true,
+    annual: { "2026": 4500 },
+    monthly: { "2026": { Jan: 600 } },
+    daily: { days: { "1": 15 }, month: "Dec 2026", total: 15, gennemsnit: 15 },
+    capabilities: ["auto_sync", "daily", "monthly"],
+  }), []);
+  assert.ok(!foConfirmed.shadowRoot.innerHTML.includes('data-section="beta-feedback-required"'), "confirmed mode hides required beta banner");
+}
+
 console.log("card_capabilities.test.js: OK");

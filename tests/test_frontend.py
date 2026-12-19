@@ -163,6 +163,8 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "solrod-fjernvarme", name: "Solrød Fjernvarme", city: "Solrød Strand", url: "https://eforsyning.dk/sfv-amba/", status: "confirmed", backend: "eforsyning"' in js
     assert 'id: "verdo-randers"' in js and 'backend: "verdo"' in js
     assert 'id: "verdo-herning", name: "Verdo Varme (Herning)", city: "Herning", url: "https://selvbetjening.verdo.dk/", status: "confirmed", backend: "verdo"' in js
+    assert 'id: "guldborgsund-forsyning", name: "Guldborgsund Forsyning", city: "Nykøbing F / Guldborgsund", url: "https://forsyningonline.dk/guldborgsund/login", status: "pending_test", backend: "forsyningonline"' in js
+    assert 'data-section="beta-feedback-required"' in js
     assert 'id: "fjernvarme-fyn"' in js
     assert 'id: "hillerod-forsyning"' in js
     assert 'id: "hillerod-forsyning", name: "Hillerød Forsyning", city: "Hillerød", url: "https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme", status: "confirmed", backend: "wattson"' in js

@@ -82,11 +82,14 @@ _CONSUMPTION_CACHE_KEYS = (
     "webtools_hours",
     "verdo",
     "verdo_hours",
+    "forsyningonline",
+    "forsyningonline_hours",
 )
 
 _EXTRA_SENSITIVE_KEYS = frozenset(
     {
         "eforsyning_password",
+        "forsyningonline_password",
         "mitid_qr_frames",
     }
 )

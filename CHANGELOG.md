@@ -2,7 +2,7 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.9.1] - 2026-12-20
 
 ### Tilføjet — Forsyning Online / Guldborgsund Forsyning beta-backend (#155)
 - **Ny ren Python-backend (`forsyningonline`, `365Portal`):** Tilføjet `api/forsyningonline_client.py` og `forsyningonline_mapping.py` med understøttelse af både **brugernavn + adgangskode** (JWT + refresh, automatisk daglig synkronisering) og **MitID via Nets eID Broker** (`ForsyningOnlineMitIDAuthenticator`), samt officielt katalog-opslag for **Guldborgsund Forsyning** (`guldborgsund-forsyning`, `pending_test`) med verificerede 2026- og 2027-takster fra officielle PDF-takstblade.
@@ -14,6 +14,7 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 - **Sikker navigation, tilgængelighed & editorer:** `dfNavigate()` og alle genvejslinks tillader nu kun relative same-origin-stier (`/^\/(?!\/).../`); modal-`Escape` og fokusretur virker nu på tværs af begge kort; begge kort-editorer opdaterer felter in-place ved `setConfig()` (bevarer fokus og åben `<details>`-sektion), og `KmdEasyEnergyCardEditor` fjerner tomme strengnøgler.
 - **Tema-kontrast, layout, `unavailable`-status & lokalisering:** Ensartede `:host` / `:host([dark])`-fallbacks for `--_card-bg`, `--_fg` og `--_fg-muted` samt WCAG AA-skærpede lys-tilstands-farver (`.badge.ok`, `.pill-ok`, `.pill-warn`, `.fresh-pill.today`, `.bn-ico.ok`, `.pbar-top`); tydelig advarselsstatus ved `unavailable`/`unknown`-sensorer i stedet for grøn "Synkroniseret i dag"; klippet `fit_line`-tendenslinje i temperaturkorrelationsgrafen, `flex-wrap` på `.chart-head`, `44px` trykflader på knapper/editorfelter samt HiDPI-polerede inline-links og nav-chips (`36px`/`32px`); korrekt engelsk talformatering i `language: "en"`, capability-gating på temperaturkorrelation og streng `_resolveEntity`-opslag.
 - **Regressions-tests:** Tilføjet `tests/js/card_qa_regressions.test.js` og opdateret den engelske forventning i `tests/js/card_capabilities.test.js` (`16.000` → `16,000`).
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.9.1`.
 
 ### Rettet — Backend, konfiguration & privatliv
 - **Hærdet diagnostics-redaktion, SSRF-validering & exception-kæder (`privacy-pii-redteam`):**

@@ -869,10 +869,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 101
+    assert len(utilities) == 102
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 101
-    assert len({u["id"] for u in utilities}) == 101
+    assert len(with_tariffs) == len(utilities) == 102
+    assert len({u["id"] for u in utilities}) == 102
 
     backends = {}
     for u in utilities:
@@ -881,7 +881,14 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         for t in u["tariffs"]:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
-    assert backends == {"kmd": 19, "eforsyning": 75, "wattson": 4, "webtools": 1, "verdo": 2}
+    assert backends == {
+        "kmd": 19,
+        "eforsyning": 75,
+        "wattson": 4,
+        "webtools": 1,
+        "verdo": 2,
+        "forsyningonline": 1,
+    }
 
     by_id = {u["id"]: u for u in utilities}
     assert "hoje-taastrup-fjernvarme" not in by_id
@@ -929,6 +936,24 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
         today=date(2026, 11, 27),
         utilities=utilities,
     )
+    guld_26 = resolve_tariff(
+        _entry(data={"utility_id": "guldborgsund-forsyning"}),
+        today=date(2026, 12, 19),
+        utilities=utilities,
+    )
+    assert guld_26.price_dkk_per_kwh == 0.562
+    assert guld_26.price_dkk_per_m3 == 2.34
+    assert guld_26.fixed_fee_dkk_per_m2_year == 30.27
+    assert guld_26.suggested_fixed_fee_dkk_per_year == 260.67
+    guld_27 = resolve_tariff(
+        _entry(data={"utility_id": "guldborgsund-forsyning"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert guld_27.price_dkk_per_kwh == 0.572
+    assert guld_27.price_dkk_per_m3 == 2.38
+    assert guld_27.fixed_fee_dkk_per_m2_year == 22.27
+    assert guld_27.suggested_fixed_fee_dkk_per_year == 267.5
     assert koge_26.price_dkk_per_kwh == 0.87417
     assert koge_26.fixed_fee_dkk_per_m2_year == 37.83
 

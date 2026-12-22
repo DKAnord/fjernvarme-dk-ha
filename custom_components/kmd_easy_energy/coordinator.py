@@ -28,6 +28,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .api.eforsyning_client import EforsyningClient, EforsyningLoginError
+from .api.forsyningonline_client import (
+    ForsyningOnlineClient,
+    ForsyningOnlineError,
+    ForsyningOnlineLoginError,
+    ForsyningOnlineMitIDAuthenticator,
+)
 from .api.kmd_client import KMDClient
 from .api.kmd_mitid_auth import KMDMitIDAuthenticator, UrllibSession
 from .api.verdo_client import (
@@ -88,6 +94,7 @@ from .const import (
     AUTO_SYNC_BACKENDS,
     AUTO_SYNC_INTERVAL_HOURS,
     BACKEND_EFORSYNING,
+    BACKEND_FORSYNINGONLINE,
     BACKEND_KMD,
     BACKEND_VERDO,
     BACKEND_WATTSON,
@@ -104,6 +111,12 @@ from .const import (
     CONF_EF_PASSWORD,
     CONF_EF_SUPPLIER_ID,
     CONF_EF_USERNAME,
+    CONF_FO_AUTH_METHOD,
+    CONF_FO_LOCATION_GUID,
+    CONF_FO_PASSWORD,
+    CONF_FO_PREFIX,
+    CONF_FO_RELATION_ID,
+    CONF_FO_USERNAME,
     CONF_KMD_SUPPLY,
     CONF_LOCATION_NAME,
     CONF_MEASUREMENT_POINT_ID,
@@ -146,6 +159,9 @@ from .const import (
     SIGNAL_MITID_CHALLENGE,
     SYNC_BACKFILL_MONTHS,
     UPDATE_INTERVAL,
+    FO_AUTH_MITID,
+    FO_AUTH_PASSWORD,
+    FORSYNINGONLINE_DEFAULT_PORTAL_URL,
     VERDO_AUTH_MITID,
     VERDO_AUTH_PASSWORD,
     VERDO_DEFAULT_PORTAL_URL,
@@ -187,6 +203,7 @@ from .kmd_supply import (
     MSG_NO_HEAT,
     KMDSupplySelectionError,
     classify_kmd_meter,
+    diagnostics_supplies,
     format_no_heat_message,
     meter_point_id,
     select_heat_meter,
@@ -226,6 +243,7 @@ from .util import (
     store_for,
 )
 from .utilities_catalog import async_load_utilities, cached_utilities, load_utilities
+from .forsyningonline_mapping import apply_forsyningonline_data
 from .verdo_mapping import apply_verdo_data
 from .wattson_mapping import apply_wattson_data
 from .weather import (
@@ -529,14 +547,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def dashboard_payload(self) -> dict[str, Any]:
         """Return a sanitized full dashboard data payload for WebSocket consumers."""
         base = dict(self.data or {})
-        meta = self._base_meta()
-        if "tariff" in base:
-            meta.pop("bonus_temp", None)
-            meta.pop("penalty_temp", None)
-        base.update(meta)
+        base.update(self._meta_preserving_thresholds(base))
         clean = sanitize_cache(base)
         clean.pop("eforsyning_password", None)
         clean.pop("mitid_qr_frames", None)
+        clean.pop("selected_supply_key", None)
+        if "kmd_supplies" in clean:
+            clean["kmd_supplies"] = diagnostics_supplies(clean.get("kmd_supplies"))
         if "meters" in clean:
             clean["meter_count"] = len(clean["meters"]) if isinstance(clean["meters"], list) else 0
             clean.pop("meters", None)
@@ -556,16 +573,8 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         customer_number: str | None = None,
     ) -> KMDClient:
         """Build a one-sync KMD client. The token lives only in this object."""
-        customer_id = (
-            customer_id
-            or self.entry.data.get(CONF_CUSTOMER_ID)
-            or self.entry.options.get(CONF_CUSTOMER_ID)
-        )
-        customer_number = (
-            customer_number
-            or self.entry.data.get(CONF_CUSTOMER_NUMBER)
-            or self.entry.options.get(CONF_CUSTOMER_NUMBER)
-        )
+        customer_id = customer_id or self._opt(CONF_CUSTOMER_ID)
+        customer_number = customer_number or self._opt(CONF_CUSTOMER_NUMBER)
         return KMDClient(
             async_get_clientsession(self.hass),
             access_token,
@@ -596,10 +605,21 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return VERDO_AUTH_PASSWORD if raw.strip().lower() == VERDO_AUTH_PASSWORD else VERDO_AUTH_MITID
 
     @property
+    def is_forsyningonline(self) -> bool:
+        return self.backend == BACKEND_FORSYNINGONLINE
+
+    @property
+    def forsyningonline_auth_method(self) -> str:
+        raw = str(self._opt(CONF_FO_AUTH_METHOD, FO_AUTH_PASSWORD) or FO_AUTH_PASSWORD)
+        return FO_AUTH_MITID if raw.strip().lower() == FO_AUTH_MITID else FO_AUTH_PASSWORD
+
+    @property
     def uses_mitid(self) -> bool:
-        """KMD Easy Energy and Verdo MitID log in with MitID; the others sync on their own."""
+        """KMD Easy Energy, Verdo MitID, and Forsyning Online MitID use MitID."""
         if self.is_verdo:
             return self.verdo_auth_method == VERDO_AUTH_MITID
+        if self.is_forsyningonline:
+            return self.forsyningonline_auth_method == FO_AUTH_MITID
         return self.backend not in AUTO_SYNC_BACKENDS
 
     @property
@@ -609,6 +629,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             BACKEND_WATTSON: "Watts On",
             BACKEND_WEBTOOLS: "KMD EnergyKey / Webtools",
             BACKEND_VERDO: "Verdo Selvbetjening",
+            BACKEND_FORSYNINGONLINE: "Forsyning Online",
         }.get(self.backend, "KMD Easy Energy")
 
     def _opt(self, key: str, default: Any = None) -> Any:
@@ -621,7 +642,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def sync_reminder_enabled(self) -> bool:
         default = (
             self.uses_mitid
-            if self.is_verdo
+            if (self.is_verdo or self.is_forsyningonline)
             else DEFAULT_SYNC_REMINDER_BY_BACKEND.get(self.backend, DEFAULT_SYNC_REMINDER)
         )
         return bool(self._opt(CONF_SYNC_REMINDER, default))
@@ -645,6 +666,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             vd = src.get("verdo")
             if isinstance(vd, Mapping):
                 detected.update(str(c) for c in (vd.get("detected") or []) if c)
+            fo = src.get("forsyningonline")
+            if isinstance(fo, Mapping):
+                detected.update(str(c) for c in (fo.get("detected") or []) if c)
             stl = src.get("settlement")
             rem = stl.get("remaining_dkk") if isinstance(stl, Mapping) else None
             if isinstance(rem, (int, float)) and not isinstance(rem, bool):
@@ -674,7 +698,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         caps = entity_capabilities(
             self.backend, self._detected_capabilities_for(state)
         )
-        if self.is_verdo:
+        if self.is_verdo or self.is_forsyningonline:
             drop = {CAP_AUTO_SYNC} if self.uses_mitid else {CAP_MITID}
             caps = frozenset(c for c in caps if c not in drop)
         return caps
@@ -766,7 +790,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state, _migrated = await self._cache_store().async_load_and_migrate_legacy()
             await async_load_utilities(self.hass)
             self._load_last_sync(state)
-            state.update(self._base_meta())
+            state.update(self._meta_preserving_thresholds(state))
             if _migrate_unscaled_kmd_cache(state):
                 try:
                     await self._async_import_statistics(state)
@@ -850,26 +874,14 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     def _base_meta(self) -> dict[str, Any]:
-        location = (
-            self.entry.options.get(CONF_LOCATION_NAME)
-            or self.entry.data.get(CONF_LOCATION_NAME)
-            or ""
-        )
-        mitid_user = str(
-            self.entry.options.get(CONF_MITID_USERNAME)
-            or self.entry.data.get(CONF_MITID_USERNAME)
-            or ""
-        ).strip()
+        location = self._opt(CONF_LOCATION_NAME, "") or ""
+        mitid_user = str(self._opt(CONF_MITID_USERNAME, "") or "").strip()
         masked_user = (
             f"{mitid_user[:2]}***{mitid_user[-1]}"
             if len(mitid_user) >= 4
             else ("***" if mitid_user else "")
         )
-        notify_svc = str(
-            self.entry.options.get(CONF_NOTIFY_SERVICE)
-            or self.entry.data.get(CONF_NOTIFY_SERVICE)
-            or ""
-        ).strip()
+        notify_svc = str(self._opt(CONF_NOTIFY_SERVICE, "") or "").strip()
         raw_utility_id = str(self.entry.data.get(CONF_UTILITY_ID, "kredslob")).strip() or "kredslob"
         utility_id = raw_utility_id
         utility_status = str(self.entry.data.get(CONF_UTILITY_STATUS, "confirmed") or "confirmed")
@@ -891,9 +903,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 location = str(matched["city"])
 
         def _explicit_pos_temp(key: str) -> float | None:
-            raw = self.entry.options.get(key)
-            if raw is None:
-                raw = self.entry.data.get(key)
+            raw = self._opt(key)
             if raw is None or raw == "":
                 return None
             try:
@@ -929,6 +939,26 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "sync_message": self.sync_message,
             **self.sync_reminder(),
         }
+
+    def _meta_preserving_thresholds(
+        self,
+        existing: dict[str, Any],
+        *,
+        allow_explicit_override: bool = False,
+    ) -> dict[str, Any]:
+        """Return _base_meta() without clobbering tariff-resolved or existing thresholds."""
+        meta = self._base_meta()
+        has_resolved = (
+            "tariff" in existing
+            or existing.get("bonus_temp") is not None
+            or existing.get("penalty_temp") is not None
+        )
+        if has_resolved:
+            if not allow_explicit_override or meta.get("bonus_temp") is None:
+                meta.pop("bonus_temp", None)
+            if not allow_explicit_override or meta.get("penalty_temp") is None:
+                meta.pop("penalty_temp", None)
+        return meta
 
     async def _async_backfill_history(
         self,
@@ -1204,6 +1234,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     or state.get("daily_stat_kwh")
                     or state.get("verdo_hours")
                     or state.get("webtools_hours")
+                    or state.get("forsyningonline_hours")
                 )
             ):
                 sig = self._cost_statistics_signature(state)
@@ -1338,18 +1369,9 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         first_sync = not (state.get("hourly_kwh") or [])
         try:
             accounts = await self.client.discover_accounts()
-            preferred_key = (
-                self.entry.options.get(CONF_KMD_SUPPLY)
-                or self.entry.data.get(CONF_KMD_SUPPLY)
-            )
-            preferred_mp = (
-                self.entry.options.get(CONF_MEASUREMENT_POINT_ID)
-                or self.entry.data.get(CONF_MEASUREMENT_POINT_ID)
-            )
-            preferred_cid = (
-                self.entry.options.get(CONF_CUSTOMER_ID)
-                or self.entry.data.get(CONF_CUSTOMER_ID)
-            )
+            preferred_key = self._opt(CONF_KMD_SUPPLY)
+            preferred_mp = self._opt(CONF_MEASUREMENT_POINT_ID)
+            preferred_cid = self._opt(CONF_CUSTOMER_ID)
             choice = select_heat_meter(
                 accounts,
                 preferred_key=str(preferred_key).strip() if preferred_key else None,
@@ -1832,13 +1854,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 raise KMDLoginError(
                     f"KMD afviste login (HTTP {err.status}) — prøv at synkronisere igen"
-                ) from err
+                ) from None
             _LOGGER.warning(
                 "KMD API error HTTP %s%s", err.status, f" on {ep}" if ep else ""
             )
             raise RuntimeError(
                 f"KMD API-fejl (HTTP {err.status}{f' på {ep}' if ep else ''})"
-            ) from err
+            ) from None
 
     async def async_sync_with_token(
         self,
@@ -1859,7 +1881,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except KMDSupplySelectionError as err:
                 async with self._get_state_lock():
                     state["kmd_supplies"] = err.supplies
-                    state.update(self._base_meta())
+                    state.update(self._meta_preserving_thresholds(state))
                     await self._async_save_cache(state)
                     self.async_set_updated_data(state)
                 raise
@@ -1870,11 +1892,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 state["last_sync"] = self.last_sync.isoformat(timespec="seconds")
                 self._initial_setup_complete = True
                 state["initial_setup_complete"] = True
-                meta = self._base_meta()
-                if "tariff" in state:
-                    meta.pop("bonus_temp", None)
-                    meta.pop("penalty_temp", None)
-                state.update(meta)
+                state.update(self._meta_preserving_thresholds(state))
                 await self._async_save_cache(state)
                 self._reminder_sig = None
                 self.async_set_updated_data(state)
@@ -1914,12 +1932,12 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 fetched = await client.async_fetch(today, years_back=1 if first_sync else 0)
             except EforsyningLoginError as err:
-                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from err
+                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from None
             except Exception as err:  # noqa: BLE001
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160)
                     or f"E|Forsyning-fejl ({type(err).__name__})"
-                ) from err
+                ) from None
             finally:
                 client.discard_credentials()
             apply_eforsyning_data(state, fetched, today)
@@ -1940,11 +1958,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state["last_sync"] = self.last_sync.isoformat(timespec="seconds")
             self._initial_setup_complete = True
             state["initial_setup_complete"] = True
-            meta = self._base_meta()
-            if "tariff" in state:
-                meta.pop("bonus_temp", None)
-                meta.pop("penalty_temp", None)
-            state.update(meta)
+            state.update(self._meta_preserving_thresholds(state))
             await self._async_save_cache(state)
             self._reminder_sig = None
             self._async_clear_auth_repair()
@@ -2073,20 +2087,20 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         util_status = "ok" if (utilisations or cached_utils) else "empty"
                         util_fetched_on = today_s
                         util_fetched_slot = now_slot
-            except WattsOnAuthError as err:
+            except WattsOnAuthError:
                 raise KMDLoginError(
                     "Watts On-login er udløbet — vælg Genkonfigurer på integrationen og log ind igen"
-                ) from err
-            except WattsOnRateLimited as err:
-                raise RuntimeError("Watts On beder os vente (for mange forespørgsler)") from err
-            except WattsOnNotFound as err:
+                ) from None
+            except WattsOnRateLimited:
+                raise RuntimeError("Watts On beder os vente (for mange forespørgsler)") from None
+            except WattsOnNotFound:
                 raise RuntimeError(
                     "Fandt ikke Watts On-adressen til varmedata — se README (beta)"
-                ) from err
+                ) from None
             except WattsOnError as err:
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Watts On-fejl"
-                ) from err
+                ) from None
             finally:
                 client.discard()
             temp_weighting = resolve_tariff(
@@ -2171,15 +2185,15 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     cached_hourly_days=cached_hourly_days,
                 )
             except WebtoolsLoginError as err:
-                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from err
+                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from None
             except WebtoolsError as err:
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Webtools-fejl"
-                ) from err
+                ) from None
             except Exception as err:  # noqa: BLE001
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Webtools-fejl"
-                ) from err
+                ) from None
             finally:
                 await client.async_close()
                 client.discard_credentials()
@@ -2334,15 +2348,15 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                     )
             except VerdoLoginError as err:
-                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from err
+                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from None
             except VerdoError as err:
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Verdo-fejl"
-                ) from err
+                ) from None
             except Exception as err:  # noqa: BLE001
                 raise RuntimeError(
                     sanitize_error_message(err, max_len=160) or "Verdo-fejl"
-                ) from err
+                ) from None
             finally:
                 if client is not None:
                     client.discard_credentials()
@@ -2355,6 +2369,194 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_sync_verdo_with_session(self, session: Any, user_token: str) -> None:
         """One Verdo MitID sync using an already-authenticated session and token."""
         await self._async_sync_verdo_common(session=session, user_token=user_token)
+
+    # ------------------------------------------------------------------
+    # Forsyning Online (365Portal, e.g. Guldborgsund Forsyning — #155)
+    # ------------------------------------------------------------------
+    @classmethod
+    def _cached_forsyningonline_hourly_days(cls, state: Mapping[str, Any]) -> set[str]:
+        return cls._cached_hourly_days_from_store(state, "forsyningonline_hours")
+
+    def _make_forsyningonline_client(
+        self,
+        *,
+        session: Any = None,
+        user_token: str | None = None,
+        auth_method: str | None = None,
+    ) -> ForsyningOnlineClient:
+        portal_url = str(
+            self._opt(CONF_PORTAL_URL, self._portal_url)
+            or self._portal_url
+            or FORSYNINGONLINE_DEFAULT_PORTAL_URL
+        )
+        loc_guid = self._opt(CONF_FO_LOCATION_GUID)
+        rel_id = self._opt(CONF_FO_RELATION_ID)
+        prefix = self._opt(CONF_FO_PREFIX)
+        method = auth_method or self.forsyningonline_auth_method
+        return ForsyningOnlineClient(
+            portal_url,
+            str(self._opt(CONF_FO_USERNAME, "") or ""),
+            str(self._opt(CONF_FO_PASSWORD, "") or ""),
+            prefix=str(prefix) if prefix else None,
+            location_guid=str(loc_guid) if loc_guid else None,
+            relation_id=str(rel_id) if rel_id else None,
+            session=session,
+            user_token=user_token,
+            auth_method=method,
+        )
+
+    async def _async_maybe_notify_beta_feedback(self, state: dict[str, Any]) -> None:
+        """Create/update one persistent HA notification for unconfirmed #155 testers."""
+        if state.get("utility_status") == "confirmed":
+            return
+        fo_meta = state.get("forsyningonline")
+        if not isinstance(fo_meta, dict):
+            return
+        mode = "probe_only" if fo_meta.get("probe_only") else "has_data"
+        if fo_meta.get("feedback_notified_mode") == mode:
+            return
+        util_name = str(
+            self.entry.data.get(CONF_UTILITY) or self.entry.title or "Guldborgsund Forsyning"
+        )
+        probe = fo_meta.get("probe_log") if isinstance(fo_meta.get("probe_log"), Mapping) else {}
+        counts = probe.get("counts") if isinstance(probe.get("counts"), Mapping) else {}
+        if mode == "probe_only":
+            body = (
+                f"Login mod **{util_name}** lykkedes, men 0 fjernvarmerækker matchede automatisk endnu.\n\n"
+                "Åbn **Dansk Fjernvarme**-kortet på dit dashboard og tryk **📋 Kopiér test-log** → "
+                "**💬 Åbn #155 på GitHub** (eller hent *Download diagnostik*). "
+                "Loggen er 100 % renset for adgangskoder, tokens, GUID'er, navn, adresse og forbrugstal."
+            )
+        else:
+            body = (
+                f"Første test-synkronisering mod **{util_name}** fandt data "
+                f"(år={counts.get('annual_years', 0)}, måneder={counts.get('monthly_months', 0)}, "
+                f"døgn={counts.get('daily_rows', 0)}, timer={counts.get('hourly_points', 0)}, "
+                f"m³={counts.get('m3_days', 0)}).\n\n"
+                "Hjælp med at bekræfte værket på **#155**: Åbn dashboard-kortet og tryk "
+                "**📋 Kopiér test-log** → **💬 Åbn #155 på GitHub** "
+                "(100 % renset for persondata og tokens)."
+            )
+        try:
+            from homeassistant.components import persistent_notification
+
+            persistent_notification.async_create(
+                self.hass,
+                body,
+                title=f"🧪 {util_name} (#155) — test-tilbagemelding påkrævet",
+                notification_id=f"{DOMAIN}_beta_feedback_{self.entry.entry_id}",
+            )
+            fo_meta["feedback_notified_mode"] = mode
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Beta feedback persistent notification failed: %s", err)
+
+    async def _async_finish_forsyningonline_fetch(
+        self,
+        state: dict[str, Any],
+        fetched: dict[str, Any],
+        today: dt_mod.date,
+        before: set[str],
+    ) -> None:
+        loc_meta = fetched.get("location_meta") if isinstance(fetched, Mapping) else None
+        if isinstance(loc_meta, Mapping) and loc_meta.get("locationGuid"):
+            guid_val = str(loc_meta["locationGuid"])
+            rel_val = str(loc_meta.get("relationId") or "")
+            if (
+                guid_val != self.entry.data.get(CONF_FO_LOCATION_GUID)
+                or rel_val != str(self.entry.data.get(CONF_FO_RELATION_ID) or "")
+            ):
+                self._async_update_entry_silently(
+                    data={
+                        **self.entry.data,
+                        CONF_FO_LOCATION_GUID: guid_val,
+                        CONF_FO_RELATION_ID: rel_val,
+                    }
+                )
+        apply_forsyningonline_data(state, fetched, today)
+        probe_only = bool(fetched.get("probe_only"))
+        self.last_sync_probe_only = probe_only
+        await self._async_maybe_notify_beta_feedback(state)
+        await self._async_finish_backend_sync(state, today)
+        if probe_only:
+            self._push_sync_ui(
+                "idle",
+                "Test-tilstand (#155): Login OK, men ingen varmerækker matchede endnu — "
+                "kopiér test-loggen på kortet og del i #155.",
+            )
+        self._schedule_reload_if_capabilities_grew(state, before)
+
+    async def _async_sync_forsyningonline_common(
+        self,
+        *,
+        session: Any = None,
+        user_token: str | None = None,
+        session_meta: Mapping[str, Any] | None = None,
+    ) -> None:
+        async with self._get_sync_lock():
+            async with self._get_state_lock():
+                state = await self._async_load_cache()
+            await async_load_utilities(self.hass)
+            before = set(self._entity_capabilities_for(state))
+            today = copenhagen_today()
+            first_sync = not bool(
+                state.get("daily_kwh_history")
+                or state.get("monthly")
+                or state.get("annual")
+            )
+            cached_hourly_days = self._cached_forsyningonline_hourly_days(state)
+            extra_pii = list((session_meta or {}).get("pii_literals") or [])
+            auth_method = (
+                str((session_meta or {}).get("auth_method") or "")
+                or ("mitid" if user_token else self.forsyningonline_auth_method)
+            )
+            client: Any = None
+            try:
+                client = await self.hass.async_add_executor_job(
+                    lambda: self._make_forsyningonline_client(
+                        session=session,
+                        user_token=user_token,
+                        auth_method=auth_method,
+                    )
+                )
+                fetched = await self.hass.async_add_executor_job(
+                    lambda: client.fetch(
+                        today,
+                        first_sync=first_sync,
+                        cached_hourly_days=cached_hourly_days,
+                        extra_pii_literals=extra_pii,
+                    )
+                )
+            except ForsyningOnlineLoginError as err:
+                raise KMDLoginError(sanitize_error_message(err, max_len=160)) from None
+            except ForsyningOnlineError as err:
+                raise RuntimeError(
+                    sanitize_error_message(err, max_len=160) or "Forsyning Online-fejl"
+                ) from None
+            except Exception as err:  # noqa: BLE001
+                raise RuntimeError(
+                    sanitize_error_message(err, max_len=160) or "Forsyning Online-fejl"
+                ) from None
+            finally:
+                if client is not None:
+                    client.discard_credentials()
+            await self._async_finish_forsyningonline_fetch(state, fetched, today, before)
+
+    async def async_sync_forsyningonline(self) -> None:
+        """One Forsyning Online username+password sync with 5-stage discovery & probe log."""
+        await self._async_sync_forsyningonline_common()
+
+    async def async_sync_forsyningonline_with_session(
+        self,
+        session: Any,
+        user_token: str,
+        session_meta: Mapping[str, Any] | None = None,
+    ) -> None:
+        """One Forsyning Online MitID sync using an authenticated session & JWT."""
+        await self._async_sync_forsyningonline_common(
+            session=session,
+            user_token=user_token,
+            session_meta=session_meta,
+        )
 
     async def _async_run_eforsyning_sync(self, automatic: bool = False) -> None:
         await self._async_run_backend_sync(automatic)
@@ -2376,10 +2578,13 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.async_sync_webtools()
             elif self.is_verdo:
                 await self.async_sync_verdo()
+            elif self.is_forsyningonline:
+                await self.async_sync_forsyningonline()
             else:
                 await self.async_sync_eforsyning()
             self._async_clear_auth_repair()
-            self._push_sync_ui("idle", "")
+            if not (self.is_forsyningonline and getattr(self, "last_sync_probe_only", False)):
+                self._push_sync_ui("idle", "")
         except asyncio.CancelledError:
             self._push_sync_ui("idle", "")
             raise
@@ -2564,13 +2769,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.mitid_qr_svg = frames[0] if frames else None
         if update_state:
             cur = dict(self.data or {})
-            meta = self._base_meta()
-            if "tariff" in cur:
-                if meta.get("bonus_temp") is None:
-                    meta.pop("bonus_temp", None)
-                if meta.get("penalty_temp") is None:
-                    meta.pop("penalty_temp", None)
-            cur.update(meta)
+            cur.update(self._meta_preserving_thresholds(cur, allow_explicit_override=True))
             if self._initial_setup_complete is not None:
                 cur["initial_setup_complete"] = self._initial_setup_complete
             self.async_set_updated_data(cur)
@@ -2629,11 +2828,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 options=opts if opts_changed else None,
             )
 
-        username = str(
-            self.entry.options.get(CONF_MITID_USERNAME)
-            or self.entry.data.get(CONF_MITID_USERNAME)
-            or ""
-        ).strip()
+        username = str(self._opt(CONF_MITID_USERNAME, "") or "").strip()
         if not username:
             self._push_sync_ui("error", "Fejl: Indtast dit MitID Bruger-ID først")
             return
@@ -2642,11 +2837,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.info("MitID sync already running")
             return
 
-        notify_svc = str(
-            self.entry.options.get(CONF_NOTIFY_SERVICE)
-            or self.entry.data.get(CONF_NOTIFY_SERVICE)
-            or ""
-        ).strip()
+        notify_svc = str(self._opt(CONF_NOTIFY_SERVICE, "") or "").strip()
         self._sync_task = self._create_background_task(
             self._async_run_mitid_flow(username, notify_svc),
             name=f"{DOMAIN}_{self.entry.entry_id}_mitid_sync",
@@ -2659,5 +2850,6 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             notify_svc,
             kmd_auth_cls=KMDMitIDAuthenticator,
             verdo_auth_cls=VerdoMitIDAuthenticator,
+            forsyningonline_auth_cls=ForsyningOnlineMitIDAuthenticator,
             sleep_fn=asyncio.sleep,
         )

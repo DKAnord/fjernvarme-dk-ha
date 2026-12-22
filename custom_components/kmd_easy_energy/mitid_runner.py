@@ -164,12 +164,14 @@ async def async_run_mitid_flow(
     *,
     kmd_auth_cls: Callable[[], Any],
     verdo_auth_cls: Callable[[str], Any],
+    forsyningonline_auth_cls: Callable[[str], Any] | None = None,
     sleep_fn: Callable[[float], Any] = asyncio.sleep,
 ) -> None:
     """Run one pure-Python MitID flow with privacy-safe push and cookie cleanup."""
     hass = coordinator.hass
     auth: Any = None
     verdo_session: Any = None
+    fo_session: Any = None
     util_name = str(
         coordinator.entry.data.get(CONF_UTILITY)
         or coordinator.entry.title
@@ -178,9 +180,18 @@ async def async_run_mitid_flow(
     include_otp_in_push = bool(
         coordinator._opt(CONF_INCLUDE_OTP_IN_PUSH, DEFAULT_INCLUDE_OTP_IN_PUSH)
     )
+    is_fo = bool(getattr(coordinator, "is_forsyningonline", False))
     try:
         if coordinator.is_verdo:
             auth = await hass.async_add_executor_job(verdo_auth_cls, coordinator._portal_url)
+            coordinator._push_sync_ui("starting", "Starter MitID-login (100% i Home Assistant)…")
+            await hass.async_add_executor_job(auth.start_session, coordinator._portal_url, username)
+        elif is_fo:
+            if forsyningonline_auth_cls is None:
+                raise RuntimeError("Forsyning Online MitID authenticator mangler")
+            auth = await hass.async_add_executor_job(
+                forsyningonline_auth_cls, coordinator._portal_url
+            )
             coordinator._push_sync_ui("starting", "Starter MitID-login (100% i Home Assistant)…")
             await hass.async_add_executor_job(auth.start_session, coordinator._portal_url, username)
         else:
@@ -302,13 +313,26 @@ async def async_run_mitid_flow(
                 verdo_token = ""
                 clear_session_cookies(verdo_session)
                 verdo_session = None
+        elif is_fo:
+            fo_session, fo_token, fo_meta = await hass.async_add_executor_job(
+                auth.finalize_and_get_session
+            )
+            try:
+                await coordinator.async_sync_forsyningonline_with_session(
+                    fo_session, fo_token, fo_meta
+                )
+            finally:
+                fo_token = ""
+                clear_session_cookies(fo_session)
+                fo_session = None
         else:
             access_token = await hass.async_add_executor_job(auth.finalize_and_exchange_token)
             try:
                 await coordinator.async_sync_with_token(access_token)
             finally:
                 access_token = ""
-        coordinator._push_sync_ui("idle", "")
+        if not (is_fo and getattr(coordinator, "last_sync_probe_only", False)):
+            coordinator._push_sync_ui("idle", "")
         await coordinator._async_notify(
             notify_svc, f"✅ {util_name} opdateret", "Fjernvarmedata er hentet."
         )
@@ -323,7 +347,9 @@ async def async_run_mitid_flow(
         await coordinator._async_dismiss_mitid_notification()
         await coordinator._async_notify(notify_svc, f"⚠️ {util_name} sync fejlede", detail)
     finally:
+        clear_session_cookies(fo_session)
         clear_session_cookies(verdo_session)
         clear_session_cookies(auth)
+        fo_session = None
         verdo_session = None
         auth = None

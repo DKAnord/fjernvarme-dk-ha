@@ -111,7 +111,15 @@ BACKEND_EFORSYNING = "eforsyning"
 BACKEND_WATTSON = "wattson"
 BACKEND_WEBTOOLS = "webtools"
 BACKEND_VERDO = "verdo"
-BACKENDS = (BACKEND_KMD, BACKEND_EFORSYNING, BACKEND_WATTSON, BACKEND_WEBTOOLS, BACKEND_VERDO)
+BACKEND_FORSYNINGONLINE = "forsyningonline"
+BACKENDS = (
+    BACKEND_KMD,
+    BACKEND_EFORSYNING,
+    BACKEND_WATTSON,
+    BACKEND_WEBTOOLS,
+    BACKEND_VERDO,
+    BACKEND_FORSYNINGONLINE,
+)
 # Backends that log in without MitID and may sync automatically every day.
 AUTO_SYNC_BACKENDS = (BACKEND_EFORSYNING, BACKEND_WATTSON, BACKEND_WEBTOOLS)
 
@@ -140,6 +148,17 @@ CONF_VERDO_CONTRACT = "verdo_contract"
 CONF_VERDO_CID = "verdo_cid"
 VERDO_DEFAULT_PORTAL_URL = "https://selvbetjening.verdo.dk/"
 
+# Forsyning Online (365Portal, e.g. Guldborgsund Forsyning) credentials / location identifiers.
+CONF_FO_AUTH_METHOD = "forsyningonline_auth_method"
+FO_AUTH_PASSWORD = "password"
+FO_AUTH_MITID = "mitid"
+CONF_FO_USERNAME = "forsyningonline_username"
+CONF_FO_PASSWORD = "forsyningonline_password"
+CONF_FO_LOCATION_GUID = "forsyningonline_location_guid"
+CONF_FO_RELATION_ID = "forsyningonline_relation_id"
+CONF_FO_PREFIX = "forsyningonline_prefix"
+FORSYNINGONLINE_DEFAULT_PORTAL_URL = "https://forsyningonline.dk/guldborgsund/login"
+
 # Watts On. The refresh token is a credential: stored in the config entry
 # (rotated tokens are persisted), never logged, redacted in diagnostics.
 # The Watts password is never asked for or stored.
@@ -165,6 +184,7 @@ DEFAULT_AUTO_SYNC_INTERVAL_BY_BACKEND = {
     BACKEND_WATTSON: 1,
     BACKEND_WEBTOOLS: 24,
     BACKEND_VERDO: 24,
+    BACKEND_FORSYNINGONLINE: 24,
 }
 # Weekend reminder default per backend (E|Forsyning / Watts On / Webtools sync themselves daily).
 DEFAULT_SYNC_REMINDER_BY_BACKEND = {
@@ -173,6 +193,7 @@ DEFAULT_SYNC_REMINDER_BY_BACKEND = {
     BACKEND_WATTSON: False,
     BACKEND_WEBTOOLS: False,
     BACKEND_VERDO: True,
+    BACKEND_FORSYNINGONLINE: False,
 }
 
 # Internal persistence keys written to entry.data during syncs (token rotation,
@@ -188,5 +209,7 @@ INTERNAL_ENTRY_DATA_KEYS = frozenset(
         CONF_WT_ITEM_CATEGORY,
         CONF_VERDO_CID,
         CONF_VERDO_CONTRACT,
+        CONF_FO_LOCATION_GUID,
+        CONF_FO_RELATION_ID,
     }
 )

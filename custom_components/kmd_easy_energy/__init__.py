@@ -299,15 +299,15 @@ async def _async_apply_configure_utility(
     for key in _TARIFF_OPTION_KEYS:
         if payload.get(key) is not None:
             tariff_updates[key] = float(payload[key])
+    cur_penalty = entry.options.get(CONF_PENALTY_TEMP)
+    if cur_penalty is None:
+        cur_penalty = entry.data.get(CONF_PENALTY_TEMP)
     if (
         CONF_BONUS_TEMP in tariff_updates
         and tariff_updates[CONF_BONUS_TEMP] > 0
         and (
             (CONF_PENALTY_TEMP in tariff_updates and tariff_updates[CONF_PENALTY_TEMP] <= 0)
-            or (
-                CONF_PENALTY_TEMP not in tariff_updates
-                and not (entry.options.get(CONF_PENALTY_TEMP) or entry.data.get(CONF_PENALTY_TEMP))
-            )
+            or (CONF_PENALTY_TEMP not in tariff_updates and not cur_penalty)
         )
     ):
         tariff_updates[CONF_PENALTY_TEMP] = tariff_updates[CONF_BONUS_TEMP]
@@ -357,7 +357,7 @@ async def _async_setup_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN,
                 translation_key="sync_failed",
                 translation_placeholders={"error": detail},
-            ) from err
+            ) from None
 
     async def handle_sync(call: ServiceCall) -> None:
         """Backend-independent sync (MitID for KMD, login for E|Forsyning)."""

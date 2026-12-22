@@ -15,6 +15,7 @@ from .cache_store import _is_num
 from .capabilities import _has_cooling
 from .const import (
     BACKEND_EFORSYNING,
+    BACKEND_FORSYNINGONLINE,
     BACKEND_KMD,
     BACKEND_VERDO,
     BACKEND_WATTSON,
@@ -1666,6 +1667,7 @@ def enrich_derived(
         BACKEND_EFORSYNING,
         BACKEND_WEBTOOLS,
         BACKEND_VERDO,
+        BACKEND_FORSYNINGONLINE,
     ):
         caps = set(state.get("capabilities") or ())
         inferred_units: list[dict[str, str]] = []

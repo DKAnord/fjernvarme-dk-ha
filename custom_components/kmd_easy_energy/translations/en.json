@@ -196,6 +196,58 @@
           "verdo_username": "The e-mail address linked to your Verdo Selvbetjening login.",
           "verdo_password": "Leave empty to keep the stored password."
         }
+      },
+      "forsyningonline_auth_method": {
+        "title": "Forsyning Online — Login Method ({utility_name})",
+        "description": "Status: {status_badge}\nPortal: {portal_url}\n{notes}\n\nChoose how to sign in to Forsyning Online (issue #155 beta):\n- **Username + password:** Automatic daily background sync (credentials stored locally in HA and redacted in diagnostics).\n- **MitID:** QR or 4-digit one-time code directly in Home Assistant (no password stored; manual sync).\n\nAfter the first sync, please copy the sanitized test log from the card banner and post it on issue #155.",
+        "data": {
+          "forsyningonline_auth_method": "Login method"
+        }
+      },
+      "forsyningonline_mitid": {
+        "title": "Forsyning Online — MitID ({utility_name})",
+        "description": "Status: {status_badge}\nLogin portal: {portal_url}\n\nEnter your MitID User ID (or fill it in on the dashboard card). After Submit, add the \"Dansk Fjernvarme: Dashboard\" card and press 🚀 Gem & Start MitID-synkronisering. After the first sync, copy the sanitized test log from the card banner and post it on issue #155.",
+        "data": {
+          "mitid_username": "MitID User ID (saved locally in HA)",
+          "notify_service": "Mobile notify service (optional, e.g. mobile_app_my_phone)",
+          "location_name": "City / Location label"
+        }
+      },
+      "forsyningonline_password": {
+        "title": "Forsyning Online — Username & Password ({utility_name})",
+        "description": "Status: {status_badge}\nPortal: {portal_url}\n\nSign in with your Forsyning Online username/e-mail and password. No MitID is used and the integration syncs automatically every day. Credentials are stored only in Home Assistant, never logged and redacted in diagnostics. If no heat rows match automatically yet, setup still completes in probe mode with a PII-free test log for issue #155.",
+        "data": {
+          "forsyningonline_username": "Username / E-mail",
+          "forsyningonline_password": "Password",
+          "location_name": "City / Location label"
+        },
+        "data_description": {
+          "forsyningonline_username": "The username or e-mail address used to sign in to Forsyning Online.",
+          "forsyningonline_password": "Your Forsyning Online password (stored only in Home Assistant)."
+        }
+      },
+      "forsyningonline_location": {
+        "title": "Select supply location",
+        "description": "Your Forsyning Online account has more than one supply location. Choose the one this entry should track.",
+        "data": {
+          "forsyningonline_location_guid": "Supply location"
+        }
+      },
+      "reconfigure_forsyningonline": {
+        "title": "Update Forsyning Online ({utility_name})",
+        "description": "Portal: {portal_url}\nSwitch between Username + password and MitID, or update your login details. Leave the password empty to keep the stored one.",
+        "data": {
+          "forsyningonline_auth_method": "Login method",
+          "forsyningonline_username": "Username / E-mail (if using username + password)",
+          "forsyningonline_password": "Password (empty = keep)",
+          "mitid_username": "MitID User ID (if using MitID)",
+          "notify_service": "Mobile notify service (optional, for MitID)",
+          "location_name": "City / Location label"
+        },
+        "data_description": {
+          "forsyningonline_username": "The username or e-mail address linked to your Forsyning Online login.",
+          "forsyningonline_password": "Leave empty to keep the stored password."
+        }
       }
     },
     "abort": {
@@ -227,6 +279,9 @@
       "verdo_invalid_auth": "Verdo Selvbetjening rejected the e-mail or password.",
       "verdo_cannot_connect": "Could not connect to Verdo Selvbetjening (check network and try again).",
       "verdo_no_heat_contract": "No district heating contract (Varme) was found on this Verdo account.",
+      "fo_missing": "Enter both username/e-mail and password.",
+      "fo_invalid_auth": "Forsyning Online rejected the username or password.",
+      "fo_cannot_connect": "Could not connect to Forsyning Online (check network and try again).",
       "invalid_portal_url": "Enter a valid public HTTPS portal URL (e.g. minvarme.kredslob.dk)."
     }
   },

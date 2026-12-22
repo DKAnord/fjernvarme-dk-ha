@@ -489,13 +489,13 @@ async def async_fetch_vaerker_list(
                 raise EforsyningError(f"E|Forsyning værksliste: HTTP {resp.status}")
             try:
                 data = await resp.json(content_type=None)
-            except (ValueError, aiohttp.ContentTypeError) as err:
-                raise EforsyningError("E|Forsyning værksliste: ugyldigt svar") from err
+            except (ValueError, aiohttp.ContentTypeError):
+                raise EforsyningError("E|Forsyning værksliste: ugyldigt svar") from None
     except (aiohttp.ClientError, TimeoutError) as err:
         if cached is not None:
             _LOGGER.debug("E|Forsyning værksliste fetch failed (%s); using stale cache", type(err).__name__)
             return cached[1]
-        raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from err
+        raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from None
     except EforsyningError:
         if cached is not None:
             return cached[1]
@@ -524,10 +524,10 @@ async def _async_lookup_legacy_vaerk_settings(
                 raise EforsyningError(f"E|Forsyning GetVaerkSettings: HTTP {resp.status}")
             try:
                 data = await resp.json(content_type=None)
-            except (ValueError, aiohttp.ContentTypeError) as err:
-                raise EforsyningError("E|Forsyning GetVaerkSettings: ugyldigt svar") from err
+            except (ValueError, aiohttp.ContentTypeError):
+                raise EforsyningError("E|Forsyning GetVaerkSettings: ugyldigt svar") from None
     except (aiohttp.ClientError, TimeoutError) as err:
-        raise EforsyningError(f"E|Forsyning GetVaerkSettings: {type(err).__name__}") from err
+        raise EforsyningError(f"E|Forsyning GetVaerkSettings: {type(err).__name__}") from None
 
     app_uri = validate_public_https_url(str((data or {}).get("AppServerUri") or "").strip())
     if not app_uri:
@@ -615,7 +615,7 @@ async def async_resolve_supplier_input(
     except EforsyningError:
         raise
     except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-        raise EforsyningError(f"E|Forsyning portalopslag: {type(err).__name__}") from err
+        raise EforsyningError(f"E|Forsyning portalopslag: {type(err).__name__}") from None
 
     candidates = parse_umbraco_suppliers(page_html, page_url=final_url)
     if not candidates:
@@ -662,7 +662,7 @@ async def async_fetch_eforsyning_directory(
     except EforsyningError:
         raise
     except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-        raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from err
+        raise EforsyningError(f"E|Forsyning værksliste: {type(err).__name__}") from None
 
     directory = parse_eforsyning_directory(page_html)
     if not directory:
@@ -1425,10 +1425,10 @@ class EforsyningClient:
                         raise EforsyningError(f"E|Forsyning {what or 'API'}: HTTP {resp.status}")
                     try:
                         return await resp.json(content_type=None)
-                    except (ValueError, aiohttp.ContentTypeError) as err:
+                    except (ValueError, aiohttp.ContentTypeError):
                         raise EforsyningError(
                             f"E|Forsyning {what or 'API'}: ugyldigt svar"
-                        ) from err
+                        ) from None
             except _TRANSIENT_EXCEPTIONS as err:
                 if attempt < len(self._retry_delays):
                     _LOGGER.debug(
@@ -1444,11 +1444,11 @@ class EforsyningClient:
                     continue
                 raise EforsyningError(
                     f"E|Forsyning {what or 'API'}: {type(err).__name__}"
-                ) from err
+                ) from None
             except aiohttp.ClientError as err:
                 raise EforsyningError(
                     f"E|Forsyning {what or 'API'}: {type(err).__name__}"
-                ) from err
+                ) from None
         raise EforsyningError(f"E|Forsyning {what or 'API'}: HTTP 500")
 
     def _api_url(self, path: str) -> str:

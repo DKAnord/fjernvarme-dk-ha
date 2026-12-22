@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.9.0";
+  const VER = "1.9.1";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -177,6 +177,7 @@
     { id: "hillerod-forsyning", name: "Hillerød Forsyning", city: "Hillerød", url: "https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme", status: "confirmed", backend: "wattson" },
     { id: "verdo-randers", name: "Verdo Varme (Randers)", city: "Randers", url: "https://selvbetjening.verdo.dk/", status: "confirmed", backend: "verdo" },
     { id: "verdo-herning", name: "Verdo Varme (Herning)", city: "Herning", url: "https://selvbetjening.verdo.dk/", status: "confirmed", backend: "verdo" },
+    { id: "guldborgsund-forsyning", name: "Guldborgsund Forsyning", city: "Nykøbing F / Guldborgsund", url: "https://forsyningonline.dk/guldborgsund/login", status: "pending_test", backend: "forsyningonline" },
   ];
 
   const I18N = {
@@ -258,8 +259,16 @@
     return txt;
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmtInt = (n) => Number.isFinite(n) ? Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") : "–";
-  const fmtDec = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace(".", ",") : "–";
+  const _fmtInt = (n, lang = "da") => Number.isFinite(n)
+    ? Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, lang === "en" ? "," : ".")
+    : "–";
+  const _fmtDec = (n, d = 1, lang = "da") => {
+    if (!Number.isFinite(n)) return "–";
+    const s = n.toFixed(d);
+    return lang === "en" ? s : s.replace(".", ",");
+  };
+  const fmtInt = (n, lang = "da") => _fmtInt(n, lang);
+  const fmtDec = (n, d = 1, lang = "da") => _fmtDec(n, d, lang);
   const escRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pickYearMap = (obj, prefix, curYr) => {
     const curKey = `${prefix}${curYr}`;
@@ -325,6 +334,8 @@
 
   class KmdEasyEnergyCard extends HTMLElement {
     setConfig(config) {
+      const prevEntity = this._config?.entity || null;
+      const nextEntity = config?.entity || null;
       this._config = {
         language: "da",
         show_sync_bar: true,
@@ -333,14 +344,42 @@
       };
       this._resolvedEntityId = null;
       this._lastSig = null;
+      if (prevEntity !== nextEntity) {
+        this._unsubscribeMitid();
+      }
+      this._setupOpen = false;
+      this._selectedUtilId = null;
+      this._pendingSetupFocus = null;
+      this._setupReturnFocusId = null;
+      this._syncSetupEscListener(false);
+      [
+        "_wizPortalUrl", "_wizLocation", "_wizBonus", "_wizPenalty", "_wizForward",
+        "_wizPrice", "_wizMotivPct", "_wizFixedM2", "_wizAreaM2", "_wizFixedYear",
+        "_wizAcontoYear", "_wizEfPrice", "_wizEfBonus", "_wizEfPenalty", "_wizEfMotivPct",
+        "_wizEfForward", "_wizEfFixedM2", "_wizEfAreaM2", "_wizEfFixedYear", "_wizEfAcontoYear",
+        "_wizNotify", "_wizNotifyCustom", "_wizMitidUser",
+      ].forEach((k) => { this[k] = undefined; });
+      if (this._qrTimer) { clearInterval(this._qrTimer); this._qrTimer = null; }
+      this._mitidQr = "";
+      this._mitidQrFrames = [];
+      this._mitidQrIdx = 0;
+      this._mitidOtp = "";
+      this._mitidErr = "";
+      this._startingSync = false;
       if (!this.shadowRoot) this.attachShadow({ mode: "open" });
       if (typeof this.setAttribute === "function") this.setAttribute("data-kmd-card-version", VER);
+      if (prevEntity !== nextEntity && this._hass && this.isConnected !== false) {
+        this._subscribeMitid(this._hass);
+      }
       this._render();
     }
 
     _resolveEntity() {
       const states = this._hass?.states || {};
-      if (this._config?.entity && states[this._config.entity]) return states[this._config.entity];
+      if (this._config?.entity) {
+        this._resolvedEntityId = null;
+        return states[this._config.entity] || null;
+      }
       if (this._resolvedEntityId && states[this._resolvedEntityId]) return states[this._resolvedEntityId];
       this._resolvedEntityId = null;
       const all = Object.values(states);
@@ -389,8 +428,9 @@
         } catch (err) {
           if (err?.code === "unauthorized") throw err;
         }
+        if (this.isConnected === false) return;
       }
-      if (typeof this._hass.callService === "function") {
+      if (typeof this._hass?.callService === "function") {
         await this._hass.callService("kmd_easy_energy", cmd, payload);
       }
     }
@@ -415,7 +455,29 @@
       return st.entity_id;
     }
 
+    _syncSetupEscListener(active) {
+      if (typeof window === "undefined") return;
+      if (active) {
+        if (!this._onSetupEscKey && typeof window.addEventListener === "function") {
+          this._onSetupEscKey = (ev) => {
+            if (ev?.key === "Escape" && this._setupOpen) {
+              ev.preventDefault?.();
+              this._setupOpen = false;
+              this._pendingSetupFocus = "return";
+              this._syncSetupEscListener(false);
+              this._render();
+            }
+          };
+          window.addEventListener("keydown", this._onSetupEscKey);
+        }
+      } else if (this._onSetupEscKey && typeof window.removeEventListener === "function") {
+        window.removeEventListener("keydown", this._onSetupEscKey);
+        this._onSetupEscKey = null;
+      }
+    }
+
     _unsubscribeMitid() {
+      this._mitidSubSeq = (this._mitidSubSeq || 0) + 1;
       const unsub = this._unsubMitid;
       this._unsubMitid = null;
       this._mitidSubEntryId = undefined;
@@ -428,14 +490,16 @@
     // Works for non-admin users (wall tablets) and never touches the event bus /
     // recorder. The bus event kmd_easy_energy_mitid_challenge only carries status.
     _subscribeMitid(hass) {
-      if (!hass?.connection?.subscribeMessage) return;
+      if (this.isConnected === false || !hass?.connection?.subscribeMessage) return;
       const st = this._resolveEntity();
       const targetEntryId = st?.attributes?.entry_id ? String(st.attributes.entry_id) : "";
       if (this._unsubMitid) {
         if (this._mitidSubEntryId === targetEntryId || !targetEntryId) return;
         this._unsubscribeMitid();
       }
+      const seq = (this._mitidSubSeq = (this._mitidSubSeq || 0) + 1);
       const onMsg = (d) => {
+        if (this.isConnected === false || this._mitidSubSeq !== seq) return;
         d = d || {};
         const curSt = this._resolveEntity();
         const entryId = curSt?.attributes?.entry_id;
@@ -472,12 +536,19 @@
         : { type: "kmd_easy_energy/mitid/subscribe" };
       this._mitidSubEntryId = targetEntryId;
       const p = hass.connection.subscribeMessage(onMsg, subPayload);
+      if (this.isConnected === false || this._mitidSubSeq !== seq) {
+        if (typeof p === "function") p();
+        else if (p && typeof p.then === "function") p.then((fn) => fn && fn()).catch(() => {});
+        return;
+      }
       this._unsubMitid = p;
       if (p && typeof p.catch === "function") {
         p.catch((err) => {
           console.warn("kmd-easy-energy-card: MitID live subscription failed", err);
-          this._unsubMitid = null;
-          this._mitidSubEntryId = undefined;
+          if (this._mitidSubSeq === seq) {
+            this._unsubMitid = null;
+            this._mitidSubEntryId = undefined;
+          }
         });
       }
     }
@@ -487,12 +558,17 @@
     // the <img> src, so the card is not re-rendered on every frame.
     _syncQrAnimation() {
       const frames = this._mitidQrFrames || [];
-      if (frames.length < 2) {
+      if (this.isConnected === false || frames.length < 2) {
         if (this._qrTimer) { clearInterval(this._qrTimer); this._qrTimer = null; }
         return;
       }
       if (this._qrTimer) return;
       this._qrTimer = setInterval(() => {
+        if (this.isConnected === false) {
+          clearInterval(this._qrTimer);
+          this._qrTimer = null;
+          return;
+        }
         const fr = this._mitidQrFrames || [];
         if (fr.length < 2) { clearInterval(this._qrTimer); this._qrTimer = null; return; }
         this._mitidQrIdx = ((this._mitidQrIdx || 0) + 1) % fr.length;
@@ -519,8 +595,11 @@
     }
 
     connectedCallback() {
-      if (this._hass) this._subscribeMitid(this._hass);
-      if ((this._mitidQrFrames || []).length >= 2) this._syncQrAnimation();
+      if (this.isConnected !== false) {
+        if (this._hass) this._subscribeMitid(this._hass);
+        if ((this._mitidQrFrames || []).length >= 2) this._syncQrAnimation();
+        if (this._setupOpen) this._syncSetupEscListener(true);
+      }
       const checkWidth = () => {
         const wide = this._isDesktopWide();
         if (this._lastDesktopWide !== undefined && wide !== this._lastDesktopWide) {
@@ -538,6 +617,7 @@
 
     disconnectedCallback() {
       this._unsubscribeMitid();
+      this._syncSetupEscListener(false);
       if (this._qrTimer) { clearInterval(this._qrTimer); this._qrTimer = null; }
       this._clearPendingTimers();
       if (this._ro) { this._ro.disconnect(); this._ro = null; }
@@ -586,7 +666,7 @@
       const isDark = Boolean(hass?.themes?.darkMode);
       if (typeof this.toggleAttribute === "function") this.toggleAttribute("dark", isDark);
       const st = this._resolveEntity();
-      this._subscribeMitid(hass);
+      if (this.isConnected !== false) this._subscribeMitid(hass);
       const statusEnt = this._config?.status_entity;
       const syncSt = statusEnt ? (hass?.states?.[statusEnt]?.state || "") : "";
       const capsSig = Array.isArray(st?.attributes?.capabilities) ? st.attributes.capabilities.join(",") : "";
@@ -609,6 +689,9 @@
     }
 
     _renderMonthlySvg(mCur, mPrev, mTemp, curYr, prevYr, t, mCost = {}) {
+      const _lang = this._config?.language === "en" ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const W = 540, H = 235, pad = { l: 48, r: 38, t: 26, b: 32 };
       const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
       const vals = MONTHS.flatMap((m) => [mCur[m], mPrev[m]]).filter((v) => typeof v === "number");
@@ -676,13 +759,16 @@
       if (pts.length > 1) {
         line += `<path d="${toPath(pts)}" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
         pts.forEach(([x, y, tip]) => {
-          line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="#0ea5e9" stroke="var(--card-background-color, #fff)" stroke-width="1.4" tabindex="0" data-tip="${esc(tip)}"/>`;
+          line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="#0ea5e9" stroke="var(--_card-bg, #fff)" stroke-width="1.4" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
       }
       return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gHeat" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f97316"/><stop offset="100%" stop-color="#ef4444"/></linearGradient></defs>${grid}${bars}${line}</svg>`;
     }
 
     _renderReturnTempSvg(rtMonthly, bonusT, penaltyT, curYr, expMonthly = {}, allowBonus = true, isEn = false) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const W = 540, H = 225, pad = { l: 42, r: 14, t: 28, b: 32 };
       const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
       const expVals = MONTHS.map((m) => expMonthly?.[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
@@ -758,13 +844,16 @@
       if (expPts.length >= 1) {
         expPts.forEach(([x, y, m, mExp]) => {
           const expDotTip = isEn ? `Expected return ${m} ${curYr}: ${fmtDec(mExp)} °C` : `Forventet retur ${m} ${curYr}: ${fmtDec(mExp)} °C`;
-          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="#0ea5e9" stroke="var(--ha-card-background, var(--card-background-color, #fff))" stroke-width="1.2" tabindex="0" data-tip="${esc(expDotTip)}"/>`;
+          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="#0ea5e9" stroke="var(--_card-bg, #fff)" stroke-width="1.2" tabindex="0" data-tip="${esc(expDotTip)}"/>`;
         });
       }
       return `<svg viewBox="0 0 ${W} ${H}" class="svg">${grid}${bars}${expLine}</svg>`;
     }
 
     _renderCoolingSvg(coolMonthly, lowLimit, highLimit, curYr, isEn = false) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const W = 540, H = 225, pad = { l: 42, r: 14, t: 28, b: 32 };
       const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
       const barVals = MONTHS.map((m) => coolMonthly?.[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
@@ -818,6 +907,9 @@
     }
 
     _renderHourlyAvgSvg(hourly, bonusT, peakInfo, isEn = false) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const kwh = Array.isArray(hourly?.kwh) ? hourly.kwh : [];
       const rt = Array.isArray(hourly?.ret_temp) ? hourly.ret_temp : [];
       const W = 540, H = 230, pad = { l: 40, r: 42, t: 28, b: 32 };
@@ -887,13 +979,15 @@
         const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
         line = `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round"/>`;
         pts.forEach(([x, y, tip]) => {
-          line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="#0ea5e9" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+          line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="#0ea5e9" stroke="var(--_card-bg, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
       }
       return `<svg viewBox="0 0 ${W} ${H}" class="svg">${grid}${bars}${line}</svg>`;
     }
 
     _computeMtdYtdBars(ann, mPrev, dy, curYr, prevYr, isEn = false) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
       const days = dy?.days || {};
       const entries = Object.keys(days).map((k) => [parseInt(k, 10), days[k]]).filter(([d, v]) => !Number.isNaN(d) && typeof v === "number" && Number.isFinite(v)).sort((a, b) => a[0] - b[0]);
       const hasTrailingPartial = entries.length > 2 && (dy?.latest_complete === false || entries[entries.length - 1][1] < 10);
@@ -938,6 +1032,9 @@
     }
 
     _renderMtdVsYtdSvg(ann, mPrev, dy, curYr, prevYr, precomputedBars = null, isEn = false) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const barsData = precomputedBars || this._computeMtdYtdBars(ann, mPrev, dy, curYr, prevYr, isEn);
 
       const W = 540, H = 235, pad = { l: 44, r: 16, t: 30, b: 48 };
@@ -968,6 +1065,9 @@
     }
 
     _renderDailySvg(daily, dailyTemp, t, wide = false, precomputedClean = null, isEforsyning = false, isEn = false, dailyM3Days = null) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const clean = precomputedClean || this._cleanDailyEntries(daily);
       if (clean.length === 0) return `<div class="empty">${esc(t.no_daily)}</div>`;
 
@@ -1037,7 +1137,7 @@
         const expPath = expPts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
         expLine = `<path d="${expPath}" fill="none" stroke="#22c55e" stroke-width="2.1" stroke-dasharray="5,3" stroke-linecap="round" stroke-linejoin="round" data-role="expected-kwh-curve"/>`;
         expPts.forEach(([x, y, tip]) => {
-          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="#16a34a" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="#16a34a" stroke="var(--_card-bg, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
       }
 
@@ -1046,13 +1146,16 @@
         const path = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
         line = `<path d="${path}" fill="none" stroke="#38bdf8" stroke-width="2.3"/>`;
         pts.forEach(([x, y, tip]) => {
-          line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="#0ea5e9" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+          line += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="#0ea5e9" stroke="var(--_card-bg, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
       }
       return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb923c"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs>${grid}${bars}${expLine}${line}</svg>`;
     }
 
     _renderTempProfileSvg(fwdMap, retMap, expMap, keys, mode, curYr, isEn) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const W = 540, H = 230, pad = { l: 42, r: 16, t: 28, b: 32 };
       const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
       const allVals = [];
@@ -1126,8 +1229,8 @@
 
       let dots = "";
       pairedPts.forEach((p, idx) => {
-        dots += `<circle cx="${p.cx.toFixed(1)}" cy="${p.yF.toFixed(1)}" r="3.5" fill="#ef4444" stroke="var(--card-background-color, #fff)" stroke-width="1.2" tabindex="0" data-tip="${esc(p.tip)}"/>`;
-        dots += `<circle cx="${p.cx.toFixed(1)}" cy="${p.yR.toFixed(1)}" r="3.5" fill="#0ea5e9" stroke="var(--card-background-color, #fff)" stroke-width="1.2" tabindex="0" data-tip="${esc(p.tip)}"/>`;
+        dots += `<circle cx="${p.cx.toFixed(1)}" cy="${p.yF.toFixed(1)}" r="3.5" fill="#ef4444" stroke="var(--_card-bg, #fff)" stroke-width="1.2" tabindex="0" data-tip="${esc(p.tip)}"/>`;
+        dots += `<circle cx="${p.cx.toFixed(1)}" cy="${p.yR.toFixed(1)}" r="3.5" fill="#0ea5e9" stroke="var(--_card-bg, #fff)" stroke-width="1.2" tabindex="0" data-tip="${esc(p.tip)}"/>`;
         if (idx === pairedPts.length - 1 && p.dt > 0) {
           const midY = (p.yF + p.yR) / 2 + 4;
           const badgeX = Math.min(W - pad.r - 4, p.cx - 4);
@@ -1135,12 +1238,15 @@
         }
       });
       expPts.forEach(([x, y, tip]) => {
-        dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="#22c55e" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+        dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="#22c55e" stroke="var(--_card-bg, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
       });
       return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gDeltaT" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ef4444" stop-opacity="0.22"/><stop offset="100%" stop-color="#0ea5e9" stop-opacity="0.10"/></linearGradient></defs>${grid}${band}${expLine}${fwdLine}${retLine}${dots}${labels}</svg>`;
     }
 
     _renderDailyVolumeSvg(cleanM3Entries, m3Obj, coolDailyDays, daily, isEforsyning, isEn) {
+      const _lang = isEn ? "en" : "da";
+      const fmtInt = (n) => _fmtInt(n, _lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       if (!cleanM3Entries || cleanM3Entries.length < 2) return "";
       const ymPrefix = (m3Obj?.latest_date || daily?.latest_date || new Date().toISOString().slice(0, 7)).slice(0, 7);
       const hasValidYm = /^\d{4}-\d{2}$/.test(ymPrefix);
@@ -1212,7 +1318,7 @@
         const d = expPts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
         expLine = `<path d="${d}" fill="none" stroke="#f59e0b" stroke-width="2.1" stroke-dasharray="5,3" stroke-linecap="round" stroke-linejoin="round" data-role="expected-m3-curve"/>`;
         expPts.forEach(([x, y, tip]) => {
-          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="#d97706" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+          expLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="#d97706" stroke="var(--_card-bg, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
       }
       let coolLine = "";
@@ -1220,13 +1326,15 @@
         const d = coolPts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
         coolLine = `<path d="${d}" fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
         coolPts.forEach(([x, y, tip]) => {
-          coolLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="#10b981" stroke="var(--card-background-color, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
+          coolLine += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="#10b981" stroke="var(--_card-bg, #fff)" stroke-width="1" tabindex="0" data-tip="${esc(tip)}"/>`;
         });
       }
       return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gVol" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>${grid}${bars}${expLine}${coolLine}</svg>`;
     }
 
     _renderTempCorrelationSvg(corr, isEn) {
+      const _lang = isEn ? "en" : "da";
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const pts = Array.isArray(corr?.points) ? corr.points : [];
       if (pts.length < 10) return "";
       const fitLine = Array.isArray(corr?.fit_line) ? corr.fit_line : [];
@@ -1235,7 +1343,6 @@
 
       const xs = pts.map((p) => Number(p[1])).filter(Number.isFinite);
       const ys = pts.map((p) => Number(p[2])).filter(Number.isFinite);
-      const fitYs = fitLine.map((p) => Number(p[1])).filter(Number.isFinite);
       if (!xs.length || !ys.length) return "";
       let minX = Math.floor(Math.min(...xs) - 1);
       let maxX = Math.ceil(Math.max(...xs) + 1);
@@ -1243,9 +1350,39 @@
         minX -= 2;
         maxX += 2;
       }
-      const maxY = Math.max(20, ...ys.map((v) => v * 1.12), ...fitYs.map((v) => v * 1.08));
+      const fitInRangeYs = [];
+      for (let i = 0; i < fitLine.length; i++) {
+        const x = Number(fitLine[i]?.[0]);
+        const y = Number(fitLine[i]?.[1]);
+        if (Number.isFinite(x) && Number.isFinite(y) && x >= minX && x <= maxX) fitInRangeYs.push(y);
+        if (i < fitLine.length - 1) {
+          const x2 = Number(fitLine[i + 1]?.[0]);
+          const y2 = Number(fitLine[i + 1]?.[1]);
+          if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(x2) && Number.isFinite(y2) && Math.abs(x2 - x) > 1e-9) {
+            for (const bx of [minX, maxX]) {
+              const t = (bx - x) / (x2 - x);
+              if (t >= 0 && t <= 1) fitInRangeYs.push(y + t * (y2 - y));
+            }
+          }
+        }
+      }
+      const maxY = Math.max(20, ...ys.map((v) => v * 1.12), ...fitInRangeYs.filter((v) => v >= 0).map((v) => v * 1.08));
       const xPos = (t) => pad.l + ((t - minX) / Math.max(1, maxX - minX)) * cw;
       const yPos = (k) => pad.t + ch - (k / maxY) * ch;
+      const clipSeg = (x0, y0, x1, y1, xmin, xmax, ymin, ymax) => {
+        const dx = x1 - x0, dy = y1 - y0;
+        let t0 = 0, t1 = 1;
+        const checks = [[-dx, x0 - xmin], [dx, xmax - x0], [-dy, y0 - ymin], [dy, ymax - y0]];
+        for (const [p, q] of checks) {
+          if (Math.abs(p) < 1e-12) { if (q < 0) return null; }
+          else {
+            const r = q / p;
+            if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; }
+            else { if (r < t0) return null; if (r < t1) t1 = r; }
+          }
+        }
+        return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
+      };
 
       let grid = `<text x="${pad.l - 6}" y="13" text-anchor="end" class="ax-unit">kWh</text><text x="${W - pad.r}" y="${H - 4}" text-anchor="end" class="ax-unit">${isEn ? "Outdoor °C" : "Udetemp °C"}</text>`;
       const yStep = niceStep(maxY, 4);
@@ -1268,8 +1405,19 @@
 
       let trend = "";
       if (corr.reliable && fitLine.length >= 2) {
-        const d = fitLine.map((p, i) => `${i === 0 ? "M" : "L"}${xPos(p[0]).toFixed(1)},${yPos(p[1]).toFixed(1)}`).join(" ");
-        trend = `<path d="${d}" fill="none" stroke="#f97316" stroke-width="2.5" stroke-dasharray="6,4" stroke-linecap="round" data-role="temp-corr-line"/>`;
+        const parts = [];
+        for (let i = 0; i < fitLine.length - 1; i++) {
+          const x0 = Number(fitLine[i]?.[0]), y0 = Number(fitLine[i]?.[1]);
+          const x1 = Number(fitLine[i + 1]?.[0]), y1 = Number(fitLine[i + 1]?.[1]);
+          if (![x0, y0, x1, y1].every(Number.isFinite)) continue;
+          const clipped = clipSeg(x0, y0, x1, y1, minX, maxX, 0, maxY);
+          if (clipped) {
+            parts.push(`M${xPos(clipped[0]).toFixed(1)},${yPos(clipped[1]).toFixed(1)} L${xPos(clipped[2]).toFixed(1)},${yPos(clipped[3]).toFixed(1)}`);
+          }
+        }
+        if (parts.length) {
+          trend = `<defs><clipPath id="kmdTempCorrClip"><rect x="${pad.l}" y="${pad.t}" width="${cw}" height="${ch}"/></clipPath></defs><path d="${parts.join(" ")}" fill="none" stroke="#f97316" stroke-width="2.5" stroke-dasharray="6,4" stroke-linecap="round" clip-path="url(#kmdTempCorrClip)" data-role="temp-corr-line"/>`;
+        }
       }
       const evalFit = (t) => {
         if (!corr.reliable || fitLine.length < 2) return null;
@@ -1297,8 +1445,8 @@
         const lastTxt = isLast ? ` (${isEn ? "latest" : "seneste"})` : "";
         const tip = `${dLbl}${lastTxt}: ${fmtDec(tc, 1)} °C · ${fmtDec(kv, 1)} kWh${expTxt}`;
         dots += isLast
-          ? `<circle cx="${xPos(tc).toFixed(1)}" cy="${yPos(kv).toFixed(1)}" r="5.5" fill="#f97316" stroke="var(--card-background-color, #fff)" stroke-width="1.8" tabindex="0" data-tip="${esc(tip)}"/>`
-          : `<circle cx="${xPos(tc).toFixed(1)}" cy="${yPos(kv).toFixed(1)}" r="3.8" fill="#38bdf8" fill-opacity="0.82" stroke="var(--card-background-color, #fff)" stroke-width="0.9" tabindex="0" data-tip="${esc(tip)}"/>`;
+          ? `<circle cx="${xPos(tc).toFixed(1)}" cy="${yPos(kv).toFixed(1)}" r="5.5" fill="#f97316" stroke="var(--_card-bg, #fff)" stroke-width="1.8" tabindex="0" data-tip="${esc(tip)}"/>`
+          : `<circle cx="${xPos(tc).toFixed(1)}" cy="${yPos(kv).toFixed(1)}" r="3.8" fill="#38bdf8" fill-opacity="0.82" stroke="var(--_card-bg, #fff)" stroke-width="0.9" tabindex="0" data-tip="${esc(tip)}"/>`;
       });
       return `<svg viewBox="0 0 ${W} ${H}" class="svg">${grid}${trend}${dots}</svg>`;
     }
@@ -1308,6 +1456,8 @@
       const cfg = this._config || {};
       const lang = cfg.language === "en" ? "en" : "da";
       const isEn = lang === "en";
+      const fmtInt = (n) => _fmtInt(n, lang);
+      const fmtDec = (n, d = 1) => _fmtDec(n, d, lang);
       const isCompact = cfg.layout === "compact";
       const t = I18N[lang];
       const st = this._resolveEntity();
@@ -1389,14 +1539,16 @@
       const backend = a.backend || "kmd";
       const isKmdBackend = backend === "kmd";
       const hasMitid = capList ? capList.includes("mitid") : backend === "kmd";
-      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On", webtools: "KMD EnergyKey / Webtools", verdo: "Verdo Selvbetjening" }[backend] || "KMD Easy Energy");
+      const dataSource = a.data_source || ({ eforsyning: "E|Forsyning", wattson: "Watts On", webtools: "KMD EnergyKey / Webtools", verdo: "Verdo Selvbetjening", forsyningonline: "Forsyning Online" }[backend] || "KMD Easy Energy");
       const loginHow = backend === "wattson"
         ? (isEn ? "Login with your Watts On account (browser login, password is not stored)" : "Login med din Watts On-konto (browser-login, din adgangskode gemmes ikke)")
         : (backend === "webtools"
           ? (isEn ? "Login with username and password from Webtools (no MitID)" : "Login med brugernavn og adgangskode fra Webtools (ingen MitID)")
           : (backend === "verdo"
             ? (isEn ? "Login with email and password from Verdo Self-service (no MitID)" : "Login med e-mail og adgangskode fra Verdo Selvbetjening (ingen MitID)")
-            : (isEn ? "Login with consumer number/PIN or email/password" : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode")));
+            : (backend === "forsyningonline"
+              ? (isEn ? "Login with username and password from Forsyning Online (no MitID)" : "Login med brugernavn og adgangskode fra Forsyning Online (ingen MitID)")
+              : (isEn ? "Login with consumer number/PIN or email/password" : "Login med forbrugernummer/webpinkode eller e-mail/adgangskode"))));
       const rawStateNum = st && st.state !== "unknown" && st.state !== "unavailable" && st.state !== "" && st.state !== null && st.state !== undefined
         ? Number(st.state)
         : NaN;
@@ -1616,7 +1768,7 @@
       const coolDailyDays = coolObj.daily_days || {};
       const dailyVolHasCool = showDailyVolumeChart && cleanM3Entries.filter(([d]) => typeof coolDailyDays[String(d)] === "number" && coolDailyDays[String(d)] > 0).length >= 2;
 
-      const showTempCorrChart = Boolean(dailyCorr && Array.isArray(dailyCorr.points) && dailyCorr.points.length >= 10);
+      const showTempCorrChart = has("daily") && Boolean(dailyCorr && Array.isArray(dailyCorr.points) && dailyCorr.points.length >= 10);
 
       const chartCount = [
         showMonthlyChart,
@@ -1633,7 +1785,7 @@
       this._lastDesktopWide = isDesktopWide;
       const wideDaily = chartCount % 2 === 1 && isDesktopWide;
 
-      const showInsTempCorr = ins.temp_r2_pct != null || ins.baseload_kwh_mo != null || Boolean(dailyCorr && dailyCorr.days >= 10);
+      const showInsTempCorr = (has("monthly") && (ins.temp_r2_pct != null || ins.baseload_kwh_mo != null)) || (has("daily") && Boolean(dailyCorr && dailyCorr.days >= 10));
       const showInsHourly = showHourlyChart;
       const showInsReturnTemp = showReturnTempKpi;
       const showInsCooling = showCoolingKpi && !showInsReturnTemp;
@@ -1671,6 +1823,7 @@
         ? `<div class="mitid-box otp" role="region" aria-live="polite"><div>🔑 ${isEn ? "Enter this 4-digit one-time code in the MitID app:" : "Indtast denne 4-cifrede engangskode i MitID-appen:"}</div><div class="otp-digits">${esc(otpCode.split("").join(" "))}</div></div>`
         : (qrSvg ? `<div class="mitid-box qr" role="region" aria-live="polite"><div>📲 ${isEn ? "Scan the QR code with the MitID app on your phone:" : "Scan QR-koden med MitID-appen på din telefon:"}</div><div class="qr-wrap"><img id="mitidQrImg" src="${esc(this._qrDataUrl((this._mitidQrFrames || [])[this._mitidQrIdx || 0] || qrSvg))}" alt="${isEn ? "MitID QR code" : "MitID QR-kode"}" /></div><div class="qr-hint">${isEn ? "The code rotates every second — hold your phone steady in front of the screen. If you are on the same phone as the MitID app, enable one-time codes in MitID (Menu → Approve with QR or one-time codes → One-time codes)." : "Koden skifter hvert sekund — hold telefonen roligt foran skærmen. Står kortet på samme telefon som MitID-appen, kan QR-koden ikke scannes — slå i stedet engangskoder til i MitID-appen (Menu → Godkend med QR- eller engangskoder → Engangskoder)."}</div></div>` : "");
 
+      const isSensorUnavailable = Boolean(st && (st.state === "unavailable" || st.state === "unknown"));
       // Dynamic Mushroom-style banner state
       let bannerIcon = isToday ? "✓" : "↻";
       let bannerTone = isToday ? "ok" : "orange";
@@ -1680,6 +1833,16 @@
           ? (isEn ? "Sync district heating (MitID)" : "Synkroniser fjernvarme (MitID)")
           : (isEn ? "Sync district heating" : "Synkroniser fjernvarme"));
       let bannerSub = `${freshText} · ${isEn ? "Tap to sync" : "Tryk for at synkronisere"}`;
+      if (isSensorUnavailable) {
+        bannerIcon = "!";
+        bannerTone = "amber";
+        bannerTitle = st.state === "unavailable"
+          ? (isEn ? `${activeUtil.name} · Sensor unavailable` : `${activeUtil.name} · Sensor utilgængelig`)
+          : (isEn ? `${activeUtil.name} · Sensor state unknown` : `${activeUtil.name} · Sensorstatus ukendt`);
+        bannerSub = isEn
+          ? `Showing last known data (${freshText}) · Tap to sync`
+          : `Viser senest kendte data (${freshText}) · Tryk for at synkronisere`;
+      }
       if (hasSyncMsg) {
         if (syncMsg.startsWith("Fejl") || syncMsg.startsWith("Error")) {
           bannerIcon = "!";
@@ -1735,7 +1898,7 @@
               </div>
             </div>`;
       const efOnboard = `
-          <div class="onboard" id="onboardCard"${!isInitialSetup ? ` role="dialog" aria-modal="true" aria-label="${esc(isEn ? "Utility settings" : "Værk & indstillinger")}"` : ""}>
+          <div class="onboard" id="onboardCard"${!isInitialSetup ? ` role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(isEn ? "Utility settings" : "Værk & indstillinger")}"` : ""}>
             <div class="ob-head">
               <div class="tb-left">
                 <span class="tb-title">🔥 ${esc(activeUtil.name)} — ${esc(dataSource)}</span>
@@ -1870,6 +2033,34 @@
         }
       }
       const activeManualHint = (manualHint && !dismissedHints.has(manualHint.key)) ? manualHint : null;
+      const betaProbe = (a.beta_probe && typeof a.beta_probe === "object") ? a.beta_probe : null;
+      const betaIssueNum = Number(betaProbe?.issue_number || 155);
+      const betaSummary = String(betaProbe?.summary_text || "").trim();
+      const showBetaReq = utilStatus !== "confirmed" && (backend === "forsyningonline" || Boolean(betaProbe));
+      const betaMsg = betaProbe?.probe_only
+        ? (isEn
+          ? `Login to <b>${esc(activeUtil.name)}</b> succeeded, but 0 district-heating rows matched yet. Copy the sanitized test log and share it on <b>#${betaIssueNum}</b> so we can finish the parser.`
+          : `Login mod <b>${esc(activeUtil.name)}</b> lykkedes, men 0 fjernvarmerækker matchede endnu. Kopiér den rensede test-log og del den i <b>#${betaIssueNum}</b>, så vi kan færdiggøre parseren.`)
+        : (hasData
+          ? (isEn
+            ? `Data was extracted from <b>${esc(activeUtil.name)}</b>! Copy the sanitized test log and share it on <b>#${betaIssueNum}</b> so we can verify and mark the utility as ✅ Confirmed.`
+            : `Data er hentet fra <b>${esc(activeUtil.name)}</b>! Kopiér den rensede test-log og del den i <b>#${betaIssueNum}</b>, så vi kan bekræfte værket som ✅ Bekræftet.`)
+          : (isEn
+            ? `Beta test for <b>${esc(activeUtil.name)}</b> (#${betaIssueNum}). Run your first sync, then copy the sanitized test log and share it on GitHub.`
+            : `Beta-test for <b>${esc(activeUtil.name)}</b> (#${betaIssueNum}). Kør første synkronisering, kopiér den rensede test-log og del den på GitHub.`));
+      const betaFeedbackBar = showBetaReq
+        ? `<div class="beta-req-bar" data-section="beta-feedback-required" role="region" aria-label="${esc(isEn ? `Required test feedback #${betaIssueNum}` : `Tilbagemelding påkrævet #${betaIssueNum}`)}">
+            <div class="beta-req-head">
+              <span class="beta-req-title">🧪 ${isEn ? `Feedback required (#${betaIssueNum})` : `Tilbagemelding påkrævet (#${betaIssueNum})`}</span>
+              <div class="bn-btns">
+                <button class="btn primary" id="betaCopyLogBtn">${this._fbCopied ? (isEn ? "✅ Copied!" : "✅ Kopieret!") : (isEn ? "📋 Copy test log" : "📋 Kopiér test-log")}</button>
+                <button class="btn" id="betaOpenIssueBtn">${isEn ? `💬 Open #${betaIssueNum} ↗` : `💬 Åbn #${betaIssueNum} på GitHub ↗`}</button>
+              </div>
+            </div>
+            <div>${betaMsg}</div>
+            ${betaSummary ? `<details class="beta-req-details"><summary>${isEn ? "Preview sanitized test log (no tokens, GUIDs, names or consumption values)" : "Forhåndsvis renset test-log (ingen tokens, GUID'er, navne eller forbrugstal)"}</summary><pre class="beta-req-pre">${esc(betaSummary)}</pre></details>` : ""}
+          </div>`
+        : "";
       const costHint = activeManualHint
         ? `<div class="manual-hint" data-section="manual-hint" data-hint-key="${esc(activeManualHint.key)}" role="note">
             <span class="mh-txt">💡 ${esc(activeManualHint.text)} <button class="link-btn" id="costHintSetupBtn">${esc(activeManualHint.btn)}</button></span>
@@ -1879,12 +2070,23 @@
 
       this.shadowRoot.innerHTML = `
         <style>
-          :host { display: block; font-family: inherit; color: var(--primary-text-color); }
+          :host {
+            display: block; font-family: inherit;
+            --_card-bg: var(--ha-card-background, var(--card-background-color, #fff));
+            --_fg: var(--primary-text-color, #1f2937);
+            --_fg-muted: var(--secondary-text-color, #475569);
+            color: var(--_fg);
+          }
+          :host([dark]) {
+            --_card-bg: var(--ha-card-background, var(--card-background-color, #1c1c1c));
+            --_fg: var(--primary-text-color, #f1f5f9);
+            --_fg-muted: var(--secondary-text-color, #cbd5e1);
+          }
           .wrap { display: flex; flex-direction: column; gap: 14px; max-width: 1480px; margin: 0 auto; width: 100%; box-sizing: border-box; position: relative; container-type: inline-size; }
           .topbar {
             display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
             padding: 12px 16px; border-radius: var(--ha-card-border-radius, 18px);
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 68%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 68%, transparent);
             backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
             border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(148,163,184,0.28))); box-shadow: 0 6px 20px rgba(0,0,0,0.08);
           }
@@ -1894,12 +2096,13 @@
           select.util-sel {
             padding: 7px 10px; border-radius: 11px; font-size: 12.5px; font-weight: 600;
             background: var(--secondary-background-color, rgba(148,163,184,0.16));
-            color: var(--primary-text-color); border: 1px solid rgba(148,163,184,0.35);
+            color: var(--_fg); border: 1px solid rgba(148,163,184,0.35);
           }
           button.btn {
+            min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
             padding: 7px 12px; border-radius: 11px; font-size: 12.5px; font-weight: 700; cursor: pointer;
             border: 1px solid rgba(148,163,184,0.35); background: rgba(249,115,22,0.16);
-            color: var(--primary-text-color); transition: opacity 0.15s;
+            color: var(--_fg); transition: opacity 0.15s;
           }
           button.btn.login { background: rgba(14,165,233,0.18); border-color: rgba(14,165,233,0.4); }
           button.btn:hover { opacity: 0.85; }
@@ -1911,54 +2114,54 @@
             padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
             background: rgba(148,163,184,0.16); border: 1px solid rgba(148,163,184,0.3);
           }
-          .badge.ok { background: rgba(34,197,94,0.16); color: #15803d; border-color: rgba(34,197,94,0.35); }
-          .badge.warn { background: rgba(245,158,11,0.18); color: #b45309; border-color: rgba(245,158,11,0.35); }
+          .badge.ok { background: rgba(34,197,94,0.16); color: #166534; border-color: rgba(34,197,94,0.35); }
+          .badge.warn { background: rgba(245,158,11,0.18); color: #92400e; border-color: rgba(245,158,11,0.35); }
           .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
           .kpi {
             padding: 13px 15px; border-radius: var(--ha-card-border-radius, 18px); min-width: 0;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 64%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 64%, transparent);
             backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
             border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(148,163,184,0.28))); box-shadow: 0 6px 20px rgba(0,0,0,0.08);
           }
           .kpi[data-more-info] { cursor: pointer; transition: transform 0.12s ease, border-color 0.15s ease; }
           .kpi[data-more-info]:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--primary-color, #0369a1) 45%, transparent); }
-          .k-lbl { font-size: 12px; font-weight: 700; color: var(--secondary-text-color); }
+          .k-lbl { font-size: 12px; font-weight: 700; color: var(--_fg-muted); }
           .k-val { font-size: 21px; font-weight: 800; margin: 4px 0 2px; }
-          .k-sub { font-size: 12px; font-weight: 600; color: var(--secondary-text-color); }
-          .good { color: #15803d; } .warn { color: #b45309; } .bad { color: #b91c1c; }
+          .k-sub { font-size: 12px; font-weight: 600; color: var(--_fg-muted); }
+          .good { color: #166534; } .warn { color: #92400e; } .bad { color: #b91c1c; }
           .grid2 { display: grid; grid-template-columns: 1fr; gap: 14px; }
           .panel {
             padding: 16px 18px; border-radius: var(--ha-card-border-radius, 20px); position: relative; min-width: 0;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 64%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 64%, transparent);
             backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
             border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(148,163,184,0.28))); box-shadow: 0 8px 26px rgba(0,0,0,0.10);
           }
           details.compact-details {
             border-radius: var(--ha-card-border-radius, 18px);
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 55%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 55%, transparent);
             border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(148,163,184,0.28)));
             padding: 10px 14px;
           }
           details.compact-details > summary {
-            cursor: pointer; font-size: 13.5px; font-weight: 800; color: var(--primary-text-color);
+            min-height: 44px; cursor: pointer; font-size: 13.5px; font-weight: 800; color: var(--_fg);
             list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
           }
           details.compact-details[open] > summary { margin-bottom: 12px; }
           .p-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; min-width: 0; }
           .p-title { font-size: 15.5px; font-weight: 800; min-width: 0; overflow-wrap: break-word; }
-          .p-leg { font-size: 12.5px; color: var(--secondary-text-color); display: flex; gap: 6px 10px; flex-wrap: wrap; align-items: center; max-width: 100%; min-width: 0; }
+          .p-leg { font-size: 12.5px; color: var(--_fg-muted); display: flex; gap: 6px 10px; flex-wrap: wrap; align-items: center; max-width: 100%; min-width: 0; }
           .p-leg span { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: break-word; line-height: 1.35; }
           .dot { display: inline-block; flex-shrink: 0; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
           .dash-leg { display: inline-block; flex-shrink: 0; width: 14px; margin-right: 4px; vertical-align: middle; border-top: 2px dashed var(--kmd-temp-axis-color, #0369a1); opacity: 0.75; }
           .svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: manipulation; }
           .temp-prev { stroke: var(--kmd-temp-axis-color, #0369a1); stroke-opacity: 0.7; }
-          .ax { font-size: 13px; fill: var(--primary-text-color, #1e293b); opacity: 0.88; font-weight: 600; }
-          .ax-sub { font-size: 11.5px; fill: var(--secondary-text-color, #475569); font-weight: 600; }
-          .ax-unit { font-size: 11px; fill: var(--secondary-text-color, #475569); font-weight: 700; }
+          .ax { font-size: 13px; fill: var(--_fg); opacity: 0.88; font-weight: 600; }
+          .ax-sub { font-size: 11.5px; fill: var(--_fg-muted); font-weight: 600; }
+          .ax-unit { font-size: 11px; fill: var(--_fg-muted); font-weight: 700; }
           .ax-t { font-size: 12.5px; fill: var(--kmd-temp-axis-color, #0369a1); font-weight: 700; }
           .ax-bonus { font-size: 12.5px; fill: var(--kmd-bonus-axis-color, #15803d); font-weight: 700; }
           .ax-penalty { font-size: 12.5px; fill: var(--kmd-penalty-axis-color, #b91c1c); font-weight: 700; }
-          .val { font-size: 12px; fill: var(--primary-text-color, #0f172a); font-weight: 800; paint-order: stroke; stroke: var(--ha-card-background, var(--card-background-color, #ffffff)); stroke-width: 4px; stroke-linejoin: round; }
+          .val { font-size: 12px; fill: var(--_fg); font-weight: 800; paint-order: stroke; stroke: var(--_card-bg); stroke-width: 4px; stroke-linejoin: round; }
           .val-sm { font-size: 11.5px; }
           .val-lg { font-size: 13px; }
           rect[data-tip], circle[data-tip] { cursor: pointer; transition: opacity 0.12s ease; }
@@ -1982,91 +2185,114 @@
           .insights { display: grid; grid-template-columns: 1fr; gap: 10px; }
           .ins {
             padding: 13px 15px; border-radius: 16px; min-width: 0;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 55%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 55%, transparent);
             border: 1px solid rgba(148,163,184,0.22); font-size: 13px; line-height: 1.5;
           }
-          .ins-title { display: block; margin-bottom: 5px; font-size: 13.5px; font-weight: 800; color: var(--primary-text-color); }
-          .ins b { font-weight: 700; color: var(--primary-text-color); }
+          .ins-title { display: block; margin-bottom: 5px; font-size: 13.5px; font-weight: 800; color: var(--_fg); }
+          .ins b { font-weight: 700; color: var(--_fg); }
           .fb-bar {
             display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
             padding: 10px 14px; border-radius: 16px; font-size: 12.5px; font-weight: 600;
             background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35);
           }
+          .beta-req-bar {
+            display: flex; flex-direction: column; gap: 8px;
+            padding: 12px 14px; border-radius: 16px; font-size: 12.5px; line-height: 1.45;
+            background: rgba(245,158,11,0.14); border: 1.5px solid rgba(217,119,6,0.55);
+            color: var(--_fg);
+          }
+          .beta-req-head {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+          }
+          .beta-req-title { font-weight: 800; font-size: 13px; }
+          .beta-req-details { font-size: 12px; color: var(--_fg-muted); }
+          .beta-req-details summary { cursor: pointer; font-weight: 600; color: var(--_fg); }
+          .beta-req-pre {
+            margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; font-size: 11px;
+            line-height: 1.38; overflow-x: auto; max-height: 220px; white-space: pre-wrap;
+            word-break: break-word; background: color-mix(in srgb, var(--_card-bg) 82%, transparent);
+            border: 1px solid rgba(148,163,184,0.3); color: var(--_fg);
+          }
+          :host([dark]) .beta-req-bar {
+            background: rgba(245,158,11,0.16); border-color: rgba(251,191,36,0.55);
+          }
           .fb-foot {
             display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-            padding-top: 8px; border-top: 1px solid rgba(148,163,184,0.22); font-size: 12.5px; color: var(--secondary-text-color);
+            padding-top: 8px; border-top: 1px solid rgba(148,163,184,0.22); font-size: 12.5px; color: var(--_fg-muted);
           }
           .hdd-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
           .hdd-pill {
             padding: 4px 9px; border-radius: 10px; font-size: 12px; font-weight: 700;
             background: rgba(245,158,11,0.16); border: 1px solid rgba(245,158,11,0.3);
           }
-          .src-note { font-size: 12px; color: var(--secondary-text-color); margin-top: -6px; padding: 0 4px; }
+          .src-note { font-size: 12px; color: var(--_fg-muted); margin-top: -6px; padding: 0 4px; }
           .manual-hint {
             display: flex; align-items: center; justify-content: space-between; gap: 10px;
             margin-top: -4px; padding: 8px 12px; border-radius: 12px;
-            font-size: 12px; line-height: 1.4; color: var(--secondary-text-color);
+            font-size: 12px; line-height: 1.4; color: var(--_fg-muted);
             background: rgba(148,163,184,0.10); border: 1px solid rgba(148,163,184,0.24);
           }
           .mh-txt { flex: 1 1 auto; min-width: 0; }
           .mh-close {
-            flex-shrink: 0; background: none; border: none; padding: 2px 6px; border-radius: 6px;
-            font-size: 13px; line-height: 1; font-weight: 700; color: var(--secondary-text-color);
+            flex-shrink: 0; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+            background: none; border: none; padding: 2px 6px; border-radius: 6px;
+            font-size: 13px; line-height: 1; font-weight: 700; color: var(--_fg-muted);
             cursor: pointer; opacity: 0.78;
           }
           .mh-close:hover { opacity: 1; background: rgba(148,163,184,0.18); }
-          .link-btn { background: none; border: none; padding: 0; font: inherit; font-weight: 700; color: #0369a1; cursor: pointer; text-decoration: underline; }
+          .link-btn { display: inline; background: none; border: none; padding: 2px 3px; font: inherit; font-weight: 700; color: #0369a1; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
           .sync-nudge {
             display: flex; align-items: center; gap: 8px; margin-top: -6px;
             padding: 7px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; line-height: 1.35;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             background: rgba(14,165,233,0.08); border: 1px solid rgba(14,165,233,0.22);
           }
           .fresh-pill {
             padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
             background: rgba(148,163,184,0.16); border: 1px solid rgba(148,163,184,0.3);
           }
-          .fresh-pill.today { background: rgba(34,197,94,0.16); color: #15803d; border-color: rgba(34,197,94,0.35); }
+          .fresh-pill.today { background: rgba(34,197,94,0.16); color: #166534; border-color: rgba(34,197,94,0.35); }
+          .fresh-pill.warn-pill { background: rgba(245,158,11,0.18); color: #92400e; border-color: rgba(245,158,11,0.35); }
           .banner {
             display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
             padding: 12px 16px; border-radius: var(--ha-card-border-radius, 18px);
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 68%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 68%, transparent);
             backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
             border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(148,163,184,0.28))); box-shadow: 0 6px 20px rgba(0,0,0,0.08);
           }
-          .bn-main { display: flex; align-items: center; gap: 12px; cursor: pointer; flex: 0 1 auto; min-width: 220px; max-width: 100%; border-radius: 12px; padding: 2px 4px; margin: -2px -4px; }
+          .bn-main { display: flex; align-items: center; gap: 12px; cursor: pointer; flex: 0 1 auto; min-width: 220px; min-height: 44px; max-width: 100%; border-radius: 12px; padding: 2px 4px; margin: -2px -4px; }
           .bn-ico {
             width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
             font-size: 16px; font-weight: 800; flex-shrink: 0;
             background: rgba(249,115,22,0.18); color: #c2410c;
           }
-          .bn-ico.ok { background: rgba(34,197,94,0.18); color: #15803d; }
+          .bn-ico.ok { background: rgba(34,197,94,0.18); color: #166534; }
           .bn-ico.blue { background: rgba(14,165,233,0.18); color: #0369a1; }
-          .bn-ico.amber { background: rgba(245,158,11,0.18); color: #b45309; }
+          .bn-ico.amber { background: rgba(245,158,11,0.18); color: #92400e; }
           .bn-ico.red { background: rgba(239,68,68,0.18); color: #b91c1c; }
           .bn-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
           .bn-title { font-size: 14.5px; font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-          .bn-sub { font-size: 12px; font-weight: 600; color: var(--secondary-text-color); }
+          .bn-sub { font-size: 12px; font-weight: 600; color: var(--_fg-muted); }
           .bn-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
           .onboard {
             padding: 18px 20px; border-radius: var(--ha-card-border-radius, 20px); display: flex; flex-direction: column; gap: 14px;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 76%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 76%, transparent);
             backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
             border: 1px solid rgba(14,165,233,0.40); box-shadow: 0 8px 28px rgba(0,0,0,0.12);
           }
           .ob-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-          .ob-note { font-size: 13px; color: var(--secondary-text-color); line-height: 1.45; }
+          .ob-note { font-size: 13px; color: var(--_fg-muted); line-height: 1.45; }
           .ob-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
-          .ob-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--secondary-text-color); min-width: 0; }
-          .ob-field label { font-size: 12px; font-weight: 700; color: var(--secondary-text-color); }
+          .ob-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--_fg-muted); min-width: 0; }
+          .ob-field label { font-size: 12px; font-weight: 700; color: var(--_fg-muted); }
           .ob-field input, .ob-field select {
-            width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; text-overflow: ellipsis;
+            width: 100%; max-width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; text-overflow: ellipsis;
             padding: 8px 10px; border-radius: 10px; font-size: 13px; font-weight: 600;
             background: var(--secondary-background-color, rgba(148,163,184,0.16));
-            color: var(--primary-text-color); border: 1px solid rgba(148,163,184,0.35);
+            color: var(--_fg); border: 1px solid rgba(148,163,184,0.35);
           }
           .ob-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
-          .ob-step { font-size: 13.5px; font-weight: 800; color: var(--primary-text-color); margin-top: 2px; }
+          .ob-step { font-size: 13.5px; font-weight: 800; color: var(--_fg); margin-top: 2px; }
           .ob-guide {
             padding: 10px 13px; border-radius: 12px; font-size: 13px; line-height: 1.5;
             background: rgba(14,165,233,0.10); border: 1px solid rgba(14,165,233,0.28);
@@ -2083,9 +2309,9 @@
           .otp-digits { font-size: 32px; font-weight: 900; letter-spacing: 6px; margin-top: 6px; color: #0369a1; }
           .qr-wrap { margin: 10px auto 0; width: min(240px, 70vw); aspect-ratio: 1 / 1; box-sizing: content-box; background: #fff; padding: 14px; border-radius: 12px; }
           .qr-wrap img, .qr-wrap svg { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
-          .qr-hint { margin: 8px auto 0; max-width: 54ch; line-height: 1.45; font-size: 12px; font-weight: 600; color: var(--secondary-text-color); }
-          details.ob-manual { font-size: 12.5px; color: var(--secondary-text-color); padding-top: 4px; border-top: 1px solid rgba(148,163,184,0.22); }
-          details.ob-manual summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+          .qr-hint { margin: 8px auto 0; max-width: 54ch; line-height: 1.45; font-size: 12px; font-weight: 600; color: var(--_fg-muted); }
+          details.ob-manual { font-size: 12.5px; color: var(--_fg-muted); padding-top: 4px; border-top: 1px solid rgba(148,163,184,0.22); }
+          details.ob-manual summary { cursor: pointer; font-weight: 700; padding: 4px 0; min-height: 44px; display: flex; align-items: center; }
           button.btn.primary { background: rgba(34,197,94,0.20); border-color: rgba(34,197,94,0.45); }
           button.btn:disabled { opacity: 0.55; cursor: wait; }
           @container (min-width: 560px) and (max-width: 959px) {
@@ -2109,7 +2335,7 @@
             *, *::before, *::after { transition: none !important; animation: none !important; }
           }
           :host([dark]) .good, :host([dark]) .badge.ok, :host([dark]) .fresh-pill.today, :host([dark]) .bn-ico.ok { color: #4ade80; }
-          :host([dark]) .warn, :host([dark]) .badge.warn, :host([dark]) .bn-ico.amber { color: #fbbf24; }
+          :host([dark]) .warn, :host([dark]) .badge.warn, :host([dark]) .bn-ico.amber, :host([dark]) .fresh-pill.warn-pill { color: #fbbf24; }
           :host([dark]) .bad, :host([dark]) .bn-ico.red, :host([dark]) .ob-live.red { color: #f87171; }
           :host([dark]) .bn-ico { color: #fb923c; }
           :host([dark]) .bn-ico.blue, :host([dark]) .link-btn, :host([dark]) .otp-digits { color: #38bdf8; }
@@ -2118,11 +2344,12 @@
           :host([dark]) .dash-leg { border-top-color: #38bdf8; opacity: 0.7; }
           :host([dark]) .ax-bonus { fill: #4ade80; }
           :host([dark]) .ax-penalty { fill: #f87171; }
-          :host([dark]) .val { fill: var(--primary-text-color, #f8fafc); stroke: var(--ha-card-background, var(--card-background-color, #1c1c1c)); }
+          :host([dark]) .val { fill: var(--_fg); stroke: var(--_card-bg); }
         </style>
         <div class="wrap" id="wrap">
+          ${betaFeedbackBar}
           ${cfg.show_sync_bar !== false ? (showOnboarding && !hasMitid ? efOnboard : showOnboarding ? `
-          <div class="onboard" id="onboardCard"${!isInitialSetup ? ` role="dialog" aria-modal="true" aria-label="${esc(isEn ? "Utility settings" : "Værk & indstillinger")}"` : ""}>
+          <div class="onboard" id="onboardCard"${!isInitialSetup ? ` role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(isEn ? "Utility settings" : "Værk & indstillinger")}"` : ""}>
             <div class="ob-head">
               <div class="tb-left">
                 <span class="tb-title">🔥 ${isInitialSetup
@@ -2273,7 +2500,7 @@
           ${tempSourceNote}
           ${mitidLiveBox}
           ${costHint}
-          ${(utilStatus !== "confirmed" && hasData) ? `
+          ${(utilStatus !== "confirmed" && hasData && !showBetaReq) ? `
           <div class="fb-bar">
             <span>${isEn ? `🎉 Does <b>${esc(activeUtil.name)}</b> work for you? Help move it to ✅ Confirmed:` : `🎉 Virker <b>${esc(activeUtil.name)}</b> hos dig? Hjælp med at flytte værket til ✅ Bekræftet:`}</span>
             <div class="bn-btns">
@@ -2665,12 +2892,12 @@
           ${showInsightsPanel ? `${isCompact ? `<details class="compact-details" data-section="compact-insights"><summary><span>🧠 ${isEn ? "Insights &amp; Trends" : "Indsigter &amp; Udvikling"}</span><span>▾</span></summary>` : ""}<div class="panel" data-section="insights">
             <div class="p-head">
               <div class="p-title">🧠 ${isEn ? `Insights &amp; Trends (${esc(locName)} weather-correlated)` : `Indsigter &amp; Udvikling (${esc(locName)} vejrkorreleret)`}</div>
-              <div class="p-leg"><span class="fresh-pill${isToday ? " today" : ""}">${isToday ? "🟢 " : ""}${esc(freshText)}</span></div>
+              <div class="p-leg"><span class="fresh-pill${isSensorUnavailable ? " warn-pill" : (isToday ? " today" : "")}">${isSensorUnavailable ? (st.state === "unavailable" ? (isEn ? "⚠️ Sensor unavailable · " : "⚠️ Sensor utilgængelig · ") : (isEn ? "⚠️ Status unknown · " : "⚠️ Status ukendt · ")) : (isToday ? "🟢 " : "")}${esc(freshText)}</span></div>
             </div>
             <div class="insights">
               ${showInsTempCorr ? (() => {
                 const corrDaysSafe = dailyCorr ? (Number.isFinite(Number(dailyCorr.days)) ? fmtInt(Number(dailyCorr.days)) : esc(dailyCorr.days)) : "";
-                if (dailyCorr && dailyCorr.reliable) {
+                if (has("daily") && dailyCorr && dailyCorr.reliable) {
                   const ld = dailyCorr.latest_day;
                   const ldSign = ld && ld.diff_pct > 0 ? "+" : "";
                   const ldDateSafe = ld ? esc(fmtIsoDay(ld.date) || ld.date) : "";
@@ -2682,7 +2909,7 @@
                       ? ` Latest day (${ldDateSafe}, ${fmtDec(ld.temp_c, 1)} °C): <b>${fmtDec(ld.kwh, 1)} kWh</b> vs. weather-expected <b>~${fmtDec(ld.expected_kwh, 1)} kWh</b> (${ldSign}${fmtDec(ld.diff_pct, 0)}%).`
                       : ` Seneste døgn (${ldDateSafe}, ${fmtDec(ld.temp_c, 1)} °C): <b>${fmtDec(ld.kwh, 1)} kWh</b> mod temperatur-forventet <b>~${fmtDec(ld.expected_kwh, 1)} kWh</b> (${ldSign}${fmtDec(ld.diff_pct, 0)}%).`)
                     : "";
-                  const baseTxt = ins.baseload_kwh_mo != null
+                  const baseTxt = (has("monthly") && ins.baseload_kwh_mo != null)
                     ? (isEn
                       ? ` Hot-water + standby baseload is <b>~${fmtDec(ins.baseload_kwh_mo, 0)} kWh/mo</b> (~${fmtDec(baseDayKwh, 1)} kWh/day in summer).`
                       : ` Grundlast til varmt brugsvand + tomgang er <b>~${fmtDec(ins.baseload_kwh_mo, 0)} kWh/md</b> (~${fmtDec(baseDayKwh, 1)} kWh/dag om sommeren).`)
@@ -2698,7 +2925,7 @@
                       : `Over <b>${corrDaysSafe} dage</b> i ${esc(locName)} koster 1 °C koldere udetemperatur <b>~${fmtDec(dailyCorr.slope_kwh_per_c, 1)} kWh/dag</b>${slopeCostTxt} (R² = ${fmtDec(dailyCorr.r2_pct, 1)}%).`}${latestTxt}${baseTxt}
                   </div>`;
                 }
-                if (ins.temp_r2_pct != null || ins.baseload_kwh_mo != null) {
+                if (has("monthly") && (ins.temp_r2_pct != null || ins.baseload_kwh_mo != null)) {
                   return `<div class="ins">
                     <div class="ins-title">🌡️ ${ins.temp_r2_reliable
                       ? (isEn ? `${esc(ins.temp_r2_pct)}% driven by outdoor temperature` : `${esc(ins.temp_r2_pct)}% styret af udetemperaturen`)
@@ -2715,6 +2942,7 @@
                       : ` Grundlast til varmt brugsvand + tomgang er <b>~${fmtDec(ins.baseload_kwh_mo, 0)} kWh/md</b> (~${fmtDec(baseDayKwh, 1)} kWh/dag om sommeren).`) : ""}
                   </div>`;
                 }
+                if (!has("daily") || !dailyCorr) return "";
                 return `<div class="ins" data-section="ins-temp-corr">
                   <div class="ins-title">🌡️ ${isEn ? `Outdoor temperature correlation (${corrDaysSafe} days)` : `Udetemperatur-sammenhæng (${corrDaysSafe} dage)`}</div>
                   ${isEn
@@ -3052,11 +3280,18 @@
           const cid = this.shadowRoot.getElementById("manualCustIdInput")?.value?.trim();
           if (!tok) return;
           this._setupOpen = false;
-          await this._callAdminCommand("configure_utility", readWizPayload(false, true));
-          const payload = { access_token: tok };
-          if (a.entry_id) payload.entry_id = a.entry_id;
-          if (cid) payload.customer_id = cid;
-          await this._callAdminCommand("update_token", payload);
+          try {
+            await this._callAdminCommand("configure_utility", readWizPayload(false, true));
+            if (this.isConnected === false) return;
+            const payload = { access_token: tok };
+            if (a.entry_id) payload.entry_id = a.entry_id;
+            if (cid) payload.customer_id = cid;
+            await this._callAdminCommand("update_token", payload);
+          } catch (err) {
+            if (this.isConnected === false) return;
+            this._mitidErr = String(err?.message || err || (isEn ? "Could not save token." : "Kunne ikke gemme token."));
+            this._render();
+          }
         });
       }
       const resetSetupBtn = this.shadowRoot.getElementById("resetSetupBtn");
@@ -3099,15 +3334,20 @@
         });
       }
       const onboardCard = this.shadowRoot.getElementById("onboardCard");
-      if (onboardCard && showOnboarding && !isInitialSetup) {
+      const modalActive = Boolean(onboardCard && showOnboarding && !isInitialSetup);
+      if (modalActive) {
         onboardCard.addEventListener("keydown", (ev) => {
           if (ev.key === "Escape") {
-            ev.preventDefault();
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
             this._setupOpen = false;
+            this._pendingSetupFocus = "return";
+            this._syncSetupEscListener(false);
             this._render();
           }
         });
       }
+      this._syncSetupEscListener(modalActive && this.isConnected !== false);
       ["efPriceInput", "efMotivPctInput", "efBonusInput", "efPenaltyInput", "efForwardInput", "efFixedM2Input", "efAreaM2Input", "efFixedYearInput", "efAcontoYearInput"].forEach((id) => {
         const el = this.shadowRoot.getElementById(id);
         if (el && saveTariffBtn) {
@@ -3124,11 +3364,21 @@
       }
       const openSetupBtn = this.shadowRoot.getElementById("openSetupBtn");
       if (openSetupBtn) {
-        openSetupBtn.addEventListener("click", () => { this._setupOpen = true; this._render(); });
+        openSetupBtn.addEventListener("click", () => {
+          this._setupReturnFocusId = "openSetupBtn";
+          this._setupOpen = true;
+          this._pendingSetupFocus = "dialog";
+          this._render();
+        });
       }
       const costHintSetupBtn = this.shadowRoot.getElementById("costHintSetupBtn");
       if (costHintSetupBtn) {
-        costHintSetupBtn.addEventListener("click", () => { this._setupOpen = true; this._render(); });
+        costHintSetupBtn.addEventListener("click", () => {
+          this._setupReturnFocusId = "costHintSetupBtn";
+          this._setupOpen = true;
+          this._pendingSetupFocus = "dialog";
+          this._render();
+        });
       }
       const dismissManualHintBtn = this.shadowRoot.getElementById("dismissManualHintBtn");
       if (dismissManualHintBtn && activeManualHint) {
@@ -3139,7 +3389,12 @@
       }
       const closeSetupBtn = this.shadowRoot.getElementById("closeSetupBtn");
       if (closeSetupBtn) {
-        closeSetupBtn.addEventListener("click", () => { this._setupOpen = false; this._render(); });
+        closeSetupBtn.addEventListener("click", () => {
+          this._setupOpen = false;
+          this._pendingSetupFocus = "return";
+          this._syncSetupEscListener(false);
+          this._render();
+        });
       }
       const sanitizeIssueNote = (raw) => String(raw || "")
         .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[email]")
@@ -3169,7 +3424,9 @@
               ? "KMD EnergyKey / Webtools (Brugernavn + adgangskode)"
               : backend === "verdo"
                 ? (hasMitid ? "Verdo Selvbetjening (MitID)" : "Verdo Selvbetjening (E-mail + adgangskode)")
-                : "Pure-HA MitID (SRP + OIDC PKCE)";
+                : backend === "forsyningonline"
+                  ? (hasMitid ? "Forsyning Online (MitID)" : "Forsyning Online (Brugernavn + adgangskode)")
+                  : "Pure-HA MitID (SRP + OIDC PKCE)";
         const integrationVer = a.integration_version ? String(a.integration_version) : "ukendt";
         const lines = [
           `### Utility Verification Report (${kind})`,
@@ -3189,6 +3446,15 @@
             lines.push(`- **Last Sync Message:** ${sanitizeIssueNote(a.sync_message)}`);
           }
         }
+        if (betaSummary) {
+          lines.push(
+            ``,
+            `#### Sanitized Probe Log (#${betaIssueNum})`,
+            "```text",
+            betaSummary,
+            "```",
+          );
+        }
         lines.push(
           ``,
           `_Sanitized report: contains no MitID ID, tokens, customer numbers, or consumption values._`,
@@ -3204,9 +3470,10 @@
       const copyFeedback = async () => {
         const txt = buildFeedbackBody(utilStatus === "confirmed" ? "Confirmed" : "Working");
         try { await navigator.clipboard.writeText(txt); } catch (_) { /* ignore */ }
+        if (this.isConnected === false) return;
         this._fbCopied = true;
         this._render();
-        this._setTimeout(() => { this._fbCopied = false; this._render(); }, 3000);
+        this._setTimeout(() => { if (this.isConnected === false) return; this._fbCopied = false; this._render(); }, 3000);
       };
       ["fbGithubBtn", "obFbGithubBtn"].forEach((id) => {
         this.shadowRoot.getElementById(id)?.addEventListener("click", () => openGhFeedback("Confirmed"));
@@ -3214,25 +3481,63 @@
       ["fbIssueBtn", "obFbIssueBtn"].forEach((id) => {
         this.shadowRoot.getElementById(id)?.addEventListener("click", () => openGhFeedback("Issue"));
       });
-      ["fbCopyBtn", "obFbCopyBtn"].forEach((id) => {
+      ["fbCopyBtn", "obFbCopyBtn", "betaCopyLogBtn"].forEach((id) => {
         this.shadowRoot.getElementById(id)?.addEventListener("click", copyFeedback);
       });
+      this.shadowRoot.getElementById("betaOpenIssueBtn")?.addEventListener("click", async () => {
+        await copyFeedback();
+        window.open(`https://github.com/DKAnord/fjernvarme-dk-ha/issues/${betaIssueNum}#new_comment_field`, "_blank", "noopener");
+      });
+      if (this._pendingSetupFocus === "dialog" && onboardCard && showOnboarding && !isInitialSetup) {
+        this._pendingSetupFocus = null;
+        const focusTarget = closeSetupBtn || onboardCard;
+        if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
+      } else if (this._pendingSetupFocus === "return" && !showOnboarding) {
+        this._pendingSetupFocus = null;
+        const opener = this.shadowRoot.getElementById(this._setupReturnFocusId || "openSetupBtn")
+          || this.shadowRoot.getElementById("openSetupBtn");
+        if (opener && typeof opener.focus === "function") opener.focus();
+      }
     }
   }
 
   class KmdEasyEnergyCardEditor extends HTMLElement {
     setConfig(config) {
-      this._config = { ...config };
-      this._render();
+      this._config = { ...(config || {}) };
+      if (this._rendered && this.shadowRoot && this.shadowRoot.getElementById("entity")) {
+        this._syncControls();
+      } else {
+        this._render();
+      }
     }
     set hass(hass) {
       const hadHass = Boolean(this._hass);
       this._hass = hass;
-      if (!this._rendered || !hadHass) this._render();
+      if (!this._rendered) this._render();
+      else if (!hadHass) this._syncControls();
+    }
+    _syncControls() {
+      if (!this.shadowRoot) return;
+      const c = this._config || {};
+      const setVal = (id, v) => {
+        const el = this.shadowRoot.getElementById(id);
+        if (el && el.value !== v) el.value = v;
+      };
+      setVal("entity", c.entity || "");
+      setVal("utility_id", c.utility_id || "");
+      setVal("language", c.language === "en" ? "en" : "da");
+      setVal("layout", c.layout === "compact" ? "compact" : "full");
+      setVal("location", c.location || "");
+      setVal("bonus_temp", c.bonus_temp == null ? "" : String(c.bonus_temp));
+      setVal("penalty_temp", c.penalty_temp == null ? "" : String(c.penalty_temp));
+      const showBar = this.shadowRoot.getElementById("show_sync_bar");
+      if (showBar) showBar.checked = c.show_sync_bar !== false;
+      const hideHints = this.shadowRoot.getElementById("hide_manual_hints");
+      if (hideHints) hideHints.checked = c.hide_manual_hints === true;
     }
     _emit(patch) {
       const next = { ...this._config, ...patch };
-      Object.keys(next).forEach((k) => { if (next[k] === undefined) delete next[k]; });
+      Object.keys(next).forEach((k) => { if (next[k] === undefined || next[k] === "") delete next[k]; });
       this._config = next;
       this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
     }
@@ -3246,10 +3551,11 @@
       this.shadowRoot.innerHTML = `
         <style>
           .ed { display: grid; gap: 10px; padding: 8px 0; font-family: inherit; }
-          label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; }
-          input, select { padding: 8px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.4); background: transparent; color: inherit; }
+          label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; min-width: 0; }
+          input:not([type="checkbox"]), select { min-height: 44px; box-sizing: border-box; width: 100%; min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.4); background: transparent; color: inherit; }
+          input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
           .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-          .chk { display: flex; align-items: center; gap: 8px; }
+          .chk { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
         </style>
         <div class="ed">
           <label>Overview / Data Sensor
@@ -3357,12 +3663,14 @@
         maximumFractionDigits: dec,
       });
     } catch (_) {
-      return dec > 0 ? fmtDec(n, dec) : fmtInt(n);
+      return dec > 0 ? _fmtDec(n, dec, lang) : _fmtInt(n, lang);
     }
   };
 
+  const dfIsSafePath = (path) => typeof path === "string" && /^\/(?!\/)[^\r\n\u0000-\u001f\u007f]*$/.test(path);
+
   const dfNavigate = (path) => {
-    if (!path || typeof history === "undefined" || typeof location === "undefined") return;
+    if (!dfIsSafePath(path) || typeof history === "undefined" || typeof location === "undefined") return;
     if (location.pathname === path) return;
     history.pushState(null, "", path);
     if (typeof window !== "undefined" && typeof CustomEvent === "function") {
@@ -3436,12 +3744,22 @@
       if (!this._onEscKey && typeof window !== "undefined" && typeof window.addEventListener === "function") {
         this._onEscKey = (ev) => {
           if (ev?.key === "Escape" && this._activeDetail) {
+            ev.preventDefault?.();
+            this._dfPrevDetail = this._activeDetail;
             this._activeDetail = null;
+            this._pendingModalFocus = "close";
             this._lastSig = null;
             this._render();
           }
         };
         window.addEventListener("keydown", this._onEscKey);
+      }
+      if (this.isConnected !== false && this._hass) {
+        this._fetchStatsIfNeeded();
+        if (this._activeDetail && this._modalRenderedKind === null) {
+          this._lastSig = null;
+          this._render();
+        }
       }
     }
 
@@ -3450,6 +3768,8 @@
         window.removeEventListener("keydown", this._onEscKey);
         this._onEscKey = null;
       }
+      this._statsInFlightKey = null;
+      this._statsLoading = false;
       this._embeddedHeatCard = null;
       this._embeddedHeatSig = "";
       this._modalRenderedKind = null;
@@ -3460,7 +3780,7 @@
       const isDark = Boolean(hass?.themes?.darkMode);
       if (typeof this.toggleAttribute === "function") this.toggleAttribute("dark", isDark);
       this._fetchStatsIfNeeded();
-      if (this._activeDetail === "heat" && this._embeddedHeatCard) {
+      if (this._activeDetail === "heat" && this._embeddedHeatCard && this.isConnected !== false) {
         this._embeddedHeatCard.hass = hass;
       }
       const sig = this._buildSig();
@@ -3595,6 +3915,7 @@
     }
 
     _fetchStatsIfNeeded() {
+      if (this.isConnected === false) return;
       const hass = this._hass;
       const cfg = this._config || {};
       if (!hass || typeof hass.callWS !== "function") return;
@@ -3662,7 +3983,7 @@
 
       Promise.all(calls)
         .then((results) => {
-          if (this._statsInFlightKey !== cacheKey) return;
+          if (this.isConnected === false || this._statsInFlightKey !== cacheKey) return;
           const nextRaw = { hour: {}, day: {} };
           for (const [kind, payload] of results) {
             nextRaw[kind] = payload || {};
@@ -3677,7 +3998,7 @@
           this._render();
         })
         .catch((err) => {
-          if (this._statsInFlightKey !== cacheKey) return;
+          if (this.isConnected === false || this._statsInFlightKey !== cacheKey) return;
           this._statsRaw = this._statsRaw || { hour: {}, day: {} };
           this._statsCacheKey = cacheKey;
           this._statsInFlightKey = null;
@@ -4429,7 +4750,7 @@
       if (!bodyHtml) return "";
 
       return `
-        <div class="df-modal-backdrop" id="dfModalBackdrop" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="df-modal-backdrop" id="dfModalBackdrop" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(title)}">
           <div class="df-modal ${active === "heat" ? "df-modal-wide" : ""}">
             <div class="df-modal-head">
               <div class="df-modal-head-left">
@@ -4591,12 +4912,14 @@
           ? (isEn ? "Last 7 days from Eloverblik (kWh)" : "Seneste 7 dage med Eloverblik-data (kWh)")
           : (isEn ? "Last 7 days electricity (kWh)" : "Seneste 7 dage elforbrug (kWh)");
 
-        const elBtnHtml = cfg.el_link
-          ? `<button type="button" class="foot-btn" data-href="${esc(cfg.el_link)}">⚡ ${isEn ? "Hourly prices" : "Se timepriser"}</button><button type="button" class="foot-btn" data-detail="el">📊 ${isEn ? "30d & windows" : "30d &amp; vinduer"}</button>`
+        const safeElLink = dfIsSafePath(cfg.el_link) ? cfg.el_link : "";
+        const safeEvLink = dfIsSafePath(cfg.ev_link) ? cfg.ev_link : "";
+        const elBtnHtml = safeElLink
+          ? `<button type="button" class="foot-btn" data-href="${esc(safeElLink)}">⚡ ${isEn ? "Hourly prices" : "Se timepriser"}</button><button type="button" class="foot-btn" data-detail="el">📊 ${isEn ? "30d & windows" : "30d &amp; vinduer"}</button>`
           : `<button type="button" class="foot-btn" data-detail="el">⚡ ${isEn ? "Hourly prices" : "Se timepriser"}</button>`;
-        const evBtnTarget = cfg.ev_link || (hasEv ? cfg.ev_entity : "");
-        const evBtnAttr = cfg.ev_link
-          ? `data-href="${esc(cfg.ev_link)}"`
+        const evBtnTarget = safeEvLink || (hasEv ? cfg.ev_entity : "");
+        const evBtnAttr = safeEvLink
+          ? `data-href="${esc(safeEvLink)}"`
           : (hasEv ? `data-more="${esc(cfg.ev_entity)}"` : "");
 
         elHtml = `
@@ -4751,7 +5074,7 @@
             </div>
 
             <div class="ufoot">
-              ${cfg.water_link ? `<button type="button" class="foot-btn" data-href="${esc(cfg.water_link)}">📈 ${isEn ? "Energy & water history" : "Energi & vand-historik"}</button>` : ""}
+              ${dfIsSafePath(cfg.water_link) ? `<button type="button" class="foot-btn" data-href="${esc(cfg.water_link)}">📈 ${isEn ? "Energy & water history" : "Energi & vand-historik"}</button>` : ""}
               <button type="button" class="foot-btn" data-detail="water">💧 ${isEn ? "Meter details" : "Målerdetaljer"}</button>
             </div>
           </div>
@@ -4826,8 +5149,14 @@
           vRetAnnPick.value
         );
 
+        const heatUnavail = Boolean(heatSt && (heatSt.state === "unavailable" || heatSt.state === "unknown"));
         let vHeaderPillHtml = "";
-        if (hasTempCap) {
+        if (heatUnavail) {
+          const uLbl = heatSt.state === "unavailable"
+            ? (isEn ? "Unavailable" : "Utilgængelig")
+            : (isEn ? "Unknown" : "Ukendt");
+          vHeaderPillHtml = `<button type="button" class="pill pill-btn pill-warn" data-detail="heat">⚠️ ${esc(uLbl)}</button>`;
+        } else if (hasTempCap) {
           const vRetCls = !Number.isFinite(vRetTemp)
             ? "pill-muted"
             : (!allowBonus
@@ -4892,8 +5221,9 @@
           })()
           : "";
 
-        const heatBtnHtml = cfg.heat_link
-          ? `<button type="button" class="foot-btn" data-href="${esc(cfg.heat_link)}">🔥 ${isEn ? "Open Heating card" : "Åbn Fjernvarme-kortet"}</button><button type="button" class="foot-btn" data-detail="heat">📊 ${isEn ? "Quick view" : "Hurtig-visning"}</button>`
+        const safeHeatLink = dfIsSafePath(cfg.heat_link) ? cfg.heat_link : "";
+        const heatBtnHtml = safeHeatLink
+          ? `<button type="button" class="foot-btn" data-href="${esc(safeHeatLink)}">🔥 ${isEn ? "Open Heating card" : "Åbn Fjernvarme-kortet"}</button><button type="button" class="foot-btn" data-detail="heat">📊 ${isEn ? "Quick view" : "Hurtig-visning"}</button>`
           : `<button type="button" class="foot-btn" data-detail="heat">🔥 ${isEn ? "Open Heating card" : "Åbn Fjernvarme-kortet"}</button>`;
 
         heatHtml = `
@@ -4901,7 +5231,7 @@
             <div class="uhead">
               <div>
                 <div class="utitle">🔥 ${isEn ? "District heating" : "Fjernvarme"}</div>
-                <div class="usub">${esc(vUtilName)} · ${Number.isFinite(vYtdKwh) ? `${esc(vHeatYr)} ${isEn ? "YTD" : "ÅTD"} ${esc(fmtNum(vYtdKwh, 0))} kWh` : esc(ka.data_source || "Fjernvarme")}</div>
+                <div class="usub">${esc(vUtilName)} · ${Number.isFinite(vYtdKwh) ? `${esc(vHeatYr)} ${isEn ? "YTD" : "ÅTD"} ${esc(fmtNum(vYtdKwh, 0))} kWh` : esc(ka.data_source || "Fjernvarme")}${heatUnavail ? ` · ${heatSt.state === "unavailable" ? (isEn ? "Sensor unavailable (cached)" : "Sensor utilgængelig (seneste data)") : (isEn ? "Sensor unknown (cached)" : "Sensor ukendt (seneste data)")}` : ""}</div>
               </div>
               ${vHeaderPillHtml}
             </div>
@@ -4980,7 +5310,7 @@
       const heroTitle = cfg.title || (defaultHeroTitle.charAt(0).toUpperCase() + defaultHeroTitle.slice(1));
 
       const navItems = (Array.isArray(cfg.nav_links) ? cfg.nav_links : []).filter((item) => {
-        if (!item || !item.path || !item.label) return false;
+        if (!item || !dfIsSafePath(item.path) || !item.label) return false;
         if (item.admin_only && !this._hass?.user?.is_admin) return false;
         if (Array.isArray(item.users) && item.users.length > 0) {
           if (!this._hass?.user?.is_admin && !item.users.includes(this._hass?.user?.id)) return false;
@@ -5076,12 +5406,12 @@
               this._embeddedHeatCard.setConfig(heatCfg);
               this._embeddedHeatSig = heatSig;
             }
-            this._embeddedHeatCard.hass = this._hass;
+            if (this.isConnected !== false) this._embeddedHeatCard.hass = this._hass;
           } else {
             modalRoot.innerHTML = modalHtml;
             this._bindDfEvents(modalRoot);
             const host = this.shadowRoot.getElementById("dfEmbeddedHeatHost");
-            if (host && typeof host.appendChild === "function") {
+            if (host && typeof host.appendChild === "function" && this.isConnected !== false) {
               if (!this._embeddedHeatCard) {
                 this._embeddedHeatCard = document.createElement("kmd-easy-energy-card");
               }
@@ -5102,6 +5432,22 @@
           modalRoot.innerHTML = "";
           this._modalRenderedKind = null;
         }
+        if (this._pendingModalFocus === "open" && this._activeDetail) {
+          this._pendingModalFocus = null;
+          const target = this.shadowRoot.getElementById("dfModalBack")
+            || this.shadowRoot.getElementById("dfModalClose")
+            || this.shadowRoot.getElementById("dfModalBackdrop");
+          if (target && typeof target.focus === "function") target.focus();
+        } else if (this._pendingModalFocus === "close" && !this._activeDetail) {
+          this._pendingModalFocus = null;
+          const openers = (mainEl && typeof mainEl.querySelectorAll === "function")
+            ? [...mainEl.querySelectorAll("[data-detail]")]
+            : [];
+          const opener = (this._dfReturnFocusIdx != null && openers[this._dfReturnFocusIdx])
+            || openers.find((b) => b.dataset?.detail === this._dfPrevDetail)
+            || openers[0];
+          if (opener && typeof opener.focus === "function") opener.focus();
+        }
       }
     }
 
@@ -5111,18 +5457,29 @@
       }
       this.shadowRoot.innerHTML = `
         <style>
-          :host { display: block; }
+          :host {
+            display: block;
+            --_card-bg: var(--ha-card-background, var(--card-background-color, #fff));
+            --_fg: var(--primary-text-color, #1f2937);
+            --_fg-muted: var(--secondary-text-color, #475569);
+            color: var(--_fg);
+          }
+          :host([dark]) {
+            --_card-bg: var(--ha-card-background, var(--card-background-color, #1c1c1c));
+            --_fg: var(--primary-text-color, #f1f5f9);
+            --_fg-muted: var(--secondary-text-color, #cbd5e1);
+          }
           .wrap { display: flex; flex-direction: column; gap: 14px; container-type: inline-size; }
           #dfMain { display: flex; flex-direction: column; gap: 14px; }
           .glass {
             border-radius: var(--ha-card-border-radius, 22px);
             padding: 18px 20px;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 66%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 66%, transparent);
             backdrop-filter: blur(18px) saturate(165%);
             -webkit-backdrop-filter: blur(18px) saturate(165%);
             border: 1px solid var(--ha-card-border-color, rgba(148,163,184,0.28));
             box-shadow: 0 8px 28px rgba(0,0,0,0.09);
-            color: var(--primary-text-color, #1f2937);
+            color: var(--_fg);
           }
           .hero-top {
             display: flex;
@@ -5136,7 +5493,7 @@
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: 0.05em;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
           }
           .hero-title {
             font-size: 23px;
@@ -5146,7 +5503,7 @@
           }
           .hero-sub {
             font-size: 13px;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             margin-top: 3px;
           }
           .hero-total { text-align: right; }
@@ -5157,7 +5514,7 @@
           }
           .hero-avg {
             font-size: 12.5px;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             margin-top: 2px;
           }
           .split-bar {
@@ -5187,13 +5544,18 @@
           .nav-row { display: flex; flex-wrap: wrap; gap: 8px; }
           .nav-chip {
             appearance: none;
+            min-height: 36px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
             border: 1px solid rgba(148,163,184,0.32);
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 55%, transparent);
-            color: var(--primary-text-color, #1f2937);
+            background: color-mix(in srgb, var(--_card-bg) 55%, transparent);
+            color: var(--_fg);
             font-family: inherit;
             font-size: 12.5px;
             font-weight: 700;
-            padding: 7px 12px;
+            padding: 6px 13px;
             border-radius: 999px;
             cursor: pointer;
             transition: transform 0.12s ease, background 0.15s ease;
@@ -5222,6 +5584,7 @@
             display: flex;
             justify-content: space-between;
             align-items: flex-start;
+            flex-wrap: wrap;
             gap: 8px;
           }
           .utitle {
@@ -5233,7 +5596,7 @@
           }
           .usub {
             font-size: 12px;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             margin-top: 2px;
           }
           .pill {
@@ -5243,10 +5606,10 @@
             border-radius: 999px;
             white-space: nowrap;
           }
-          .pill-ok { background: rgba(34,197,94,0.18); color: #15803d; }
-          .pill-warn { background: rgba(245,158,11,0.22); color: #b45309; }
+          .pill-ok { background: rgba(34,197,94,0.18); color: #166534; }
+          .pill-warn { background: rgba(245,158,11,0.22); color: #92400e; }
           .pill-bad { background: rgba(239,68,68,0.22); color: #b91c1c; }
-          .pill-muted { background: rgba(148,163,184,0.20); color: var(--secondary-text-color); }
+          .pill-muted { background: rgba(148,163,184,0.20); color: var(--_fg-muted); }
           .kpis {
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5255,7 +5618,7 @@
           .kpi {
             padding: 10px 10px;
             border-radius: 14px;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 54%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 54%, transparent);
             border: 1px solid rgba(148,163,184,0.20);
           }
           .kpi[data-more] { cursor: pointer; transition: border-color 0.15s ease; }
@@ -5263,7 +5626,7 @@
           .kpi-lbl {
             font-size: 11px;
             font-weight: 700;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
           }
           .kpi-main {
             font-size: 15.5px;
@@ -5273,38 +5636,42 @@
           }
           .kpi-sub {
             font-size: 11.5px;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             margin-top: 2px;
           }
           .chart-box {
             padding: 10px 12px;
             border-radius: 14px;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 45%, transparent);
+            background: color-mix(in srgb, var(--_card-bg) 45%, transparent);
             border: 1px solid rgba(148,163,184,0.18);
           }
           .chart-head {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 8px;
+            flex-wrap: wrap;
+            gap: 4px 8px;
             margin-bottom: 6px;
+            min-width: 0;
           }
-          .chart-head .chart-title { margin-bottom: 0; }
+          .chart-head .chart-title { margin-bottom: 0; min-width: 0; }
           .mini-leg {
             display: inline-flex;
             align-items: center;
-            gap: 8px;
+            flex-wrap: wrap;
+            gap: 4px 8px;
             font-size: 10.5px;
             font-weight: 700;
-            color: var(--secondary-text-color);
-            white-space: nowrap;
+            color: var(--_fg-muted);
+            max-width: 100%;
+            white-space: normal;
           }
           .mini-leg-item { display: inline-flex; align-items: center; gap: 4px; }
           .mini-dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
           .chart-title {
             font-size: 11px;
             font-weight: 700;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             margin-bottom: 6px;
           }
           .bars {
@@ -5325,7 +5692,7 @@
           .bar-val {
             font-size: 10px;
             font-weight: 700;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             line-height: 1;
           }
           .bar-track {
@@ -5361,12 +5728,12 @@
           .bar-lbl {
             font-size: 10px;
             font-weight: 600;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             line-height: 1;
           }
           .empty-bars {
             font-size: 12px;
-            color: var(--secondary-text-color);
+            color: var(--_fg-muted);
             padding: 16px 0;
             text-align: center;
           }
@@ -5381,9 +5748,11 @@
           .ins-ico { flex: 0 0 auto; }
           .link-btn {
             appearance: none;
+            display: inline;
+            box-sizing: border-box;
             border: 0;
             background: none;
-            padding: 0;
+            padding: 2px 3px;
             color: var(--primary-color, #0369a1);
             font: inherit;
             font-weight: 700;
@@ -5400,9 +5769,14 @@
           }
           .foot-btn {
             appearance: none;
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
             border: 1px solid color-mix(in srgb, var(--primary-color, #0369a1) 40%, transparent);
             background: color-mix(in srgb, var(--primary-color, #0369a1) 12%, transparent);
-            color: var(--primary-text-color, #1f2937);
+            color: var(--_fg);
             font-family: inherit;
             font-size: 12.5px;
             font-weight: 700;
@@ -5414,6 +5788,13 @@
             background: color-mix(in srgb, var(--primary-color, #0369a1) 22%, transparent);
           }
           .pill-btn {
+            min-height: 32px;
+            min-width: 0;
+            padding: 5px 11px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
             border: 0;
             font-family: inherit;
             cursor: pointer;
@@ -5438,10 +5819,10 @@
             overflow-y: auto;
             border-radius: var(--ha-card-border-radius, 22px);
             padding: 20px;
-            background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 94%, transparent);
-            border: 1px solid var(--ha-card-border-color, rgba(255,255,255,0.24));
+            background: color-mix(in srgb, var(--_card-bg) 94%, transparent);
+            border: 1px solid var(--ha-card-border-color, rgba(148,163,184,0.28));
             box-shadow: 0 24px 60px rgba(0,0,0,0.36);
-            color: var(--primary-text-color, #1f2937);
+            color: var(--_fg);
             display: flex;
             flex-direction: column;
             gap: 14px;
@@ -5458,13 +5839,18 @@
           .df-modal-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
           .df-back-btn {
             appearance: none;
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
             border: 1px solid rgba(148,163,184,0.30);
             background: rgba(148,163,184,0.10);
             color: inherit;
             font-family: inherit;
             font-size: 12.5px;
             font-weight: 700;
-            padding: 5px 11px;
+            padding: 6px 14px;
             border-radius: 999px;
             cursor: pointer;
             flex: 0 0 auto;
@@ -5482,13 +5868,18 @@
           .df-tabs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
           .df-tab {
             appearance: none;
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
             border: 1px solid rgba(148,163,184,0.32);
             background: rgba(148,163,184,0.10);
             color: inherit;
             font-family: inherit;
             font-size: 12px;
             font-weight: 700;
-            padding: 6px 11px;
+            padding: 6px 12px;
             border-radius: 999px;
             cursor: pointer;
           }
@@ -5498,13 +5889,18 @@
           }
           .df-close-btn {
             appearance: none;
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
             border: 1px solid rgba(148,163,184,0.35);
             background: rgba(148,163,184,0.14);
             color: inherit;
             font-family: inherit;
             font-size: 12.5px;
             font-weight: 700;
-            padding: 6px 12px;
+            padding: 6px 14px;
             border-radius: 999px;
             cursor: pointer;
           }
@@ -5517,25 +5913,25 @@
           .pbars { display: grid; gap: 2px; height: 120px; align-items: end; }
           .pbar-col { display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 2px; min-width: 0; }
           .pbar-col.day-sep { border-left: 1px dashed rgba(148,163,184,0.45); padding-left: 2px; }
-          .pbar-top { font-size: 9px; line-height: 1; height: 10px; color: #38bdf8; font-weight: 800; }
+          .pbar-top { font-size: 9px; line-height: 1; height: 10px; color: #0369a1; font-weight: 800; }
           .pbar-track { width: 100%; flex: 1 1 auto; display: flex; align-items: flex-end; }
           .pbar-fill { width: 100%; border-radius: 4px 4px 2px 2px; min-height: 4px; }
           .p-low { background: linear-gradient(180deg, #4ade80, #16a34a); }
           .p-mid { background: linear-gradient(180deg, #fbbf24, #d97706); }
           .p-high { background: linear-gradient(180deg, #f87171, #dc2626); }
-          .pbar-fill.is-now { outline: 2px solid var(--primary-text-color, #fff); outline-offset: 0; }
+          .pbar-fill.is-now { outline: 2px solid var(--_fg); outline-offset: 0; }
           .pbar-fill.is-best { box-shadow: 0 0 0 1.5px #38bdf8; }
-          .pbar-lbl { font-size: 9px; font-weight: 600; color: var(--secondary-text-color); line-height: 1; height: 10px; white-space: nowrap; }
-          .pbar-lbl.is-now-lbl { color: var(--primary-text-color); font-weight: 800; }
+          .pbar-lbl { font-size: 9px; font-weight: 600; color: var(--_fg-muted); line-height: 1; height: 10px; white-space: nowrap; }
+          .pbar-lbl.is-now-lbl { color: var(--_fg); font-weight: 800; }
           .mbars { display: grid; gap: 3px; height: 110px; align-items: end; }
           .mbar-col { display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 3px; min-width: 0; }
           .mbar-track { width: 100%; max-width: 18px; flex: 1 1 auto; display: flex; align-items: flex-end; }
-          .mbar-lbl { font-size: 9.5px; font-weight: 600; color: var(--secondary-text-color); line-height: 1; height: 10px; white-space: nowrap; }
+          .mbar-lbl { font-size: 9.5px; font-weight: 600; color: var(--_fg-muted); line-height: 1; height: 10px; white-space: nowrap; }
           .df-heat-host { width: 100%; }
           :host([dark]) .pill-ok { color: #4ade80; }
           :host([dark]) .pill-warn { color: #fbbf24; }
           :host([dark]) .pill-bad { color: #f87171; }
-          :host([dark]) .link-btn { color: #38bdf8; }
+          :host([dark]) .link-btn, :host([dark]) .pbar-top { color: #38bdf8; }
         </style>
         <div class="wrap" id="dfWrap">
           <div id="dfMain"></div>
@@ -5563,8 +5959,13 @@
           }
         });
       });
-      root.querySelectorAll("[data-detail]").forEach((el) => {
+      const detailEls = [...root.querySelectorAll("[data-detail]")];
+      detailEls.forEach((el, idx) => {
         el.addEventListener("click", () => {
+          if (!this._activeDetail) {
+            this._dfReturnFocusIdx = idx;
+            this._pendingModalFocus = "open";
+          }
           this._activeDetail = el.dataset.detail;
           this._lastSig = null;
           this._render();
@@ -5572,7 +5973,9 @@
       });
       root.querySelectorAll("[data-modal-close]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          this._dfPrevDetail = this._activeDetail;
           this._activeDetail = null;
+          this._pendingModalFocus = "close";
           this._lastSig = null;
           this._render();
         });
@@ -5581,7 +5984,9 @@
       if (backdrop) {
         backdrop.addEventListener("click", (ev) => {
           if (ev.target === backdrop) {
+            this._dfPrevDetail = this._activeDetail;
             this._activeDetail = null;
+            this._pendingModalFocus = "close";
             this._lastSig = null;
             this._render();
           }
@@ -5593,12 +5998,50 @@
   class DanskForbrugCardEditor extends HTMLElement {
     setConfig(config) {
       this._config = { ...(config || {}) };
-      this._render();
+      if (this._rendered && this.shadowRoot && this.shadowRoot.getElementById("df_entity")) {
+        this._syncControls();
+      } else {
+        this._render();
+      }
     }
     set hass(hass) {
       const hadHass = Boolean(this._hass);
       this._hass = hass;
-      if (!this._rendered || !hadHass) this._render();
+      if (!this._rendered || !hadHass) {
+        const activeId = this.shadowRoot?.activeElement?.id || null;
+        this._render();
+        if (activeId) {
+          const refocus = this.shadowRoot?.getElementById(activeId);
+          if (refocus && typeof refocus.focus === "function") refocus.focus();
+        }
+      }
+    }
+    _collectDatalists() {
+      const all = Object.values(this._hass?.states || {});
+      return {
+        dl_heat: all.filter((s) => s.entity_id.startsWith("sensor.") && (s.attributes?.utility_id || s.attributes?.portal_url || /fjernvarme|_overview|_overblik/i.test(s.entity_id))),
+        dl_energy: all.filter((s) => s.entity_id.startsWith("sensor.") && (s.attributes?.device_class === "energy" || ["Wh", "kWh", "MWh", "GJ"].includes(s.attributes?.unit_of_measurement))),
+        dl_price: all.filter((s) => s.entity_id.startsWith("sensor.") && /(price|pris|stromligning|energi_data_service|nordpool)/i.test(s.entity_id)),
+        dl_water: all.filter((s) => s.entity_id.startsWith("sensor.") && (s.attributes?.device_class === "water" || /water|vand/i.test(s.entity_id))),
+        dl_flow: all.filter((s) => s.entity_id.startsWith("sensor.") && /min_flow|flow/i.test(s.entity_id)),
+      };
+    }
+    _syncControls() {
+      if (!this.shadowRoot) return;
+      const c = this._config || {};
+      const setVal = (id, v) => {
+        const el = this.shadowRoot.getElementById(id);
+        if (el && el.value !== v) el.value = v;
+      };
+      [
+        "entity", "el_entity", "el_price_entity", "ev_entity",
+        "water_entity", "water_min_flow_entity", "title",
+        "el_subtitle", "water_subtitle", "el_link", "ev_link", "heat_link", "water_link",
+      ].forEach((k) => setVal(`df_${k}`, c[k] || ""));
+      setVal("df_language", c.language === "en" ? "en" : "da");
+      ["el_fixed_price", "water_price_m3", "ev_hour_offset"].forEach((k) => {
+        setVal(`df_${k}`, c[k] == null ? "" : String(c[k]));
+      });
     }
     _emit(patch) {
       const next = { ...this._config, ...patch };
@@ -5614,24 +6057,20 @@
       if (!this.shadowRoot) this.attachShadow({ mode: "open" });
       this._rendered = true;
       const c = this._config || {};
-      const all = Object.values(this._hass?.states || {});
+      const advOpen = Boolean(this.shadowRoot?.getElementById("df_adv_details")?.open);
+      const lists = this._collectDatalists();
       const mkList = (id, items) =>
         `<datalist id="${id}">${items.map((s) => `<option value="${esc(s.entity_id)}">${esc(s.attributes?.friendly_name || s.entity_id)}</option>`).join("")}</datalist>`;
-
-      const heatOpts = all.filter((s) => s.entity_id.startsWith("sensor.") && (s.attributes?.utility_id || s.attributes?.portal_url || /fjernvarme|_overview|_overblik/i.test(s.entity_id)));
-      const energyOpts = all.filter((s) => s.entity_id.startsWith("sensor.") && (s.attributes?.device_class === "energy" || ["Wh", "kWh", "MWh", "GJ"].includes(s.attributes?.unit_of_measurement)));
-      const priceOpts = all.filter((s) => s.entity_id.startsWith("sensor.") && /(price|pris|stromligning|energi_data_service|nordpool)/i.test(s.entity_id));
-      const waterOpts = all.filter((s) => s.entity_id.startsWith("sensor.") && (s.attributes?.device_class === "water" || /water|vand/i.test(s.entity_id)));
-      const flowOpts = all.filter((s) => s.entity_id.startsWith("sensor.") && /min_flow|flow/i.test(s.entity_id));
+      const { dl_heat: heatOpts, dl_energy: energyOpts, dl_price: priceOpts, dl_water: waterOpts, dl_flow: flowOpts } = lists;
 
       this.shadowRoot.innerHTML = `
         <style>
           .ed { display: grid; gap: 10px; padding: 8px 0; font-family: inherit; }
-          label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; }
-          input, select { padding: 8px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.4); background: transparent; color: inherit; }
+          label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; min-width: 0; }
+          input, select { min-height: 44px; box-sizing: border-box; width: 100%; min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.4); background: transparent; color: inherit; }
           .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
           details { border: 1px solid rgba(148,163,184,0.25); border-radius: 10px; padding: 8px 10px; }
-          summary { font-size: 12.5px; font-weight: 700; cursor: pointer; }
+          summary { min-height: 44px; display: flex; align-items: center; font-size: 12.5px; font-weight: 700; cursor: pointer; }
           .sub { display: grid; gap: 10px; margin-top: 10px; }
         </style>
         <div class="ed">
@@ -5673,7 +6112,7 @@
               <input id="df_title" value="${esc(c.title || "")}" placeholder="Auto" />
             </label>
           </div>
-          <details>
+          <details id="df_adv_details"${advOpen ? " open" : ""}>
             <summary>Avancerede felter &amp; genvejslinks</summary>
             <div class="sub">
               <div class="row">
@@ -5738,29 +6177,37 @@
     }
   }
 
+  const registerCustomCard = (entry) => {
+    window.customCards = window.customCards || [];
+    if (!window.customCards.some((c) => c && c.type === entry.type)) {
+      window.customCards.push(entry);
+    }
+  };
   if (!customElements.get("kmd-easy-energy-card")) {
     customElements.define("kmd-easy-energy-card", KmdEasyEnergyCard);
-    customElements.define("kmd-easy-energy-card-editor", KmdEasyEnergyCardEditor);
-    window.customCards = window.customCards || [];
-    window.customCards.push({
-      type: "kmd-easy-energy-card",
-      name: "Dansk Fjernvarme: Dashboard",
-      description: "Plug-and-play dansk fjernvarme-dashboard med 1-klik MitID-sync, smart værk-vælger og Open-Meteo vejrindsigter",
-      preview: true,
-      documentationURL: "https://github.com/DKAnord/fjernvarme-dk-ha",
-    });
   }
+  if (!customElements.get("kmd-easy-energy-card-editor")) {
+    customElements.define("kmd-easy-energy-card-editor", KmdEasyEnergyCardEditor);
+  }
+  registerCustomCard({
+    type: "kmd-easy-energy-card",
+    name: "Dansk Fjernvarme: Dashboard",
+    description: "Plug-and-play dansk fjernvarme-dashboard med 1-klik MitID-sync, smart værk-vælger og Open-Meteo vejrindsigter",
+    preview: true,
+    documentationURL: "https://github.com/DKAnord/fjernvarme-dk-ha",
+  });
   if (!customElements.get("dansk-forbrug-card")) {
     customElements.define("dansk-forbrug-card", DanskForbrugCard);
-    customElements.define("dansk-forbrug-card-editor", DanskForbrugCardEditor);
-    window.customCards = window.customCards || [];
-    window.customCards.push({
-      type: "dansk-forbrug-card",
-      name: "Dansk Fjernvarme: Samlet Forbrug (Valgfri add-on)",
-      description: "Valgfrit add-on-kort til Dansk Fjernvarme: samler dit fjernvarmeværk med valgfri strøm (inkl. elbil-split) og vand — 0 YAML",
-      preview: true,
-      documentationURL: "https://github.com/DKAnord/fjernvarme-dk-ha",
-    });
   }
+  if (!customElements.get("dansk-forbrug-card-editor")) {
+    customElements.define("dansk-forbrug-card-editor", DanskForbrugCardEditor);
+  }
+  registerCustomCard({
+    type: "dansk-forbrug-card",
+    name: "Dansk Fjernvarme: Samlet Forbrug (Valgfri add-on)",
+    description: "Valgfrit add-on-kort til Dansk Fjernvarme: samler dit fjernvarmeværk med valgfri strøm (inkl. elbil-split) og vand — 0 YAML",
+    preview: true,
+    documentationURL: "https://github.com/DKAnord/fjernvarme-dk-ha",
+  });
   console.info(`%c KMD-EASY-ENERGY-CARD %c v${VER} `, "background:#ea580c;color:#fff;font-weight:700", "background:#0f172a;color:#fff");
 })();

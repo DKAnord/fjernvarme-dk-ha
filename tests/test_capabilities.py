@@ -312,3 +312,37 @@ def test_tightened_capability_predicates() -> None:
     vd_sensors = {type(s).__name__ for s in sensors_for(_coord("verdo", ["cooling", "hourly", "volume"]), entry)}
     assert {"KMDCoolingSensor", "KMDVolumeSensor", "KMDEnergySensor"} <= vd_sensors
     assert "KMDReturnTempSensor" not in vd_sensors
+
+    # Forsyning Online static + detected capabilities and password vs MitID toggle
+    from kmd_easy_energy.capabilities import DETECTED_CAPABILITIES
+
+    fo = BACKEND_CAPABILITIES["forsyningonline"]
+    assert {
+        "hourly",
+        "daily",
+        "monthly",
+        "temperatures",
+        "cooling",
+        "volume",
+        "cost",
+        "settlement",
+        "mitid",
+        "reminder",
+        "auto_sync",
+    } <= fo
+    assert not fo & {"billing", "forecast"}
+    assert DETECTED_CAPABILITIES["forsyningonline"] == {
+        "hourly",
+        "temperatures",
+        "cooling",
+        "volume",
+        "settlement",
+    }
+    fo_pw = effective_capabilities(
+        "forsyningonline", vd_state, mitid_enabled=False, reminder_enabled=False, auto_sync_enabled=True
+    )
+    assert "auto_sync" in fo_pw and "mitid" not in fo_pw and "reminder" not in fo_pw
+    fo_mitid = effective_capabilities(
+        "forsyningonline", vd_state, mitid_enabled=True, reminder_enabled=True, auto_sync_enabled=False
+    )
+    assert "mitid" in fo_mitid and "reminder" in fo_mitid and "auto_sync" not in fo_mitid

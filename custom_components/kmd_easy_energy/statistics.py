@@ -134,6 +134,7 @@ def build_hybrid_energy_buckets(
         state.get("hourly_kwh")
         or _hours_map_to_points(state.get("webtools_hours"))
         or _hours_map_to_points(state.get("verdo_hours"))
+        or _hours_map_to_points(state.get("forsyningonline_hours"))
         or []
     )
     hourly_buckets = hourly_points_to_buckets(hourly_raw, complete_only=True)

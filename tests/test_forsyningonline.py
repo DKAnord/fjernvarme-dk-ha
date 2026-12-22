@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from datetime import date
+import gzip
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,9 +22,12 @@ from kmd_easy_energy.api.forsyningonline_client import (
     ForsyningOnlineError,
     ForsyningOnlineLoginError,
     ForsyningOnlineMitIDAuthenticator,
+    _decode_resp_json,
+    _resp_json,
     extract_forsyningonline_prefix,
     normalize_forsyningonline_url,
 )
+from kmd_easy_energy.diagnostics import _redact_data
 from kmd_easy_energy.config_flow import (
     KMDEasyEnergyConfigFlow,
     forsyningonline_unique_id,
@@ -73,8 +77,19 @@ DEMO_JWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTYiLCJleHAiOjQ
 
 
 class _FakeResp:
-    def __init__(self, *, json_data=None, text: str = "", url: str = "", status_code: int = 200) -> None:
+    def __init__(
+        self,
+        *,
+        json_data=None,
+        text: str = "",
+        content: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        url: str = "",
+        status_code: int = 200,
+    ) -> None:
         self._json = json_data
+        self.content = content
+        self.headers = dict(headers or {})
         self.text = text if text else (json.dumps(json_data) if json_data is not None else "")
         self.url = url
         self.status_code = status_code
@@ -140,6 +155,8 @@ def test_password_login_success_401_and_timeout() -> None:
     def _ok(method: str, url: str, kw: dict):
         if url.endswith("/auth/token"):
             return _FakeResp(json_data={"token": DEMO_JWT, "urlRoute": "guldborgsund"})
+        if url.endswith("/user/current"):
+            return _FakeResp(json_data={"email": DEMO_USER, "name": "Demo Bruger"})
         if url.endswith("/Location/all"):
             return _FakeResp(
                 json_data=[
@@ -154,6 +171,8 @@ def test_password_login_success_401_and_timeout() -> None:
             )
         if url.endswith("/relay/Location/set"):
             return _FakeResp(json_data={"ok": True})
+        if url.endswith("/tenant/current"):
+            return _FakeResp(json_data={"id": "t-1"})
         raise AssertionError(f"unexpected {method} {url}")
 
     sess = _MockSession(_ok)
@@ -162,7 +181,14 @@ def test_password_login_success_401_and_timeout() -> None:
     assert len(locs) == 1
     assert client.location_guid == DEMO_LOC_GUID
     assert client.relation_id == DEMO_REL_ID
-    assert any(u.endswith("/relay/Location/set") for _, u, _ in sess.calls)
+    urls = [u for _, u, _ in sess.calls]
+    user_idx = next(i for i, u in enumerate(urls) if u.endswith("/user/current"))
+    loc_set_idx = next(i for i, u in enumerate(urls) if u.endswith("/relay/Location/set"))
+    assert user_idx < loc_set_idx
+    assert any(u.endswith("/tenant/current") for u in urls)
+    assert client._user_current_status == 200
+    assert client._tenant_current_status == 200
+    assert client._loc_set_status == 200
     client.discard_credentials()
     assert client.password == "" and client.token == ""
     sess.cj.clear.assert_called_once()
@@ -222,7 +248,11 @@ def test_mitid_authenticator_end_to_end() -> None:
         if url.endswith("/idp/location/token/get"):
             assert kw["params"]["customerLocationId"] == DEMO_LOC_GUID
             return _FakeResp(json_data={"token": DEMO_JWT, "location": DEMO_LOC_GUID, "relation": DEMO_REL_ID})
+        if url.endswith("/user/current"):
+            assert kw["headers"]["Referer"] == "https://forsyningonline.dk/"
+            return _FakeResp(json_data={"email": DEMO_USER})
         if url.endswith("/relay/Location/set"):
+            assert kw["headers"]["Referer"] == "https://forsyningonline.dk/"
             return _FakeResp(json_data={"ok": True})
         raise AssertionError(f"unexpected {method} {url}")
 
@@ -884,3 +914,236 @@ async def test_forsyningonline_config_flow_password_locations_mitid_and_reconfig
     assert sw_pw["type"] == "abort"
     assert sw_pw["data_updates"][CONF_FO_AUTH_METHOD] == FO_AUTH_PASSWORD
     assert sw_pw["options"][CONF_SYNC_REMINDER] is False
+
+
+def test_decode_resp_json_bom_gzip_xssi_and_double_encoded() -> None:
+    payload = {"elementType": 10, "menuSections": []}
+    raw_bytes = json.dumps(payload).encode("utf-8")
+
+    # UTF-8 BOM
+    r_bom = _FakeResp(
+        content=b"\xef\xbb\xbf" + raw_bytes,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+    )
+    data, meta = _decode_resp_json(r_bom)
+    assert data == payload
+    assert meta["had_bom"] is True
+    assert meta["json_type"] == "dict"
+
+    # gzip compressed
+    gz_bytes = gzip.compress(raw_bytes)
+    r_gz = _FakeResp(
+        content=gz_bytes,
+        headers={"Content-Type": "application/json", "Content-Encoding": "gzip"},
+    )
+    data, meta = _decode_resp_json(r_gz)
+    assert data == payload
+    assert meta["decompressed"] == "gzip"
+
+    # Angular XSSI prefix
+    r_xssi = _FakeResp(
+        text=")]}',\n" + json.dumps(payload),
+        headers={"Content-Type": "application/json"},
+    )
+    assert _resp_json(r_xssi) == payload
+
+    # Double-encoded JSON string
+    r_double = _FakeResp(
+        text=json.dumps(json.dumps(payload)),
+        headers={"Content-Type": "application/json"},
+    )
+    data, meta = _decode_resp_json(r_double)
+    assert data == payload
+    assert meta["unwrapped_str"] is True
+
+
+def test_raw_relation_id_type_preserved_and_400_fallback() -> None:
+    # 1) Numeric int relationId stays int on initial Location/set, and "" stays "".
+    sent_rels: list[object] = []
+
+    def _handler_int(m, u, kw):
+        if u.endswith("/auth/token"):
+            return _FakeResp(json_data={"token": DEMO_JWT})
+        if u.endswith("/user/current"):
+            return _FakeResp(json_data={"id": "u-1"})
+        if u.endswith("/Location/all"):
+            return _FakeResp(
+                json_data=[
+                    {
+                        "locationGuid": DEMO_LOC_GUID,
+                        "relationId": 12345,
+                        "utilityName": "Guldborgsund Forsyning",
+                    }
+                ]
+            )
+        if u.endswith("/relay/Location/set"):
+            sent_rels.append(kw["json"]["relationId"])
+            # Reject int with 400 so fallback sends "12345"
+            if isinstance(kw["json"]["relationId"], int):
+                return _FakeResp(status_code=400, json_data={"message": "bad type"})
+            return _FakeResp(status_code=200, json_data={"ok": True})
+        if u.endswith("/tenant/current"):
+            return _FakeResp(json_data={"id": "t-1"})
+        raise AssertionError(f"unexpected {m} {u}")
+
+    c_int = ForsyningOnlineClient(
+        FORSYNINGONLINE_DEFAULT_URL, DEMO_USER, DEMO_PASS, session=_MockSession(_handler_int)
+    )
+    c_int.login_password()
+    assert sent_rels == [12345, "12345"]
+    assert type(sent_rels[0]) is int
+    assert type(sent_rels[1]) is str
+    assert c_int._loc_set_status == 200
+    assert c_int._loc_set_rel_type == "str"
+
+    # 2) Empty string "" preserved verbatim, then retried as None on 400.
+    sent_empty: list[object] = []
+
+    def _handler_empty(m, u, kw):
+        if u.endswith("/auth/token"):
+            return _FakeResp(json_data={"token": DEMO_JWT})
+        if u.endswith("/user/current"):
+            return _FakeResp(json_data={})
+        if u.endswith("/Location/all"):
+            return _FakeResp(
+                json_data=[
+                    {
+                        "locationGuid": DEMO_LOC_GUID,
+                        "relationId": "",
+                        "utilityName": "Guldborgsund Forsyning",
+                    }
+                ]
+            )
+        if u.endswith("/relay/Location/set"):
+            sent_empty.append(kw["json"]["relationId"])
+            if kw["json"]["relationId"] == "":
+                return _FakeResp(status_code=400, json_data={"message": "bad rel"})
+            return _FakeResp(status_code=200, json_data={"ok": True})
+        if u.endswith("/tenant/current"):
+            return _FakeResp(json_data={})
+        raise AssertionError(f"unexpected {m} {u}")
+
+    c_empty = ForsyningOnlineClient(
+        FORSYNINGONLINE_DEFAULT_URL, DEMO_USER, DEMO_PASS, session=_MockSession(_handler_empty)
+    )
+    c_empty.login_password()
+    assert sent_empty == ["", None]
+    assert c_empty._loc_set_status == 200
+    assert c_empty._loc_set_rel_type == "NoneType"
+
+
+def test_menu_204_retries_location_set_and_succeeds() -> None:
+    state = {"menu_calls": 0, "loc_set_calls": 0}
+
+    def _handler(m, u, kw):
+        if u.endswith("/relay/Location/set"):
+            state["loc_set_calls"] += 1
+            return _FakeResp(status_code=200, json_data={"ok": True})
+        if u.endswith("/relay/page"):
+            pid = kw["json"]["pageId"]
+            if pid == PAGE_ID_MENU:
+                state["menu_calls"] += 1
+                if state["menu_calls"] == 1:
+                    return _FakeResp(status_code=204, text="")
+                return _FakeResp(
+                    status_code=200,
+                    json_data={
+                        "elementType": 10,
+                        "menuSections": [
+                            {
+                                "title": "Forbrug",
+                                "links": [{"title": "Fjernvarme", "pageRequests": [{"pageId": "p-heat"}]}],
+                            }
+                        ],
+                    },
+                )
+            if pid == PAGE_ID_DEFAULT:
+                return _FakeResp(json_data={"elementType": 9, "title": "Forside", "sections": []})
+            if pid == PAGE_ID_SETTINGS:
+                return _FakeResp(json_data={"elementType": 24, "userDescription": "Test Navn"})
+            if pid == "p-heat":
+                return _FakeResp(
+                    json_data={
+                        "elementType": 9,
+                        "title": "Fjernvarme",
+                        "sections": [
+                            {
+                                "elementType": 6,
+                                "yAxisLabel": "kWh",
+                                "data": [{"name": "2026-12-18", "value": 44.0}],
+                            }
+                        ],
+                    }
+                )
+        return _FakeResp(json_data=[])
+
+    client = ForsyningOnlineClient(
+        FORSYNINGONLINE_DEFAULT_URL,
+        location_guid=DEMO_LOC_GUID,
+        relation_id=DEMO_REL_ID,
+        session=_MockSession(_handler),
+        user_token=DEMO_JWT,
+        retry_delay=0.0,
+    )
+    res = client.fetch(date(2026, 12, 22))
+    assert state["menu_calls"] == 2
+    assert state["loc_set_calls"] == 1
+    assert res["probe_only"] is False
+    diag = res["probe_log"]["bootstrap_diag"]
+    assert diag["loc_set_status"] == 200
+    assert diag["core_pages"]["menu"] == "200:et=10"
+    assert diag["core_pages"]["default"] == "200:et=9"
+    assert diag["core_pages"]["settings"] == "200:et=24"
+    assert "diag:" in res["probe_log"]["summary_text"]
+    assert "menu=200:et=10" in res["probe_log"]["summary_text"]
+    assert DEMO_LOC_GUID not in json.dumps(res["probe_log"])
+    assert DEMO_REL_ID not in json.dumps(res["probe_log"])
+
+
+def test_2xx_reject_shapes_recorded_and_survive_diagnostics_redaction() -> None:
+    cases = [
+        ("204_empty", _FakeResp(status_code=204, text=""), "http_204_empty", "204:empty"),
+        ("200_empty", _FakeResp(status_code=200, content=b"", text=""), "http_200_empty", "200:empty"),
+        ("200_null", _FakeResp(status_code=200, text="null"), "http_200_null", "200:null"),
+        ("200_empty_dict", _FakeResp(status_code=200, json_data={}), "http_200_empty_dict", "200:empty_dict"),
+        ("200_list", _FakeResp(status_code=200, json_data=[1, 2]), "http_200_non_dict_list", "200:list"),
+        (
+            "200_bad_json",
+            _FakeResp(
+                status_code=200,
+                text="<html>not json</html>",
+                headers={"Content-Type": "text/html"},
+            ),
+            "http_200_invalid_json_html",
+            "200:bad_json(html,len=21)",
+        ),
+    ]
+    for label, bad_resp, expected_err, expected_core in cases:
+        def _handler(m, u, kw, _resp=bad_resp):
+            if u.endswith("/relay/page"):
+                return _resp
+            return _FakeResp(json_data=[])
+
+        client = ForsyningOnlineClient(
+            FORSYNINGONLINE_DEFAULT_URL,
+            username=DEMO_USER,
+            location_guid=DEMO_LOC_GUID,
+            relation_id=DEMO_REL_ID,
+            session=_MockSession(_handler),
+            user_token=DEMO_JWT,
+            retry_delay=0.0,
+        )
+        res = client.fetch(date(2026, 12, 22))
+        assert res["probe_only"] is True, label
+        plog = res["probe_log"]
+        assert expected_err in plog["summary_text"], label
+        assert plog["bootstrap_diag"]["core_pages"]["menu"] == expected_core, label
+
+        redacted = _redact_data({"probe_log": plog})
+        rb = redacted["probe_log"]["bootstrap_diag"]
+        assert rb["core_pages"]["menu"] == expected_core, label
+        for key in ("user_current_status", "tenant_current_status", "loc_set_status", "loc_set_rel_type", "core_pages"):
+            assert key in rb, f"{label}: missing {key} after redaction"
+        blob = json.dumps(redacted, ensure_ascii=False)
+        for secret in (DEMO_USER, DEMO_LOC_GUID, DEMO_REL_ID, DEMO_JWT):
+            assert secret not in blob, f"{label}: leaked {secret!r}"

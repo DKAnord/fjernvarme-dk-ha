@@ -16,16 +16,19 @@ import binascii
 import csv
 from collections import Counter
 from datetime import date, datetime
+import gzip
 import html as html_mod
 import io
 import json
 import logging
 import math
 import re
+import time
 from typing import Any, Callable
 import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, urljoin, urlparse
+import zlib
 
 from bs4 import BeautifulSoup
 
@@ -33,6 +36,7 @@ from ..mitid_browserclient.BrowserClient import BrowserClient
 from ..util import redact_url, validate_public_https_url
 from .base import BackendAuthError, BackendError
 from .kmd_mitid_auth import (
+    MAX_RESPONSE_BYTES,
     UrllibSession,
     _form_action_url,
     _form_payload,
@@ -179,6 +183,8 @@ _META_REFRESH_RE = re.compile(
 )
 _OIDC_POST_FIELDS = {"code", "state", "id_token", "session_state", "SAMLResponse"}
 _UNIT_IN_TEXT_RE = re.compile(r"\b(gwh|mwh|kwh|wh|gj|mj|m3|m³|°c|degc)\b", re.IGNORECASE)
+_UNSET: Any = object()
+_XSSI_PREFIX_RE = re.compile(r"^\)\]\}'\,?\r?\n")
 
 
 class ForsyningOnlineError(BackendError):
@@ -403,17 +409,137 @@ def _resp_status(resp: Any) -> int:
         return 0
 
 
-def _resp_json(resp: Any) -> Any:
-    try:
-        return resp.json()
-    except Exception:  # noqa: BLE001
-        raw = getattr(resp, "text", "") or ""
-        if not raw.strip():
-            return None
+def _decode_resp_json(resp: Any) -> tuple[Any, dict[str, Any]]:
+    """Decode JSON safely (BOM, gzip/deflate, XSSI prefix, double-encoded JSON) with shape metadata."""
+    status = _resp_status(resp)
+    hdrs_raw = getattr(resp, "headers", None)
+    if hdrs_raw is not None and hasattr(hdrs_raw, "items"):
+        hdrs = {str(k).lower(): str(v) for k, v in hdrs_raw.items()}
+    else:
+        hdrs = {}
+    content_type = hdrs.get("content-type", "").lower()
+    content_encoding = hdrs.get("content-encoding", "").lower()
+    if "json" in content_type:
+        ct = "json"
+    elif "html" in content_type:
+        ct = "html"
+    elif "text/" in content_type:
+        ct = "text"
+    elif not content_type:
+        ct = "empty"
+    else:
+        ct = "other"
+
+    content = getattr(resp, "content", None)
+    raw_text = getattr(resp, "text", "") or ""
+    decompressed: str | None = None
+    had_bom = False
+    unwrapped_str = False
+    body_len = len(content) if isinstance(content, (bytes, bytearray)) else len(str(raw_text))
+    meta: dict[str, Any] = {
+        "ct": ct,
+        "body_len": body_len,
+        "decompressed": None,
+        "had_bom": False,
+        "unwrapped_str": False,
+        "json_type": "empty",
+    }
+
+    if isinstance(content, (bytes, bytearray)):
+        raw_bytes = bytes(content)
+        if "gzip" in content_encoding or raw_bytes[:2] == b"\x1f\x8b":
+            try:
+                with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
+                    inflated = gz.read(MAX_RESPONSE_BYTES + 1)
+            except (OSError, EOFError, zlib.error):
+                meta["json_type"] = "invalid_json"
+                return (None, meta)
+            if len(inflated) > MAX_RESPONSE_BYTES:
+                meta["json_type"] = "too_large"
+                return (None, meta)
+            text = inflated.decode("utf-8-sig", errors="replace")
+            decompressed = "gzip"
+            if inflated[:3] == b"\xef\xbb\xbf":
+                had_bom = True
+        elif "deflate" in content_encoding:
+            try:
+                decomp = zlib.decompressobj()
+                inflated = decomp.decompress(raw_bytes, MAX_RESPONSE_BYTES + 1)
+                if len(inflated) <= MAX_RESPONSE_BYTES:
+                    inflated += decomp.flush()
+            except zlib.error:
+                try:
+                    decomp = zlib.decompressobj(-zlib.MAX_WBITS)
+                    inflated = decomp.decompress(raw_bytes, MAX_RESPONSE_BYTES + 1)
+                    if len(inflated) <= MAX_RESPONSE_BYTES:
+                        inflated += decomp.flush()
+                except zlib.error:
+                    meta["json_type"] = "invalid_json"
+                    return (None, meta)
+            if len(inflated) > MAX_RESPONSE_BYTES or decomp.unconsumed_tail:
+                meta["json_type"] = "too_large"
+                return (None, meta)
+            text = inflated.decode("utf-8-sig", errors="replace")
+            decompressed = "deflate"
+            if inflated[:3] == b"\xef\xbb\xbf":
+                had_bom = True
+        elif raw_bytes[:3] == b"\xef\xbb\xbf":
+            text = raw_bytes.decode("utf-8-sig", errors="replace")
+            had_bom = True
+        else:
+            text = raw_text if raw_text else raw_bytes.decode("utf-8", errors="replace")
+    else:
+        text = str(raw_text)
+
+    if text.startswith("\ufeff"):
+        had_bom = True
+        text = text.lstrip("\ufeff")
+    text = _XSSI_PREFIX_RE.sub("", text, count=1)
+
+    meta["decompressed"] = decompressed
+    meta["had_bom"] = had_bom
+
+    if not text.strip():
+        if status != 204 and content is None:
+            try:
+                data = resp.json()
+            except Exception:  # noqa: BLE001
+                return (None, meta)
+        else:
+            return (None, meta)
+    else:
         try:
-            return json.loads(raw)
+            data = json.loads(text)
         except ValueError:
-            return None
+            meta["json_type"] = "invalid_json"
+            return (None, meta)
+
+    if isinstance(data, str) and data.strip()[:1] in ("{", "["):
+        try:
+            inner = json.loads(data)
+        except ValueError:
+            inner = None
+        if isinstance(inner, (dict, list)):
+            data = inner
+            unwrapped_str = True
+
+    meta["unwrapped_str"] = unwrapped_str
+    if data is None:
+        meta["json_type"] = "null"
+    elif isinstance(data, dict):
+        meta["json_type"] = "dict"
+    elif isinstance(data, list):
+        meta["json_type"] = "list"
+    elif isinstance(data, str):
+        meta["json_type"] = "str"
+    else:
+        meta["json_type"] = "scalar"
+    return (data, meta)
+
+
+def _resp_json(resp: Any) -> Any:
+    data, _ = _decode_resp_json(resp)
+    return data
 
 
 def _normalize_locations(raw: Any) -> list[dict[str, Any]]:
@@ -426,10 +552,12 @@ def _normalize_locations(raw: Any) -> list[dict[str, Any]]:
         guid = str(item.get("locationGuid") or item.get("customerLocationId") or "").strip()
         if not guid:
             continue
+        raw_rel = item.get("relationId")
         out.append(
             {
                 "locationGuid": guid,
-                "relationId": str(item.get("relationId") or "").strip(),
+                "relationId": "" if raw_rel is None else str(raw_rel).strip(),
+                "rawRelationId": raw_rel,
                 "utilityName": _strip_html(item.get("utilityName") or ""),
                 "description": _strip_html(item.get("description") or ""),
                 "status": item.get("status"),
@@ -652,17 +780,29 @@ class ForsyningOnlineMitIDAuthenticator:
             )
 
         loc_guid = str((tok_data or {}).get("location") or chosen.get("locationGuid") or "").strip()
-        rel_id = str((tok_data or {}).get("relation") or chosen.get("relationId") or "").strip()
+        tok_rel = tok_data.get("relation") if isinstance(tok_data, dict) else None
+        rel_payload = tok_rel if tok_rel is not None else chosen.get("rawRelationId")
+        rel_id = "" if rel_payload is None else str(rel_payload).strip()
+        auth_hdrs = {
+            "Authorization": f"Bearer {token}",
+            "Origin": FORSYNINGONLINE_ORIGIN,
+            "Referer": f"{FORSYNINGONLINE_ORIGIN}/",
+            "Accept": "application/json, text/plain, */*",
+        }
+        try:
+            self.session.get(
+                f"{self.api_base}/user/current",
+                headers=auth_hdrs,
+                timeout=self.timeout,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Forsyning Online MitID user/current warning: %s", err)
         if loc_guid:
             try:
                 self.session.post(
                     f"{self.api_base}/relay/Location/set",
-                    json={"locationGuid": loc_guid, "relationId": rel_id or None},
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Origin": FORSYNINGONLINE_ORIGIN,
-                        "Accept": "application/json",
-                    },
+                    json={"locationGuid": loc_guid, "relationId": rel_payload},
+                    headers=auth_hdrs,
                     timeout=self.timeout,
                 )
             except Exception as err:  # noqa: BLE001
@@ -972,6 +1112,7 @@ class ForsyningOnlineClient:
         auth_method: str = "password",
         timeout: int = DEFAULT_FORSYNINGONLINE_TIMEOUT,
         max_relay_requests: int = MAX_RELAY_REQUESTS,
+        retry_delay: float = 0.5,
     ) -> None:
         self.portal_url = normalize_forsyningonline_url(portal_url)
         self.api_base = api_base.rstrip("/")
@@ -980,11 +1121,17 @@ class ForsyningOnlineClient:
         self.password = str(password or "")
         self.location_guid = str(location_guid or "").strip() or None
         self.relation_id = str(relation_id or "").strip() or None
+        self._raw_relation_id: Any = _UNSET
         self.session = session or ForsyningOnlineSession(timeout=timeout)
         self.token = str(user_token or "").strip()
         self.auth_method = "mitid" if auth_method == "mitid" else "password"
         self.timeout = timeout
         self.max_relay_requests = max(1, int(max_relay_requests))
+        self.retry_delay = max(0.0, float(retry_delay))
+        self._user_current_status: int | str | None = None
+        self._tenant_current_status: int | str | None = None
+        self._loc_set_status: int | str | None = None
+        self._loc_set_rel_type: str | None = None
         self.locations: list[dict[str, Any]] = []
         self._pii_literals: list[str] = []
         if self.username:
@@ -1008,11 +1155,62 @@ class ForsyningOnlineClient:
     def _auth_headers(self) -> dict[str, str]:
         hdrs = {
             "Origin": FORSYNINGONLINE_ORIGIN,
-            "Accept": "application/json",
+            "Referer": f"{FORSYNINGONLINE_ORIGIN}/",
+            "Accept": "application/json, text/plain, */*",
         }
         if self.token:
             hdrs["Authorization"] = f"Bearer {self.token}"
         return hdrs
+
+    def _fetch_user_current(self) -> None:
+        """Best-effort ``GET /api/user/current`` matching browser startup sequence."""
+        if not self.token:
+            return
+        try:
+            r = self.session.get(
+                f"{self.api_base}/user/current",
+                headers=self._auth_headers(),
+                timeout=self.timeout,
+            )
+            if _resp_status(r) == 401 and self._refresh_token():
+                r = self.session.get(
+                    f"{self.api_base}/user/current",
+                    headers=self._auth_headers(),
+                    timeout=self.timeout,
+                )
+            status = _resp_status(r)
+            self._user_current_status = status
+            if 200 <= status < 300:
+                user_obj = _resp_json(r)
+                if isinstance(user_obj, dict):
+                    for key in ("email", "userName", "username", "name", "fullName"):
+                        val = _strip_html(user_obj.get(key))
+                        if val and len(val) >= 3:
+                            self._pii_literals.append(val)
+        except Exception as err:  # noqa: BLE001
+            self._user_current_status = "err"
+            _LOGGER.debug("Forsyning Online user/current warning: %s", err)
+
+    def _fetch_tenant_current(self) -> None:
+        """Best-effort ``GET /api/tenant/current`` matching browser home initialization."""
+        if not self.token:
+            return
+        try:
+            r = self.session.get(
+                f"{self.api_base}/tenant/current",
+                headers=self._auth_headers(),
+                timeout=self.timeout,
+            )
+            if _resp_status(r) == 401 and self._refresh_token():
+                r = self.session.get(
+                    f"{self.api_base}/tenant/current",
+                    headers=self._auth_headers(),
+                    timeout=self.timeout,
+                )
+            self._tenant_current_status = _resp_status(r)
+        except Exception as err:  # noqa: BLE001
+            self._tenant_current_status = "err"
+            _LOGGER.debug("Forsyning Online tenant/current warning: %s", err)
 
     def _refresh_token(self) -> bool:
         try:
@@ -1041,7 +1239,11 @@ class ForsyningOnlineClient:
             r = self.session.post(
                 f"{self.api_base}/auth/token",
                 json={"username": self.username, "password": self.password},
-                headers={"Origin": FORSYNINGONLINE_ORIGIN, "Accept": "application/json"},
+                headers={
+                    "Origin": FORSYNINGONLINE_ORIGIN,
+                    "Referer": f"{FORSYNINGONLINE_ORIGIN}/",
+                    "Accept": "application/json, text/plain, */*",
+                },
                 timeout=self.timeout,
             )
         except Exception as err:
@@ -1066,12 +1268,19 @@ class ForsyningOnlineClient:
                 "Forsyning Online afviste brugernavn eller adgangskode"
             )
         self.token = tok
+        self._fetch_user_current()
         self.locations = self.list_locations()
         chosen = _pick_location(self.locations, self.location_guid, self.prefix)
         if chosen:
             self.location_guid = chosen["locationGuid"]
             self.relation_id = chosen.get("relationId") or self.relation_id
-            self._set_location(chosen["locationGuid"], chosen.get("relationId") or "")
+            self._raw_relation_id = chosen.get("rawRelationId", _UNSET)
+            self._set_location(
+                chosen["locationGuid"],
+                chosen.get("relationId") or "",
+                raw_relation_id=self._raw_relation_id,
+            )
+        self._fetch_tenant_current()
         return list(self.locations)
 
     def list_locations(self) -> list[dict[str, Any]]:
@@ -1099,31 +1308,68 @@ class ForsyningOnlineClient:
             _LOGGER.debug("Forsyning Online Location/all skipped: %s", err)
             return []
 
-    def _set_location(self, location_guid: str, relation_id: str) -> None:
+    def _set_location(
+        self,
+        location_guid: str,
+        relation_id: str,
+        *,
+        raw_relation_id: Any = _UNSET,
+    ) -> int | None:
         if not location_guid:
-            return
+            return None
+        if raw_relation_id is not _UNSET:
+            rel_payload: Any = raw_relation_id
+        else:
+            rel_payload = relation_id if relation_id != "" else None
         try:
             r = self.session.post(
                 f"{self.api_base}/relay/Location/set",
-                json={"locationGuid": location_guid, "relationId": relation_id or None},
+                json={"locationGuid": location_guid, "relationId": rel_payload},
                 headers=self._auth_headers(),
                 timeout=self.timeout,
             )
             if _resp_status(r) == 401 and self._refresh_token():
-                self.session.post(
+                r = self.session.post(
                     f"{self.api_base}/relay/Location/set",
-                    json={"locationGuid": location_guid, "relationId": relation_id or None},
+                    json={"locationGuid": location_guid, "relationId": rel_payload},
                     headers=self._auth_headers(),
                     timeout=self.timeout,
                 )
+            status = _resp_status(r)
+            self._loc_set_status = status
+            self._loc_set_rel_type = type(rel_payload).__name__
+            if status == 400:
+                alt_payload: Any = _UNSET
+                if rel_payload == "":
+                    alt_payload = None
+                elif rel_payload is None:
+                    alt_payload = ""
+                elif isinstance(rel_payload, str) and rel_payload.isdigit():
+                    alt_payload = int(rel_payload)
+                elif isinstance(rel_payload, int) and not isinstance(rel_payload, bool):
+                    alt_payload = str(rel_payload)
+                if alt_payload is not _UNSET:
+                    r_alt = self.session.post(
+                        f"{self.api_base}/relay/Location/set",
+                        json={"locationGuid": location_guid, "relationId": alt_payload},
+                        headers=self._auth_headers(),
+                        timeout=self.timeout,
+                    )
+                    status = _resp_status(r_alt)
+                    self._loc_set_status = status
+                    self._loc_set_rel_type = type(alt_payload).__name__
+            return status
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Forsyning Online Location/set warning: %s", err)
+            self._loc_set_status = "err"
+            _LOGGER.debug("Forsyning Online Location/set warning: %s", type(err).__name__)
+            return None
 
     def _relay_page(
         self,
         page_request: dict[str, Any],
         *,
         state: dict[str, Any],
+        page_tag: str = "",
     ) -> dict[str, Any] | None:
         key = _canonical_request_key(page_request)
         if not page_request.get("pageId"):
@@ -1153,20 +1399,58 @@ class ForsyningOnlineClient:
                 else:
                     raise ForsyningOnlineLoginError("Forsyning Online-session udløb")
             status = _resp_status(r)
+            state["last_relay_status"] = status
             if status in (401, 403):
                 raise ForsyningOnlineLoginError("Forsyning Online-session afvist")
             if status >= 400:
                 state["errors"].append(f"http_{status}")
+                if page_tag:
+                    state["core_pages"][page_tag] = f"http_{status}"
                 return None
-            data = _resp_json(r)
-            return data if isinstance(data, dict) else None
+            data, meta = _decode_resp_json(r)
+            if isinstance(data, dict) and data:
+                if page_tag:
+                    et = data.get("elementType")
+                    if isinstance(et, int) and not isinstance(et, bool):
+                        core_tag = f"{status}:et={et}"
+                    else:
+                        core_tag = f"{status}:dict({len(data)})"
+                    if meta["had_bom"]:
+                        core_tag += "+bom"
+                    if meta["decompressed"] == "gzip":
+                        core_tag += "+gzip"
+                    elif meta["decompressed"] == "deflate":
+                        core_tag += "+deflate"
+                    if meta["unwrapped_str"]:
+                        core_tag += "+unwrap"
+                    state["core_pages"][page_tag] = core_tag
+                return data
+            jtype = meta["json_type"]
+            if status == 204:
+                err_tag, core_tag = "http_204_empty", "204:empty"
+            elif jtype == "empty":
+                err_tag, core_tag = f"http_{status}_empty", f"{status}:empty"
+            elif jtype == "null":
+                err_tag, core_tag = f"http_{status}_null", f"{status}:null"
+            elif isinstance(data, dict):
+                err_tag, core_tag = f"http_{status}_empty_dict", f"{status}:empty_dict"
+            elif jtype == "invalid_json":
+                err_tag = f"http_{status}_invalid_json_{meta['ct']}"
+                core_tag = f"{status}:bad_json({meta['ct']},len={meta['body_len']})"
+            else:
+                err_tag = f"http_{status}_non_dict_{jtype}"
+                core_tag = f"{status}:{jtype}"
+            state["errors"].append(err_tag)
+            if page_tag:
+                state["core_pages"][page_tag] = core_tag
+            return None
         except ForsyningOnlineLoginError:
             raise
         except Exception as err:  # noqa: BLE001
-            if _is_timeout_error(err):
-                state["errors"].append("timeout")
-            else:
-                state["errors"].append("request_failed")
+            err_code = "timeout" if _is_timeout_error(err) else "request_failed"
+            state["errors"].append(err_code)
+            if page_tag:
+                state["core_pages"][page_tag] = err_code
             return None
 
     def fetch(
@@ -1189,13 +1473,21 @@ class ForsyningOnlineClient:
                 if chosen:
                     self.location_guid = chosen["locationGuid"]
                     self.relation_id = chosen.get("relationId") or self.relation_id
+                    if self._loc_set_status is None:
+                        self._raw_relation_id = chosen.get("rawRelationId", _UNSET)
+                        self._set_location(
+                            self.location_guid,
+                            self.relation_id or "",
+                            raw_relation_id=self._raw_relation_id,
+                        )
 
-        # Pull settings (elementType 24) solely to collect user name/address into PII scrub list.
         crawl: dict[str, Any] = {
             "visited": set(),
             "requests_used": 0,
             "budget_hit": False,
             "errors": [],
+            "core_pages": {},
+            "last_relay_status": None,
             "attempts": [],
             "menu_labels": [],
             "skipped_labels": [],
@@ -1219,7 +1511,27 @@ class ForsyningOnlineClient:
             "first_sync": first_sync,
         }
 
-        settings_page = self._relay_page({"pageId": PAGE_ID_SETTINGS}, state=crawl)
+        # Fetch core pages in browser order (menu -> default -> settings) before walking trees.
+        menu_page = self._relay_page({"pageId": PAGE_ID_MENU}, state=crawl, page_tag="menu")
+        if (
+            menu_page is None
+            and crawl["last_relay_status"] in (200, 204)
+            and self.location_guid
+            and crawl["requests_used"] < self.max_relay_requests
+        ):
+            self._set_location(
+                self.location_guid,
+                self.relation_id or "",
+                raw_relation_id=self._raw_relation_id,
+            )
+            if self.retry_delay > 0:
+                time.sleep(self.retry_delay)
+            crawl["visited"].discard(_canonical_request_key({"pageId": PAGE_ID_MENU}))
+            menu_page = self._relay_page({"pageId": PAGE_ID_MENU}, state=crawl, page_tag="menu")
+
+        home_page = self._relay_page({"pageId": PAGE_ID_DEFAULT}, state=crawl, page_tag="default")
+        settings_page = self._relay_page({"pageId": PAGE_ID_SETTINGS}, state=crawl, page_tag="settings")
+        # Collect user name/address into PII scrub list before processing menu/home labels.
         if settings_page:
             for k in ("userDescription", "userDescription2"):
                 val = _strip_html(settings_page.get(k))
@@ -1227,7 +1539,6 @@ class ForsyningOnlineClient:
                     self._pii_literals.append(val)
 
         # ---- Stage 1: Menu discovery (11111111-...) ----
-        menu_page = self._relay_page({"pageId": PAGE_ID_MENU}, state=crawl)
         menu_candidates: list[tuple[int, str, list[dict[str, Any]]]] = []
         if menu_page:
             self._collect_menu_candidates(menu_page, menu_candidates, crawl)
@@ -1253,7 +1564,6 @@ class ForsyningOnlineClient:
             )
 
         # ---- Stage 2: Home page & widgetNavigation (00000000-...) ----
-        home_page = self._relay_page({"pageId": PAGE_ID_DEFAULT}, state=crawl)
         home_widgets_followed = 0
         if home_page:
             before_home = len(crawl["pending_controls"])
@@ -2075,23 +2385,83 @@ class ForsyningOnlineClient:
         *,
         probe_only: bool,
     ) -> dict[str, Any]:
+        # Re-sanitize stored labels against the final PII literal set.
+        menu_labels = [_sanitize_label(lbl, self._pii_literals) for lbl in crawl["menu_labels"]]
+        skipped_labels = [_sanitize_label(lbl, self._pii_literals) for lbl in crawl["skipped_labels"]]
+        pages_seen: list[dict[str, Any]] = []
+        for pg in crawl["pages_seen"]:
+            pages_seen.append(
+                {
+                    **pg,
+                    "page_label": _sanitize_label(pg.get("page_label"), self._pii_literals),
+                    "tabs_labels": [_sanitize_label(x, self._pii_literals) for x in pg.get("tabs_labels") or []],
+                    "button_labels": [_sanitize_label(x, self._pii_literals) for x in pg.get("button_labels") or []],
+                    "form_fields": [_sanitize_label(x, self._pii_literals) for x in pg.get("form_fields") or []],
+                    "charts": [
+                        {
+                            **ch,
+                            "x_axis": _sanitize_label(ch.get("x_axis"), self._pii_literals),
+                            "y_axis": _sanitize_label(ch.get("y_axis"), self._pii_literals),
+                            "legend": _sanitize_label(ch.get("legend"), self._pii_literals),
+                            "series_labels": [
+                                _sanitize_label(s, self._pii_literals)
+                                for s in ch.get("series_labels") or []
+                            ],
+                        }
+                        for ch in pg.get("charts") or []
+                    ],
+                    "tables": [
+                        {
+                            **tb,
+                            "headers": [
+                                _sanitize_label(h, self._pii_literals)
+                                for h in tb.get("headers") or []
+                            ],
+                        }
+                        for tb in pg.get("tables") or []
+                    ],
+                }
+            )
+
+        bootstrap_diag: dict[str, Any] = {
+            "user_current_status": self._user_current_status,
+            "tenant_current_status": self._tenant_current_status,
+            "loc_set_status": self._loc_set_status,
+            "loc_set_rel_type": self._loc_set_rel_type,
+            "core_pages": dict(crawl["core_pages"]),
+        }
+
         # Intentionally avoids every key name present in diagnostics.TO_REDACT.
         summary_lines = [
             f"Forsyning Online probe (#155) | prefix={self.prefix} | auth={self.auth_method}",
             f"mode={'probe_only' if probe_only else 'data_extracted'} | locs={len(self.locations)} | reqs={crawl['requests_used']}/{self.max_relay_requests}{' (budget_hit)' if crawl['budget_hit'] else ''}",
             f"counts: ann={counts['annual_years']} mon={counts['monthly_months']} day={counts['daily_rows']} hr={counts['hourly_points']} m3={counts['m3_days']} cool={counts['cooling_days']} temp={counts['temp_days']}",
         ]
+        diag_bits: list[str] = []
+        if self._user_current_status is not None:
+            diag_bits.append(f"user={self._user_current_status}")
+        if self._tenant_current_status is not None:
+            diag_bits.append(f"tenant={self._tenant_current_status}")
+        if self._loc_set_status is not None:
+            rel_sfx = f"({self._loc_set_rel_type})" if self._loc_set_rel_type else ""
+            diag_bits.append(f"loc_set={self._loc_set_status}{rel_sfx}")
+        page_bits = [f"{k}={v}" for k, v in crawl["core_pages"].items()]
+        if diag_bits or page_bits:
+            left = " ".join(diag_bits)
+            right = " ".join(page_bits)
+            sep = " | " if (left and right) else ""
+            summary_lines.append(f"diag: {left}{sep}{right}")
         if crawl["attempts"]:
             summary_lines.append("attempts:")
             for att in crawl["attempts"]:
                 summary_lines.append(
                     f"  - {att['attempt_stage']}: {att['outcome']} ({att['detail']})"
                 )
-        if crawl["menu_labels"]:
-            summary_lines.append("menu: " + ", ".join(crawl["menu_labels"][:12]))
-        if crawl["skipped_labels"]:
-            summary_lines.append("skipped: " + ", ".join(crawl["skipped_labels"][:8]))
-        for pg in crawl["pages_seen"][:8]:
+        if menu_labels:
+            summary_lines.append("menu: " + ", ".join(menu_labels[:12]))
+        if skipped_labels:
+            summary_lines.append("skipped: " + ", ".join(skipped_labels[:8]))
+        for pg in pages_seen[:8]:
             ec = ",".join(f"{k}={v}" for k, v in sorted(pg["element_counts"].items())[:8])
             summary_lines.append(f"page '{pg['page_label']}': [{ec}]")
             if pg["tabs_labels"]:
@@ -2130,9 +2500,10 @@ class ForsyningOnlineClient:
             "probe_only": probe_only,
             "requests_used": crawl["requests_used"],
             "attempts": crawl["attempts"],
-            "menu_labels": crawl["menu_labels"],
-            "skipped_labels": crawl["skipped_labels"],
-            "pages_seen": crawl["pages_seen"],
+            "bootstrap_diag": bootstrap_diag,
+            "menu_labels": menu_labels,
+            "skipped_labels": skipped_labels,
+            "pages_seen": pages_seen,
             "counts": counts,
             "summary_text": summary_text,
         }

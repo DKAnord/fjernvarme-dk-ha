@@ -2,6 +2,12 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet — Forsyning Online / Guldborgsund Forsyning (#155)
+- **SPA-paritet for login & `Location/set`:** `api/forsyningonline_client.py` kalder nu `GET /api/user/current` før `Location/all` og `Location/set` (samt `GET /api/tenant/current` efter valg af lokation), sender `Referer: https://forsyningonline.dk/`, bevarer rå `relationId`-type med ét HTTP 400-fallback (`""` ↔ `None`, numerisk `str` ↔ `int`), henter kernesider i browserrækkefølge (`menu` → `default` → `settings`) og forsøger én `Location/set`-genopfriskning ved `200`/`204` på menu-siden.
+- **Robust relay-JSON-afkodning & PII-fri 2xx-telemetri:** `_decode_resp_json()` håndterer nu UTF-8 BOM, afgrænset `gzip`/`deflate`-dekomprimering, Angular XSSI-præfiks (`)]}',\n`) og dobbelt-kodet JSON-streng, mens `probe_log.bootstrap_diag` (inkl. `core_pages` og kompakt `diag:`-linje i `summary_text`) logger HTTP-status og 2xx-svartyper (`204:empty`, `200:null`, `200:empty_dict`, `bad_json`) helt uden persondata eller tokens.
+
 ## [1.9.1] - 2026-12-20
 
 ### Tilføjet — Forsyning Online / Guldborgsund Forsyning beta-backend (#155)

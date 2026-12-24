@@ -169,6 +169,8 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "hillerod-forsyning"' in js
     assert 'id: "hillerod-forsyning", name: "Hillerød Forsyning", city: "Hillerød", url: "https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme", status: "confirmed", backend: "wattson"' in js
     assert 'id: "hjorring-varmeforsyning"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
+    assert 'id: "svendborg-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
+    assert 'id: "bramming-fjernvarme"' in js and 'status: "confirmed"' in js and 'backend: "eforsyning"' in js
 
 
 def test_card_utilities_match_utilities_json_and_only_wattson_experimental() -> None:

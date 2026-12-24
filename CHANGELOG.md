@@ -2,11 +2,17 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.9.2] - 2026-12-24
 
 ### Rettet — Forsyning Online / Guldborgsund Forsyning (#155)
 - **SPA-paritet for login & `Location/set`:** `api/forsyningonline_client.py` kalder nu `GET /api/user/current` før `Location/all` og `Location/set` (samt `GET /api/tenant/current` efter valg af lokation), sender `Referer: https://forsyningonline.dk/`, bevarer rå `relationId`-type med ét HTTP 400-fallback (`""` ↔ `None`, numerisk `str` ↔ `int`), henter kernesider i browserrækkefølge (`menu` → `default` → `settings`) og forsøger én `Location/set`-genopfriskning ved `200`/`204` på menu-siden.
 - **Robust relay-JSON-afkodning & PII-fri 2xx-telemetri:** `_decode_resp_json()` håndterer nu UTF-8 BOM, afgrænset `gzip`/`deflate`-dekomprimering, Angular XSSI-præfiks (`)]}',\n`) og dobbelt-kodet JSON-streng, mens `probe_log.bootstrap_diag` (inkl. `core_pages` og kompakt `diag:`-linje i `summary_text`) logger HTTP-status og 2xx-svartyper (`204:empty`, `200:null`, `200:empty_dict`, `bad_json`) helt uden persondata eller tokens.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.9.2`.
+
+### Tilføjet & Bekræftet live
+- **Bramming Fjernvarme a.m.b.a. tilføjet og bekræftet live + 2026/2027-takster ([issue #162](https://github.com/DKAnord/fjernvarme-dk-ha/issues/162), tak til `@dutchmhk`):** Tilføjet som dedikeret ✅ **Bekræftet** E|Forsyning-værk (`bramming-fjernvarme`, `forsyningId: 742EE886-1D9B-4446-B0B4-580783EF68C6`, `https://eforsyning.dk/brammingfjernvarme/`, automatisk opgradering fra `eforsyning-custom`) med officielle 2026/2027-takster inkl. moms (`0,6625 kr./kWh` i 2026 / `0,6875 kr./kWh` i 2027, fast BBR-bidrag `32,625 kr./m²/år` uden særskilt abonnement og motivationsbidrag `±1 %/°C` ift. `30 °C` retur).
+- **Svendborg Fjernvarme bekræftet live + officielle 2027-takster ([issue #161](https://github.com/DKAnord/fjernvarme-dk-ha/issues/161), tak til `@hanshenrikchr`):** Opgraderet fra 🧪 **Afventer 1. test** til ✅ **Bekræftet** E|Forsyning-værk (`svendborg-fjernvarme`, `forsyningId: 2DA3A257-1F7E-437D-9826-10AF986F40DD`, `https://eforsyning.dk/svendborgfjernvarme/`, verificeret live på `v1.9.1` med `kWh`, `m³` og `°C`) og opdateret med officielt Takstblad 2027 (`0,868 kr./kWh`, fast afgift `26,55 kr./m²/år`, målerleje `303,75 kr./år` samt returtarif `±2 %/°C`, maks. `±20 %` — nu **84** live-bekræftede værker og **103/103** forudfyldte værker med officielle 2026/2027-takster).
+- **Viborg Varme genbekræftet live ([issue #159](https://github.com/DKAnord/fjernvarme-dk-ha/issues/159), tak til `@SpyEye70`):** Live-verificeret på `v1.9.1` (`viborg-varme`, `kWh`, `m³` og `°C`); værket var allerede bekræftet med officielle 2026- og 2027-takster.
 
 ## [1.9.1] - 2026-12-20
 

@@ -869,10 +869,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 102
+    assert len(utilities) == 103
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 102
-    assert len({u["id"] for u in utilities}) == 102
+    assert len(with_tariffs) == len(utilities) == 103
+    assert len({u["id"] for u in utilities}) == 103
 
     backends = {}
     for u in utilities:
@@ -883,7 +883,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
             assert str(t.get("source", "")).startswith("https://"), u["id"]
     assert backends == {
         "kmd": 19,
-        "eforsyning": 75,
+        "eforsyning": 76,
         "wattson": 4,
         "webtools": 1,
         "verdo": 2,
@@ -4028,3 +4028,75 @@ def test_hjorring_varmeforsyning_confirmed_2026_2027_and_custom_matching() -> No
     )
     assert hj_27.utility_id == "hjorring-varmeforsyning"
     assert hj_27.price_dkk_per_kwh == 0.5275
+
+
+def test_svendborg_and_bramming_confirmed_2026_2027_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    sv = by_id["svendborg-fjernvarme"]
+    assert sv["status"] == "confirmed"
+    assert sv["tier"] == "confirmed"
+    assert sv["eforsyning_supplier_id"] == "2DA3A257-1F7E-437D-9826-10AF986F40DD"
+
+    sv_26 = resolve_tariff(
+        _entry(data={"utility_id": "svendborg-fjernvarme"}),
+        today=date(2026, 12, 24),
+        utilities=utilities,
+    )
+    assert sv_26.utility_id == "svendborg-fjernvarme"
+    assert sv_26.price_dkk_per_kwh == 0.735
+    assert sv_26.fixed_fee_dkk_per_m2_year == 22.51
+    assert sv_26.suggested_fixed_fee_dkk_per_year == 257.5
+
+    sv_27 = resolve_tariff(
+        _entry(data={"utility_id": "svendborg-fjernvarme"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert sv_27.utility_id == "svendborg-fjernvarme"
+    assert sv_27.price_dkk_per_kwh == 0.868
+    assert sv_27.fixed_fee_dkk_per_m2_year == 26.55
+    assert sv_27.suggested_fixed_fee_dkk_per_year == 303.75
+    assert sv_27.motivation_pct_per_k == 2.0
+    assert sv_27.motivation_max_pct == 20.0
+    assert sv_27.bonus_temp == 30.0
+    assert sv_27.penalty_temp == 40.0
+
+    br = by_id["bramming-fjernvarme"]
+    assert br["status"] == "confirmed"
+    assert br["tier"] == "confirmed"
+    assert br["eforsyning_supplier_id"] == "742EE886-1D9B-4446-B0B4-580783EF68C6"
+
+    for custom_entry in (
+        {"utility_id": "eforsyning-custom", "eforsyning_supplier_id": "742ee886-1d9b-4446-b0b4-580783ef68c6"},
+        {"utility_id": "eforsyning-custom", "portal_url": "https://eforsyning.dk/brammingfjernvarme/"},
+    ):
+        matched = match_utility_for_entry(custom_entry, utilities)
+        assert matched is not None and matched["id"] == "bramming-fjernvarme", custom_entry
+
+    br_26 = resolve_tariff(
+        _entry(data={"utility_id": "bramming-fjernvarme"}),
+        today=date(2026, 12, 24),
+        utilities=utilities,
+    )
+    assert br_26.utility_id == "bramming-fjernvarme"
+    assert br_26.price_dkk_per_kwh == 0.6625
+    assert br_26.fixed_fee_dkk_per_m2_year == 32.625
+    assert br_26.bonus_temp == 30.0
+    assert br_26.penalty_temp == 30.0
+    assert br_26.motivation_pct_per_k == 1.0
+
+    br_27 = resolve_tariff(
+        _entry(data={"utility_id": "bramming-fjernvarme"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert br_27.utility_id == "bramming-fjernvarme"
+    assert br_27.price_dkk_per_kwh == 0.6875
+    assert br_27.fixed_fee_dkk_per_m2_year == 32.625
+    assert br_27.bonus_temp == 30.0
+    assert br_27.penalty_temp == 30.0
+    assert br_27.motivation_pct_per_k == 1.0

@@ -2753,6 +2753,46 @@
       ]
     },
     {
+      "id": "bramming-fjernvarme",
+      "name": "Bramming Fjernvarme a.m.b.a.",
+      "city": "Bramming",
+      "portal_url": "https://eforsyning.dk/brammingfjernvarme/",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "Forbrugernummer + webpinkode",
+      "backend": "eforsyning",
+      "eforsyning_supplier_id": "742EE886-1D9B-4446-B0B4-580783EF68C6",
+      "latitude": 55.468,
+      "longitude": 8.698,
+      "notes": "E|Forsyning (bekræftet live via issue #162 af @dutchmhk på v1.9.1 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/bramming/) bekræftet live via E|Forsyning-værkslisten; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Takster 2026 & 2027 (inkl. moms): forbrugsbidrag 0,6625 kr./kWh (662,50 kr./MWh) i 2026 og 0,6875 kr./kWh (687,50 kr./MWh) i 2027; fastbidrag (BBR boligareal) uændret 32,625 kr./m²/år (26,10 ekskl. moms, vist som 32,63 kr./m²/år), intet særskilt abonnement. Motivationsbidrag: ±1 %/°C ift. 30 °C returtemperatur.",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.6625,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 32.625,
+          "bonus_temp": 30.0,
+          "penalty_temp": 30.0,
+          "motivation_pct_per_k": 1.0,
+          "source": "https://brammingfjernvarme.dk/nyheder/prisregulering",
+          "source_note": "Prisregulering 2026/2027 (Bramming Fjernvarme a.m.b.a., 2026, inkl. 25 % moms): Forbrugsbidrag 662,50 kr./MWh (0,6625 kr./kWh). Fastbidrag iflg. BBR boligareal: 26,10 ekskl. / 32,625 kr./m²/år inkl. moms (vist som 32,63 kr./m²/år); intet særskilt målerabonnement. Motivationsbidrag: ±1 %/°C ift. 30 °C returtemperatur (tillæg over 30 °C, fradrag under 30 °C)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.6875,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 32.625,
+          "bonus_temp": 30.0,
+          "penalty_temp": 30.0,
+          "motivation_pct_per_k": 1.0,
+          "source": "https://brammingfjernvarme.dk/p/Bramming%20Fjernvarme/Filer/Priser/Prisblad-2027.pdf",
+          "source_note": "Takstblad 2027 (Bramming Fjernvarme a.m.b.a., gældende fra 2027-01-01, inkl. 25 % moms): Forbrugsbidrag 0,55 kr./kWh ekskl. moms / 687,50 kr./MWh (0,6875 kr./kWh, afrundet 0,688 i takstbladet) inkl. moms. Fastbidrag iflg. BBR boligareal: 26,10 ekskl. / 32,625 kr./m²/år inkl. moms (vist som 32,63 kr./m²/år); intet særskilt målerabonnement. Motivationsbidrag (pkt. 18): ±1 %/°C ift. 30 °C returtemperatur (tillæg over 30 °C, fradrag under 30 °C)."
+        }
+      ]
+    },
+    {
       "id": "aalestrup-norager-energi",
       "name": "Aalestrup-Nørager Energi a.m.b.a.",
       "city": "Aalestrup / Nørager",
@@ -3310,7 +3350,7 @@
       "eforsyning_supplier_id": "074B5C36-0756-4BFF-A6F3-E694532776BA",
       "latitude": 56.453,
       "longitude": 9.402,
-      "notes": "E|Forsyning. forsyningid og AppServerUri bekræftet live i issue #61 af @MadzDK (kWh, m3, °C). Login med forbrugernummer + webpinkode. Officielle 2026- og 2027-takster indbygget.",
+      "notes": "E|Forsyning. forsyningid og AppServerUri bekræftet live i issue #61 af @MadzDK (kWh, m3, °C) samt genbekræftet i issue #159 af @SpyEye70 på v1.9.1. Login med forbrugernummer + webpinkode. Officielle 2026- og 2027-takster indbygget.",
       "tariffs": [
         {
           "year": 2026,
@@ -3385,14 +3425,14 @@
       "name": "Svendborg Fjernvarme",
       "city": "Svendborg",
       "portal_url": "https://eforsyning.dk/svendborgfjernvarme/",
-      "status": "pending_test",
-      "tier": "verified_portal",
+      "status": "confirmed",
+      "tier": "confirmed",
       "auth_method": "Forbrugernummer + webpinkode",
       "backend": "eforsyning",
       "eforsyning_supplier_id": "2DA3A257-1F7E-437D-9826-10AF986F40DD",
       "latitude": 55.06,
       "longitude": 10.607,
-      "notes": "E|Forsyning (afventer 1. test). forsyningid og AppServerUri bekræftet live via GetVaerkSettings. Login med forbrugernummer + webpinkode.",
+      "notes": "E|Forsyning (bekræftet live via issue #161 af @hanshenrikchr på v1.9.1 — kWh, m³ og °C, ingen direkte temperaturmåler). forsyningid og AppServerUri (https://apiapp.dff-edb.dk/svfj/) bekræftet live via E|Forsyning-værkslisten; login med forbrugernummer + webpinkode eller e-mail + adgangskode; daglige aflæsninger. Officielle 2026- og 2027-takster indbygget.",
       "tariffs": [
         {
           "year": 2026,
@@ -3404,6 +3444,20 @@
           "motivation_pct_per_k": 1.0,
           "source": "https://svendborgfjernvarme.dk/p/Svendborg%20Fjernvarme/Filer/Priser/Takstblad-2025_revideret26--002-.pdf",
           "source_note": "Takstblad revideret 2026 (Svendborg Fjernvarme, inkl. moms): Variabelt bidrag 735,00 kr./MWh (0,735 kr./kWh). Fast bidrag: 22,51 kr./m²/år og abonnement: 257,50 kr./år inkl. moms. Motivationstarif: ±1,0 %/°C (bruger Forv_Retur)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.868,
+          "price_dkk_per_m3": null,
+          "fixed_fee_dkk_per_m2_year": 26.55,
+          "fixed_fee_dkk_per_year": 303.75,
+          "bonus_temp": 30.0,
+          "penalty_temp": 40.0,
+          "motivation_pct_per_k": 2.0,
+          "motivation_max_pct": 20.0,
+          "source": "https://svendborgfjernvarme.dk/p/Svendborg%20Fjernvarme/Filer/Priser/Takstblad-2027.pdf",
+          "source_note": "Takstblad 2027 (Svendborg Fjernvarme a.m.b.a., gældende fra 2027-01-01, inkl. 25 % moms): Varmepris 0,694 ekskl. / 0,868 kr./kWh inkl. moms. Fast afgift (BBR): 21,24 ekskl. / 26,55 kr./m²/år inkl. moms. Målerleje: 243,00 ekskl. / 303,75 kr./år inkl. moms. Returtarif: ±2 %/°C (maks. ±20 %) ift. fremløbsafhængig tabel (f.eks. 65–69 °C: bonus < 30 °C, tillæg > 40 °C; 60–64 °C: bonus < 32 °C, tillæg > 41 °C; bruger automatisk Forv_Retur når tilgængelig)."
         }
       ]
     },

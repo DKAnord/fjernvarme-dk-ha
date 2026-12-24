@@ -3,7 +3,7 @@
  * Zero external dependencies, Shadow DOM, responsive, interactive tooltips, DA/EN i18n.
  */
 (() => {
-  const VER = "1.9.1";
+  const VER = "1.9.2";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
   const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -155,6 +155,8 @@
     { id: "give-fjernvarme", name: "Give Fjernvarme A.m.b.a.", city: "Give", url: "https://eforsyning.dk/give-fjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "billund-varmevaerk", name: "Billund Varmeværk a.m.b.a.", city: "Billund", url: "https://eforsyning.dk/billundvarmevaerk/", status: "confirmed", backend: "eforsyning" },
     { id: "hjorring-varmeforsyning", name: "Hjørring Varmeforsyning", city: "Hjørring", url: "https://eforsyning.dk/hjvarme/", status: "confirmed", backend: "eforsyning" },
+    { id: "svendborg-fjernvarme", name: "Svendborg Fjernvarme", city: "Svendborg", url: "https://eforsyning.dk/svendborgfjernvarme/", status: "confirmed", backend: "eforsyning" },
+    { id: "bramming-fjernvarme", name: "Bramming Fjernvarme a.m.b.a.", city: "Bramming", url: "https://eforsyning.dk/brammingfjernvarme/", status: "confirmed", backend: "eforsyning" },
     { id: "egedal-fjernvarme", name: "Egedal Fjernvarme A/S", city: "Ølstykke / Stenløse", url: "https://www.egedalfjernvarme.dk/eforsyning/", status: "pending_test", backend: "eforsyning" },
     { id: "fredericia-fjernvarme", name: "Fredericia Fjernvarme", city: "Fredericia", url: "https://eforsyning.dk/fredericiafjernvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "koge-fjernvarme", name: "Køge Fjernvarme", city: "Køge", url: "https://eforsyning.dk/koege/", status: "pending_test", backend: "eforsyning" },
@@ -165,7 +167,6 @@
     { id: "kibaek-varmevaerk", name: "Kibæk Varmeværk", city: "Kibæk", url: "https://eforsyning.dk/kibaek/", status: "pending_test", backend: "eforsyning" },
     { id: "ansager-varmevaerk", name: "Ansager Varmeværk", city: "Ansager", url: "https://eforsyning.dk/ansager/", status: "pending_test", backend: "eforsyning" },
     { id: "dianalund-fjernvarme", name: "Dianalund Fjernvarme", city: "Dianalund", url: "https://eforsyning.dk/dianalund/", status: "pending_test", backend: "eforsyning" },
-    { id: "svendborg-fjernvarme", name: "Svendborg Fjernvarme", city: "Svendborg", url: "https://eforsyning.dk/svendborgfjernvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "gentofte-fjernvarme", name: "Gentofte Fjernvarme", city: "Gentofte", url: "https://eforsyning.dk/gentofte/", status: "pending_test", backend: "eforsyning" },
     { id: "rodovre-fjernvarme", name: "Rødovre Fjernvarme", city: "Rødovre", url: "https://eforsyning.dk/rodovrefjernvarme/", status: "pending_test", backend: "eforsyning" },
     { id: "brondby-fjernvarme", name: "Brøndby Fjernvarme", city: "Brøndby", url: "https://eforsyning.dk/brondbyfjernvarme/", status: "pending_test", backend: "eforsyning" },

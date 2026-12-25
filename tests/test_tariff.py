@@ -1478,7 +1478,12 @@ def test_bundled_utilities_json_has_marstal_2026_tariff_and_custom_matching() ->
     assert resolved.price_dkk_per_kwh == 0.88
     assert resolved.fixed_fee_dkk_per_m2_year is None
     assert resolved.suggested_fixed_fee_dkk_per_year == 500.0
-    assert resolved.motivation_dkk_per_kwh_per_k is None
+    assert resolved.motivation_mode == "cooling"
+    assert resolved.cooling_min_temp == 30.0
+    assert resolved.motivation_pct_per_k == 1.0
+    assert resolved.motivation_max_pct == 10.0
+    assert resolved.motivation_dkk_per_kwh_per_k == 0.0088
+    assert resolved.motivation_bonus is False
 
 
 def test_bundled_utilities_json_has_silkeborg_confirmed_and_spjald_2026_2027_tariffs() -> None:
@@ -1674,7 +1679,10 @@ def test_hammel_fjernvarme_confirmed_2026_and_custom_matching() -> None:
     assert resolved.price_dkk_per_kwh == 0.59375
     assert resolved.fixed_fee_dkk_per_m2_year == 28.75
     assert resolved.suggested_fixed_fee_dkk_per_year == 1375.0
-    assert resolved.motivation_dkk_per_kwh_per_k is None
+    assert resolved.motivation_mode == "cooling"
+    assert resolved.cooling_min_temp == 25.0
+    assert resolved.motivation_dkk_per_kwh_per_k == 0.00889
+    assert resolved.motivation_bonus is False
 
 
 def test_bronderslev_forsyning_confirmed_2026_tariff() -> None:
@@ -2226,8 +2234,11 @@ def test_holme_lundshoj_fjernvarme_confirmed_2026_2027_and_custom_matching() -> 
     assert r_26.price_dkk_per_kwh == 0.91375
     assert r_26.fixed_fee_dkk_per_m2_year == 20.0
     assert r_26.suggested_fixed_fee_dkk_per_year == 200.0
-    assert r_26.motivation_dkk_per_kwh_per_k is None
+    assert r_26.motivation_mode == "cooling"
+    assert r_26.cooling_min_temp == 30.0
+    assert r_26.motivation_dkk_per_kwh_per_k == 0.0067
     assert r_26.motivation_pct_per_k is None
+    assert r_26.motivation_bonus is False
 
     r_27 = resolve_tariff(
         _entry(data={"utility_id": "holme-lundshoj-fjernvarme"}),
@@ -2283,8 +2294,11 @@ def test_losning_fjernvarme_confirmed_2026_and_custom_matching() -> None:
     assert r_26.price_dkk_per_kwh == 0.8125
     assert r_26.fixed_fee_dkk_per_m2_year == 33.75
     assert r_26.suggested_fixed_fee_dkk_per_year == 562.5
-    assert r_26.motivation_dkk_per_kwh_per_k is None
-    assert r_26.motivation_pct_per_k is None
+    assert r_26.motivation_mode == "cooling"
+    assert r_26.cooling_min_temp == 25.0
+    assert r_26.motivation_pct_per_k == 2.0
+    assert r_26.motivation_dkk_per_kwh_per_k == 0.01625
+    assert r_26.motivation_bonus is False
 
 
 def test_hadsten_varmevaerk_confirmed_2026_2027_and_custom_matching() -> None:
@@ -2331,8 +2345,11 @@ def test_hadsten_varmevaerk_confirmed_2026_2027_and_custom_matching() -> None:
     assert r_26.price_dkk_per_kwh == 0.7375
     assert r_26.fixed_fee_dkk_per_m2_year == 25.0
     assert r_26.suggested_fixed_fee_dkk_per_year == 1250.0
-    assert r_26.motivation_dkk_per_kwh_per_k is None
+    assert r_26.motivation_mode == "cooling"
+    assert r_26.cooling_min_temp == 26.0
+    assert r_26.motivation_dkk_per_kwh_per_k == 0.00378
     assert r_26.motivation_pct_per_k is None
+    assert r_26.motivation_bonus is False
 
     r_27 = resolve_tariff(
         _entry(
@@ -2645,8 +2662,12 @@ def test_helsinge_fjernvarme_confirmed_2026_and_custom_matching() -> None:
     assert r_26.price_dkk_per_kwh == 0.875
     assert r_26.fixed_fee_dkk_per_m2_year == 26.25
     assert r_26.suggested_fixed_fee_dkk_per_year == 625.0
-    assert r_26.motivation_dkk_per_kwh_per_k is None
-    assert r_26.motivation_pct_per_k is None
+    assert r_26.motivation_mode == "cooling"
+    assert r_26.cooling_min_temp == 25.0
+    assert r_26.cooling_bonus_temp == 35.0
+    assert r_26.motivation_pct_per_k == 1.0
+    assert r_26.motivation_dkk_per_kwh_per_k == 0.00875
+    assert r_26.motivation_bonus is True
 
 
 def test_praestoe_fjernvarme_confirmed_2026_and_custom_matching() -> None:
@@ -3653,7 +3674,10 @@ def test_skaarup_fjernvarme_and_thorsoe_fjernvarmevaerk_confirmed_tariffs_and_cu
     assert sk_26.price_dkk_per_m3 is None
     assert sk_26.fixed_fee_dkk_per_m2_year == 37.5
     assert sk_26.suggested_fixed_fee_dkk_per_year == 937.5
-    assert sk_26.motivation_pct_per_k is None
+    assert sk_26.motivation_mode == "cooling"
+    assert sk_26.cooling_min_temp == 25.0
+    assert sk_26.motivation_pct_per_k == 1.0
+    assert sk_26.motivation_bonus is False
 
     thorsoe = by_id["thorsoe-fjernvarmevaerk"]
     assert thorsoe["status"] == "confirmed"
@@ -4100,3 +4124,56 @@ def test_svendborg_and_bramming_confirmed_2026_2027_and_custom_matching() -> Non
     assert br_27.bonus_temp == 30.0
     assert br_27.penalty_temp == 30.0
     assert br_27.motivation_pct_per_k == 1.0
+
+
+def test_structured_cooling_tariffs_across_utilities_and_unmotivated_guards() -> None:
+    from kmd_easy_energy.tariff import load_utilities
+
+    utilities = load_utilities()
+
+    # Verified ΔT cooling tariffs grounded in official source_note specifications
+    cases = [
+        ("galten-varmevaerk", date(2026, 11, 1), 30.0, None, 0.0075, False),
+        ("galten-varmevaerk", date(2027, 2, 1), 30.0, None, 0.0075, False),
+        ("glostrup-forsyning", date(2026, 11, 1), 26.0, 32.0, 0.004, True),
+        ("hjorring-varmeforsyning", date(2026, 11, 1), 25.0, None, round(0.50625 * 0.015, 6), False),
+        ("hjorring-varmeforsyning", date(2027, 2, 1), 25.0, None, round(0.5275 * 0.015, 6), False),
+        ("marstal-fjernvarme", date(2026, 11, 1), 30.0, None, 0.0088, False),
+        ("hammel-fjernvarme", date(2026, 11, 1), 25.0, None, 0.00889, False),
+        ("holme-lundshoj-fjernvarme", date(2026, 11, 1), 30.0, None, 0.0067, False),
+        ("holme-lundshoj-fjernvarme", date(2027, 2, 1), 30.0, None, 0.0067, False),
+        ("losning-fjernvarme", date(2026, 11, 1), 25.0, None, 0.01625, False),
+        ("hadsten-varmevaerk", date(2026, 11, 1), 26.0, None, 0.00378, False),
+        ("helsinge-fjernvarme", date(2026, 11, 1), 25.0, 35.0, 0.00875, True),
+        ("svogerslev-fjernvarme", date(2026, 11, 1), 40.0, 40.0, 0.0075, True),
+        ("svogerslev-fjernvarme", date(2027, 2, 1), 40.0, 40.0, round(0.78125 * 0.01, 6), True),
+        ("logten-skodstrup-fjernvarmevaerk", date(2026, 11, 1), 30.0, None, 0.007875, False),
+        ("logten-skodstrup-fjernvarmevaerk", date(2027, 2, 1), 30.0, None, 0.00815, False),
+        ("skaarup-fjernvarme", date(2026, 11, 1), 25.0, None, 0.009525, False),
+        ("solrod-fjernvarme", date(2026, 11, 1), 20.0, None, 0.00835, False),
+        ("ansager-varmevaerk", date(2026, 11, 1), 25.0, None, 0.0075, False),
+        ("verdo-randers", date(2026, 11, 1), 25.0, None, 0.005963, False),
+        ("verdo-randers", date(2027, 3, 1), 25.0, None, 0.006875, False),
+        ("verdo-herning", date(2026, 11, 1), 25.0, None, None, False),
+        ("verdo-herning", date(2027, 2, 1), 25.0, None, None, False),
+    ]
+    for uid, on_date, min_c, bonus_c, exp_rate, exp_bonus in cases:
+        res = resolve_tariff(_entry(data={"utility_id": uid}), today=on_date, utilities=utilities)
+        assert res.motivation_mode == "cooling", (uid, on_date)
+        assert res.bonus_temp is None and res.penalty_temp is None, (uid, on_date)
+        assert res.cooling_min_temp == min_c, (uid, on_date)
+        assert res.cooling_bonus_temp == bonus_c, (uid, on_date)
+        assert res.motivation_dkk_per_kwh_per_k == exp_rate, (uid, on_date)
+        assert res.motivation_bonus is exp_bonus, (uid, on_date)
+
+    # Utilities whose source_note explicitly states no cooling tariff must remain unmotivated
+    for uid, on_date in (
+        ("vestforbraending", date(2026, 11, 1)),
+        ("koge-fjernvarme", date(2026, 11, 1)),
+        ("koge-fjernvarme", date(2027, 2, 1)),
+        ("nyborg-forsyning", date(2026, 11, 1)),
+        ("haslev-fjernvarme", date(2026, 11, 1)),
+    ):
+        unmot = resolve_tariff(_entry(data={"utility_id": uid}), today=on_date, utilities=utilities)
+        assert unmot.motivation_mode is None, (uid, on_date)
+        assert unmot.bonus_temp is None and unmot.penalty_temp is None, (uid, on_date)

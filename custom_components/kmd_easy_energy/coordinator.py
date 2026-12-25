@@ -547,7 +547,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def dashboard_payload(self) -> dict[str, Any]:
         """Return a sanitized full dashboard data payload for WebSocket consumers."""
         base = dict(self.data or {})
-        base.update(self._base_meta())
+        base.update(self._meta_preserving_thresholds(base))
         clean = sanitize_cache(base)
         clean.pop("eforsyning_password", None)
         clean.pop("mitid_qr_frames", None)
@@ -790,7 +790,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state, _migrated = await self._cache_store().async_load_and_migrate_legacy()
             await async_load_utilities(self.hass)
             self._load_last_sync(state)
-            state.update(self._base_meta())
+            state.update(self._meta_preserving_thresholds(state))
             if _migrate_unscaled_kmd_cache(state):
                 try:
                     await self._async_import_statistics(state)
@@ -882,8 +882,6 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else ("***" if mitid_user else "")
         )
         notify_svc = str(self._opt(CONF_NOTIFY_SERVICE, "") or "").strip()
-        raw_bonus = self._opt(CONF_BONUS_TEMP)
-        raw_penalty = self._opt(CONF_PENALTY_TEMP)
         raw_utility_id = str(self.entry.data.get(CONF_UTILITY_ID, "kredslob")).strip() or "kredslob"
         utility_id = raw_utility_id
         utility_status = str(self.entry.data.get(CONF_UTILITY_STATUS, "confirmed") or "confirmed")
@@ -903,14 +901,25 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 utility_status = "confirmed"
             if not location and matched.get("city"):
                 location = str(matched["city"])
+
+        def _explicit_pos_temp(key: str) -> float | None:
+            raw = self._opt(key)
+            if raw is None or raw == "":
+                return None
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                return None
+            return val if val > 0 else None
+
         return {
             "utility": self.entry.data.get(CONF_UTILITY) or self.entry.title or "KMD Easy Energy",
             "utility_id": utility_id,
             "utility_status": utility_status,
             "portal_url": self._portal_url,
             "location": location,
-            "bonus_temp": float(raw_bonus) if raw_bonus not in (None, "") else 30.0,
-            "penalty_temp": float(raw_penalty) if raw_penalty not in (None, "") else 40.0,
+            "bonus_temp": _explicit_pos_temp(CONF_BONUS_TEMP),
+            "penalty_temp": _explicit_pos_temp(CONF_PENALTY_TEMP),
             "backend": self.backend,
             "data_source": self.data_source,
             "auto_sync": self.auto_sync_enabled,
@@ -930,6 +939,26 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "sync_message": self.sync_message,
             **self.sync_reminder(),
         }
+
+    def _meta_preserving_thresholds(
+        self,
+        existing: dict[str, Any],
+        *,
+        allow_explicit_override: bool = False,
+    ) -> dict[str, Any]:
+        """Return _base_meta() without clobbering tariff-resolved or existing thresholds."""
+        meta = self._base_meta()
+        has_resolved = (
+            "tariff" in existing
+            or existing.get("bonus_temp") is not None
+            or existing.get("penalty_temp") is not None
+        )
+        if has_resolved:
+            if not allow_explicit_override or meta.get("bonus_temp") is None:
+                meta.pop("bonus_temp", None)
+            if not allow_explicit_override or meta.get("penalty_temp") is None:
+                meta.pop("penalty_temp", None)
+        return meta
 
     async def _async_backfill_history(
         self,
@@ -1852,7 +1881,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except KMDSupplySelectionError as err:
                 async with self._get_state_lock():
                     state["kmd_supplies"] = err.supplies
-                    state.update(self._base_meta())
+                    state.update(self._meta_preserving_thresholds(state))
                     await self._async_save_cache(state)
                     self.async_set_updated_data(state)
                 raise
@@ -1863,11 +1892,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 state["last_sync"] = self.last_sync.isoformat(timespec="seconds")
                 self._initial_setup_complete = True
                 state["initial_setup_complete"] = True
-                meta = self._base_meta()
-                if state.get("bonus_temp") is not None:
-                    meta.pop("bonus_temp", None)
-                    meta.pop("penalty_temp", None)
-                state.update(meta)
+                state.update(self._meta_preserving_thresholds(state))
                 await self._async_save_cache(state)
                 self._reminder_sig = None
                 self.async_set_updated_data(state)
@@ -1933,11 +1958,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state["last_sync"] = self.last_sync.isoformat(timespec="seconds")
             self._initial_setup_complete = True
             state["initial_setup_complete"] = True
-            meta = self._base_meta()
-            if state.get("bonus_temp") is not None:
-                meta.pop("bonus_temp", None)
-                meta.pop("penalty_temp", None)
-            state.update(meta)
+            state.update(self._meta_preserving_thresholds(state))
             await self._async_save_cache(state)
             self._reminder_sig = None
             self._async_clear_auth_repair()
@@ -2748,11 +2769,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.mitid_qr_svg = frames[0] if frames else None
         if update_state:
             cur = dict(self.data or {})
-            meta = self._base_meta()
-            if cur.get("bonus_temp") is not None and not self._opt(CONF_BONUS_TEMP):
-                meta.pop("bonus_temp", None)
-                meta.pop("penalty_temp", None)
-            cur.update(meta)
+            cur.update(self._meta_preserving_thresholds(cur, allow_explicit_override=True))
             if self._initial_setup_complete is not None:
                 cur["initial_setup_complete"] = self._initial_setup_complete
             self.async_set_updated_data(cur)

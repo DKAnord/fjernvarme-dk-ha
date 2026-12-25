@@ -1382,6 +1382,28 @@ def enrich_derived(
     cooling_ref = annual_cooling_c if annual_cooling_c is not None else current_cooling_c
 
     if tariff.motivation_mode == "cooling":
+        if isinstance(state.get("cooling"), dict) and state["cooling"]:
+            cool_mut = state["cooling"]
+            if cool_mut.get("low_limit") is None:
+                tier_top = max(
+                    (
+                        float(t["below_c"])
+                        for t in (tariff.cooling_tiers or ())
+                        if isinstance(t, Mapping) and _is_num(t.get("below_c")) and float(t["below_c"]) > 0
+                    ),
+                    default=0.0,
+                )
+                eff_low = tariff.cooling_min_temp or (tier_top if tier_top > 0 else None)
+                if eff_low is not None:
+                    cool_mut["low_limit"] = round(float(eff_low), 1)
+            if (
+                cool_mut.get("high_limit") is None
+                and tariff.motivation_bonus
+                and tariff.cooling_bonus_temp is not None
+            ):
+                cool_mut["high_limit"] = round(float(tariff.cooling_bonus_temp), 1)
+            if not cool_mut.get("penalty_type"):
+                cool_mut["penalty_type"] = "cooling"
         state["motivation_status"] = cooling_motivation_status(
             cooling_ref,
             bonus_min_c=tariff.cooling_bonus_temp,
@@ -1629,7 +1651,6 @@ def enrich_derived(
                 target = latest
         except ValueError:
             pass
-    state["abnormal_consumption"] = detect_abnormal_consumption(daily_kwh, daily_hdd, target)
 
     _enrich_latest_reading_and_daily_maps(
         state,
@@ -1642,9 +1663,10 @@ def enrich_derived(
         exp_daily=exp_daily,
     )
 
+    raw_daily_temp = weather.get("daily_temp")
     corr = analyze_temp_consumption_correlation(
         daily_kwh,
-        weather.get("daily_temp"),
+        raw_daily_temp,
         today=today,
         partial_day_iso=partial_day_iso,
         price_dkk_per_kwh=tariff.price_dkk_per_kwh,
@@ -1656,6 +1678,37 @@ def enrich_derived(
     elif "daily_temp_corr" in ins:
         ins.pop("daily_temp_corr", None)
         state["insights"] = ins
+
+    target_temp_c: float | None = None
+    if isinstance(raw_daily_temp, Mapping):
+        raw_tt = raw_daily_temp.get(target.isoformat())
+        if raw_tt is None and target in raw_daily_temp:
+            raw_tt = raw_daily_temp[target]
+        if _is_num(raw_tt) and -40.0 <= float(raw_tt) <= 45.0:
+            target_temp_c = float(raw_tt)
+
+    baseline_sig: Mapping[str, Any] | None = None
+    if target_temp_c is not None and daily_kwh:
+        if target in daily_kwh and len(daily_kwh) > 10:
+            prior_corr = analyze_temp_consumption_correlation(
+                {d: v for d, v in daily_kwh.items() if d != target},
+                raw_daily_temp,
+                today=today,
+                partial_day_iso=partial_day_iso,
+                price_dkk_per_kwh=tariff.price_dkk_per_kwh,
+            )
+            if prior_corr.get("reliable") is True:
+                baseline_sig = prior_corr
+        if baseline_sig is None and corr.get("reliable") is True:
+            baseline_sig = corr
+
+    state["abnormal_consumption"] = detect_abnormal_consumption(
+        daily_kwh,
+        daily_hdd,
+        target,
+        heating_signature=baseline_sig,
+        target_temp_c=target_temp_c,
+    )
 
     outdoor = outdoor_temp_summary_fn(state)
     state["outdoor_temp"] = outdoor

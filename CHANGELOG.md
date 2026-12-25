@@ -2,6 +2,17 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet — Strukturerede ΔT-afkølingstariffer & Energisignatur-lækagedetektion
+- **Struktureret `motivation_mode: "cooling"` for 16 fjernvarmeværker i `utilities.json`:** Udfyldt verificerede ΔT-afkølingsgrænser og -satser (`cooling_min_temp`, `cooling_bonus_temp`, `motivation_pct_per_k` / `motivation_dkk_per_kwh_per_k`, `motivation_max_pct`, `motivation_bonus`) for de 16 værker, hvis officielle `source_note` dokumenterer ΔT-afkølingstariffer (`galten-varmevaerk`, `glostrup-forsyning`, `hjorring-varmeforsyning`, `marstal-fjernvarme`, `hammel-fjernvarme`, `holme-lundshoj-fjernvarme`, `losning-fjernvarme`, `hadsten-varmevaerk` 2026, `helsinge-fjernvarme`, `svogerslev-fjernvarme`, `logten-skodstrup-fjernvarmevaerk`, `skaarup-fjernvarme`, `solrod-fjernvarme`, `ansager-varmevaerk`, `verdo-randers` og `verdo-herning`), hvilket aktiverer `KMDMotivationBonusSensor`, `KMDMotivationStatusSensor` og ΔT-margintiles i kortene (mens værker uden ΔT-tarif som `vestforbraending` og `koge-fjernvarme` bevares uden motivationstarif).
+- **Temperatursignatur-kontekst i afvigelsesdetektion (`insights.py` / `derived.py`):** `enrich_derived()` kobler nu `insights["daily_temp_corr"]` (`Energisignatur`, beregnet uden lækagesmitte fra selve måldøgnet) ind i `detect_abnormal_consumption(heating_signature=..., target_temp_c=...)` med residualbaseret spredning og attributkontekst (`target_temp_c`, `excess_kwh`, `signature_slope_kwh_per_c`, `signature_r2_pct`).
+
+### Rettet — Motivationstærskler, sikkerhed, Recorder & tidszoner
+- **Fjernet hårdkodede `30.0`/`40.0` °C-fallbacks i `_base_meta()` (#158):** `KMDEasyEnergyCoordinator._base_meta()` returnerer nu `None` i stedet for `30.0`/`40.0`, når brugeren ikke har sat eksplicitte tærskler, og ny hjælper `_meta_preserving_thresholds()` bevarer tarif-opløste `None`- og dynamiske motivationstærskler på tværs af `dashboard_payload()`, `async_initialize_cache()`, `async_sync_with_token()`, `_async_finish_backend_sync()` og `_push_sync_ui()`.
+- **Hærdet WebSocket-fallback & MitID-abonnement i frontend-kortet:** `_callAdminCommand` i `kmd-easy-energy-card.js` falder nu **kun** tilbage til `hass.callService` ved `err.code === "unknown_command"` (så fejlede WebSocket-kald aldrig lækker `access_token` eller `mitid_username` til Home Assistants service-bus / Recorder), og `_subscribeMitid` springer tomme/manglende `entry_id` over.
+- **Eksplicit `Europe/Copenhagen`-datokonvertering i `api/webtools_client.py`:** Alle 5 `.date()`-opslag på parsede datotidsstempler konverterer nu eksplicit med `.astimezone(CPH_TZ).date()`, så døgn- og periodegrænser er entydige under `TZ=UTC`.
+
 ## [1.9.2] - 2026-12-24
 
 ### Rettet — Forsyning Online / Guldborgsund Forsyning (#155)

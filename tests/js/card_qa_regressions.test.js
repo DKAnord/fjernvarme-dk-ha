@@ -139,7 +139,7 @@ async function run() {
   kmd.hass = makeHass({
     callWS: async () => {
       kmd.isConnected = false;
-      throw new Error("unknown_command");
+      throw Object.assign(new Error("unknown_command"), { code: "unknown_command" });
     },
   });
   await kmd._callAdminCommand("configure_utility", { entry_id: "e1" });
@@ -366,6 +366,122 @@ async function run() {
   dfEd.setConfig({ title: "New" });
   assert.strictEqual(dfEd.shadowRoot.innerHTMLSetCount, dfEdCount1, "DanskForbrugCardEditor.setConfig updates in place without replacing shadowRoot.innerHTML");
   assert.strictEqual(dfEd.shadowRoot.getElementById("df_title").value, "New", "DanskForbrugCardEditor syncs value in place");
+
+  // 10) Security hardening: _callAdminCommand falls back ONLY on code === "unknown_command"
+  //     (never leaks access_token / mitid_username to callService/Recorder on WS failure)
+  //     and _subscribeMitid skips empty/whitespace entry_id.
+  const secSvcCalls = [];
+  const secCard = new Card();
+  secCard.isConnected = true;
+  secCard.setConfig({ entity: "sensor.a" });
+  for (const wsErr of [
+    Object.assign(new Error("Token expired"), { code: "sync_failed" }),
+    Object.assign(new Error("Bad format"), { code: "invalid_format" }),
+    Object.assign(new Error("Forbidden"), { code: "unauthorized" }),
+    new Error("WebSocket disconnected"),
+  ]) {
+    secCard.hass = makeHass({
+      callWS: async () => { throw wsErr; },
+      callService: async (d, s, data) => { secSvcCalls.push([d, s, data]); },
+    });
+    let caught = null;
+    try {
+      await secCard._callAdminCommand("update_token", { entry_id: "e1", access_token: "secret-jwt" });
+    } catch (e) {
+      caught = e;
+    }
+    assert.strictEqual(caught, wsErr, `_callAdminCommand rethrows ${wsErr.code || "no-code"} error`);
+    assert.strictEqual(secSvcCalls.length, 0, `_callAdminCommand must never fall back to callService on ${wsErr.code || "no-code"}`);
+  }
+
+  // Legacy backend without WS command (code === "unknown_command") still falls back cleanly
+  secCard.hass = makeHass({
+    callWS: async () => { throw Object.assign(new Error("Unknown command"), { code: "unknown_command" }); },
+    callService: async (d, s, data) => { secSvcCalls.push([d, s, data]); },
+  });
+  await secCard._callAdminCommand("configure_utility", { entry_id: "e1", heated_area_m2: 140 });
+  assert.strictEqual(secSvcCalls.length, 1, "_callAdminCommand falls back to callService on code === unknown_command");
+  assert.strictEqual(secSvcCalls[0][1], "configure_utility");
+
+  // _subscribeMitid skips empty / whitespace entry_id and subscribes once entry_id is populated
+  let emptySubCount = 0;
+  let lastSubPayload = null;
+  const noEntryCard = new Card();
+  noEntryCard.isConnected = true;
+  noEntryCard.setConfig({ entity: "sensor.no_entry" });
+  noEntryCard.hass = makeHass({
+    states: {
+      "sensor.no_entry": {
+        entity_id: "sensor.no_entry",
+        state: "0",
+        attributes: { utility: "Kredsløb", utility_id: "kredslob", entry_id: "   ", initial_setup_complete: false },
+      },
+    },
+    connection: {
+      subscribeMessage: (_cb, payload) => {
+        emptySubCount += 1;
+        lastSubPayload = payload;
+        return Promise.resolve(() => {});
+      },
+    },
+  });
+  assert.strictEqual(emptySubCount, 0, "_subscribeMitid skips empty/whitespace entry_id");
+  noEntryCard.hass = makeHass({
+    states: {
+      "sensor.no_entry": {
+        entity_id: "sensor.no_entry",
+        state: "100",
+        attributes: { utility: "Kredsløb", utility_id: "kredslob", entry_id: "entry-live-1", initial_setup_complete: true, annual: { "2026": 100 } },
+      },
+    },
+    connection: {
+      subscribeMessage: (_cb, payload) => {
+        emptySubCount += 1;
+        lastSubPayload = payload;
+        return Promise.resolve(() => {});
+      },
+    },
+  });
+  assert.strictEqual(emptySubCount, 1, "_subscribeMitid subscribes once valid entry_id arrives");
+  assert.deepStrictEqual(lastSubPayload, { type: "kmd_easy_energy/mitid/subscribe", entry_id: "entry-live-1" });
+
+  // 11) Structured tariff.motivation_mode === "cooling" unlocks ΔT headroom targets even without cooling.low_limit
+  const dtCard = new Card();
+  dtCard.setConfig({ entity: "sensor.dt" });
+  dtCard.hass = makeHass({
+    states: {
+      "sensor.dt": {
+        entity_id: "sensor.dt",
+        state: "6400",
+        attributes: {
+          utility: "Glostrup Forsyning",
+          utility_id: "glostrup-forsyning",
+          entry_id: "e_dt",
+          initial_setup_complete: true,
+          bonus_temp: null,
+          penalty_temp: null,
+          capabilities: ["cooling", "cost", "daily", "monthly", "temperatures"],
+          annual: { "2026": 6400 },
+          return_temp: { annual: { "2026": 38.0 } },
+          cooling: { latest: 29.0, annual: { "2026": 29.0 } },
+          tariff: {
+            price_dkk_per_kwh: 0.4338,
+            motivation_mode: "cooling",
+            cooling_min_temp: 26.0,
+            cooling_bonus_temp: 32.0,
+            motivation_bonus: true,
+          },
+          cost_estimate: {
+            effective_price_dkk_per_kwh: 0.4338,
+            margin_to_threshold_c: 3.0,
+            est_annual_bonus_penalty_kr: 0,
+          },
+        },
+      },
+    },
+  });
+  const dtHtml = dtCard.shadowRoot.innerHTML;
+  assert.ok(dtHtml.includes("🟡 I mål (26–32 °C) · +3,0 °C margin"), "ΔT tariff thresholds unlock cooling headroom KPI");
 
   console.log("card_qa_regressions.test.js: OK");
 }

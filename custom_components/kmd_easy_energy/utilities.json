@@ -63,6 +63,10 @@
           "effective_from": "2026-01-01",
           "price_dkk_per_kwh": 0.45,
           "price_dkk_per_m3": null,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 30.0,
+          "motivation_dkk_per_kwh_per_k": 0.0075,
+          "motivation_bonus": false,
           "source": "https://www.galten-varmevaerk.dk/media/qxagonpo/galten-varmevaerk-takstblad-2026.pdf",
           "source_note": "Takstblad 2026: Forbrugsbidrag 360,00 kr./MWh ekskl. moms / 450,00 kr./MWh inkl. moms (0,45 kr./kWh inkl. moms; generel +4 % regulering varslet pr. 2026-07-01). Faste bidrag (rumfangsbaseret): Effektbidrag 3,40 ekskl. / 4,25 kr./m³/år inkl. moms, produktionsomkostninger 3.000,00 ekskl. / 3.750,00 kr./enhed/år inkl. moms og målerbidrag 270,00 ekskl. / 337,50 kr./år inkl. moms. Afkølingstarif (kun straf på årsafkøling ΔT): 7,50 kr./MWh/K inkl. moms under 30 °C ΔT, 12,50 kr./MWh/K under 20 °C og 25,00 kr./MWh/K under 10 °C.",
           "fixed_fee_dkk_per_year": 337.5
@@ -72,6 +76,10 @@
           "effective_from": "2027-01-01",
           "price_dkk_per_kwh": 0.515,
           "price_dkk_per_m3": null,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 30.0,
+          "motivation_dkk_per_kwh_per_k": 0.0075,
+          "motivation_bonus": false,
           "source": "https://galten-varmevaerk.dk/media/uqpk0jrc/takstblad-2027-11-282.pdf",
           "source_note": "Takstblad 2027 (gældende fra 2027-01-01): Forbrugsbidrag 412,00 kr./MWh ekskl. moms / 515,00 kr./MWh inkl. moms (0,515 kr./kWh inkl. moms). Effektbidrag 3,55 ekskl. / 4,44 kr./m³/år inkl. moms, produktionsomkostninger 3.120,00 ekskl. / 3.900,00 kr./år inkl. moms og målerbidrag 281,00 ekskl. / 351,25 kr./år inkl. moms. Afkølingstarif (årsafkøling ΔT): 7,50 kr./MWh/K inkl. moms under 30 °C ΔT.",
           "fixed_fee_dkk_per_year": 351.25
@@ -733,6 +741,11 @@
           "price_dkk_per_kwh": 0.4338,
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_year": 1053.5,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 26.0,
+          "cooling_bonus_temp": 32.0,
+          "motivation_dkk_per_kwh_per_k": 0.004,
+          "motivation_bonus": true,
           "source": "https://glostrupforsyning.dk/files/media/document/Prisliste%202026.pdf",
           "source_note": "Prisliste 2026 (Glostrup Forsyning / Glostrup Varme A/S, inkl. moms): Forbrugsbidrag 120,50 kr./GJ inkl. moms (svarende til 433,80 kr./MWh = 0,4338 kr./kWh inkl. moms). Administrationsbidrag (BASIS og PLUS): 1.053,50 kr./år inkl. moms. Fast bidrag (kW-baseret, ikke m²): 930,25 kr./kW/år (1–1.500 kW) + evt. PLUS-abonnement 375,00 kr./mdr. og 10 % supplerende abonnementsbidrag af det faste bidrag (kan indtastes samlet som fast årsbidrag under ⚙️). Afkølingstarif (årsafkøling ΔT): neutralzone 26–32 °C ΔT; fradrag -1,11 kr./GJ/°C (-0,004 kr./kWh/°C) over 32 °C ΔT og tillæg +1,11 kr./GJ/°C (+0,004 kr./kWh/°C) under 26 °C ΔT."
         }
@@ -841,6 +854,10 @@
           "effective_from": "2026-01-01",
           "price_dkk_per_kwh": 0.50625,
           "price_dkk_per_m3": null,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_pct_per_k": 1.5,
+          "motivation_bonus": false,
           "source": "https://hjvarme.dk/alt-om-varmeregningen/priser",
           "source_note": "Priser 2026 (Hjørring Varmeforsyning): Forbrug 405,00 kr./MWh ekskl. moms / 506,25 kr./MWh inkl. moms (0,50625 kr./kWh). Fast effektbidrag (ikke m²): 223,40 ekskl. / 279,25 kr./Mcal/h/år inkl. moms. Afkølingsbidrag (kun straf på årsafkøling ΔT): +1,5 % pr. manglende grad under 25 °C afkøling."
         },
@@ -849,6 +866,10 @@
           "effective_from": "2027-01-01",
           "price_dkk_per_kwh": 0.5275,
           "price_dkk_per_m3": null,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_pct_per_k": 1.5,
+          "motivation_bonus": false,
           "source": "https://hjvarme.dk/alt-om-varmeregningen/priser",
           "source_note": "Priser 2027 (Hjørring Varmeforsyning): Forbrug 422,00 kr./MWh ekskl. moms / 527,50 kr./MWh inkl. moms (0,5275 kr./kWh). Fast effektbidrag: 232,83 ekskl. / 291,04 kr./Mcal/h/år inkl. moms. Afkølingsbidrag (årsafkøling ΔT): +1,5 % pr. manglende grad under 25 °C afkøling."
         }
@@ -1530,6 +1551,11 @@
           "price_dkk_per_kwh": 0.88,
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_year": 500.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 30.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_max_pct": 10.0,
+          "motivation_bonus": false,
           "source": "https://solarmarstal.dk/p/Marstal%20Fjernvarme/Filer/Priser/Prisblad-2026-inkl-moms.pdf",
           "source_note": "Prisblad 2026 (Marstal Fjernvarme A.m.b.A., gældende fra 01.01.2026, inkl. moms): Variabel varmepris 0,88 kr./kWh (880,00 kr./MWh). Målerleje 500,00 kr./år. Trindelt fast BBR-arealafgift (ikke flad m²-sats): 0–40 m² = 98,50 kr./m², 40–80 m² = 15,00 kr./m², 80–160 m² = 8,00 kr./m², over 160 m² = 5,00 kr./m² (eksempel 170 m² inkl. målerleje: 5.730,00 kr./år; indtast evt. dit samlede faste bidrag under ⚙️). Afkølingstillæg (kun straf på gennemsnitlig årsafkøling ΔT): +1 % pr. manglende grad under 30 °C afkøling, maks. 10 %."
         }
@@ -1666,6 +1692,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 28.75,
           "fixed_fee_dkk_per_year": 1375.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_dkk_per_kwh_per_k": 0.00889,
+          "motivation_bonus": false,
           "source": "https://hammelfjernvarme.dk/p/Hammel%20Fjernvarme/Priser/Fjernvarmetakster-1.januar-2026.pdf",
           "source_note": "Fjernvarmetakster 01.01.2026–31.12.2026 (Hammel Fjernvarme AMBA, inkl. moms): Forbrugsbidrag 475,00 kr./MWh ekskl. / 593,75 kr./MWh inkl. moms (0,59375 kr./kWh). Kapacitetsbidrag privat bolig 23,00 ekskl. / 28,75 kr./m²/år inkl. moms (erhvervsareal 13,00 ekskl. / 16,25 kr./m²/år inkl. moms). Årligt abonnementsbidrag 1.100,00 ekskl. / 1.375,00 kr./år inkl. moms. Betaling ved dårlig afkøling (kun straf på årsafkøling ΔT): 7,12 ekskl. / 8,89 kr./°C/MWh inkl. moms ved gennemsnitlig årsafkøling under 25 °C."
         }
@@ -1843,6 +1873,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 20.0,
           "fixed_fee_dkk_per_year": 200.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 30.0,
+          "motivation_dkk_per_kwh_per_k": 0.0067,
+          "motivation_bonus": false,
           "source": "https://hl-fjernvarme.dk/p/Holme%20Lundsh%C3%B8j%20Fjernvarme/Priser/Prisblad-HLF-2026.pdf",
           "source_note": "Prisblad 2026 (Holme-Lundshøj Fjernvarme AMBA, gældende pr. 01.01.2026, inkl. moms): Forbrugspris 731,00 ekskl. / 913,75 kr./MWh inkl. moms (0,91375 kr./kWh). Årligt effektbidrag 16,00 ekskl. / 20,00 kr./m²/år inkl. moms. Årligt abonnementsbidrag (1,5–2,5 m³ alm. bolig og lejlighed) 160,00 ekskl. / 200,00 kr./år inkl. moms (mindre erhverv 2,5–10 m³: 2.500,00 kr./år; større erhverv 10–60 m³: 3.250,00 kr./år). Betaling for dårlig afkøling (kun straf på årsafkøling ΔT): 5,36 ekskl. / 6,70 kr./°C/MWh inkl. moms ved gennemsnitlig afkøling under 30 °C pr. år."
         },
@@ -1853,6 +1887,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 20.0,
           "fixed_fee_dkk_per_year": 200.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 30.0,
+          "motivation_dkk_per_kwh_per_k": 0.0067,
+          "motivation_bonus": false,
           "source": "https://hl-fjernvarme.dk/nyheder/varsling-fjernvarmepriser-2027",
           "source_note": "Varsling fjernvarmepriser 2027 (Holme-Lundshøj Fjernvarme AMBA, gældende pr. 01.01.2027, inkl. moms): Forbrugsbidrag stiger fra 913,75 til 966,25 kr./MWh inkl. moms (773,00 ekskl. / 0,96625 kr./kWh inkl. moms). Effektbidrag (20,00 kr./m²/år) og abonnementsbidrag (200,00 kr./år for alm. bolig/lejlighed) er uændrede. Afkølingstillæg (årsafkøling ΔT under 30 °C): 6,70 kr./°C/MWh inkl. moms."
         }
@@ -1879,6 +1917,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 33.75,
           "fixed_fee_dkk_per_year": 562.5,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_pct_per_k": 2.0,
+          "motivation_bonus": false,
           "source": "https://losningfjernvarme.dk/p/L%C3%B8sning%20Fjernvarme/%C3%98konomi/Takstblad/Takstblad-2026.pdf",
           "source_note": "Takstblad 2026 (Løsning Fjernvarme a.m.b.a., godkendt 16.12.2025, gældende pr. 01.01.2026, inkl. moms): Forbrugsbidrag 650,00 ekskl. / 812,50 kr./MWh inkl. moms (0,8125 kr./kWh; erhverv 550,00 ekskl. / 687,50 kr./MWh inkl. moms). Årligt m²-bidrag (Løsning By): 27,00 ekskl. / 33,75 kr./m²/år inkl. moms (i projektområderne Øster Snede/Kragelund og Lindved +18,00 kr. ekskl. moms = 45,00 ekskl. / 56,25 kr./m²/år inkl. moms; valgfrit FJV+ 2.700,00 kr./år inkl. moms). Målerabonnement: 450,00 ekskl. / 562,50 kr./år inkl. moms. Afkølingstarif (kun straf på årsopgørelsen ved ΔT under 25 °C): 2 % af forbrugsbidraget × manglende afkøling i °C op til 25 °C × årligt forbrug i MWh (16,25 kr./°C/MWh inkl. moms)."
         }
@@ -1905,6 +1947,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 25.0,
           "fixed_fee_dkk_per_year": 1250.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 26.0,
+          "motivation_dkk_per_kwh_per_k": 0.00378,
+          "motivation_bonus": false,
           "source": "https://hadstenvarme.dk/p/Hadsten%20Varmev%C3%A6rk/Filer/Priser/Tarifblad-2026.pdf",
           "source_note": "Takstblad 2026 (Hadsten Varmeværk a.m.b.a., gældende fra 01.01.2026, inkl. moms): Forbrugsbidrag 590,00 ekskl. / 737,50 kr./MWh inkl. moms (0,7375 kr./kWh). M²-bidrag 20,00 ekskl. / 25,00 kr./m²/år inkl. moms og abonnementbidrag 1.000,00 ekskl. / 1.250,00 kr./år inkl. moms (ved byggeri efter BR20 betales 50 % af abonnementbidrag og m²-bidrag; grønt omstillingsbidrag i Hadbjerg +8,00 ekskl. / 10,00 kr./m²/år 01.01.2024–01.01.2044 og i Selling +20,00 ekskl. / 25,00 kr./m²/år 01.01.2025–01.01.2045). Afkølingstarif (kun straf på årsopgørelsen ved gennemsnitlig ΔT under 26 °C): 3,02 ekskl. / 3,78 kr./MWh/°C inkl. moms."
         },
@@ -1967,6 +2013,11 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 26.25,
           "fixed_fee_dkk_per_year": 625.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "cooling_bonus_temp": 35.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": true,
           "source": "https://www.helsingefjernvarme.dk/p/Helsinge%20Fjernvarme/Takstblade/Takstblad-2026_ny.pdf",
           "source_note": "Takstblad gældende fra 01-01-2026 (Helsinge Fjernvarme A.m.b.a., vedtaget 10-12-2025, inkl. moms): Forbrugsbidrag 875,00 kr./MWh (0,875 kr./kWh). Effektbidrag efter BBR-areal: bolig- og erhvervsarealer 26,25 kr./m²/år, kælderarealer (inkl. opvarmede garager, udhuse og udestuer) 13,13 kr./m²/år. Målerbidrag: 625,00 kr./år. Afkølingsordning på gennemsnitlig årsafkøling (ΔT): rabat på 1 % af MWh-prisen pr. °C over 35 °C, tillæg på 1 % pr. °C under 25 °C (indtil videre ikke opkrævet for 1-strengs anlæg udført før 1984) samt ekstra tillæg på 1,5 % pr. °C under 15 °C for alle anlæg."
         }
@@ -2309,6 +2360,11 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": null,
           "fixed_fee_dkk_per_year": 4812.5,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 40.0,
+          "cooling_bonus_temp": 40.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": true,
           "source": "https://www.svogerslevfjernvarme.dk/p/Svogerslev%20Fjernvarme/Filer/Priser/Priser-2026.pdf",
           "source_note": "Priser 2026 (Svogerslev Fjernvarme A.m.b.a., uændret fra 01-01-2025, inkl. moms): Forbrug 600,00 kr./MWh ekskl. / 750,00 kr./MWh inkl. moms (0,750 kr./kWh). Andelshaverbidrag (Takst 4, standard): 3.850,00 ekskl. / 4.812,50 kr./år inkl. moms (+ Takst 6 1.218,75 kr./år pr. ekstra måler). Ikke-andelshavere (forbrugere) betaler Takst 5 effektbidrag 22,60 ekskl. / 28,25 kr./m²/år inkl. moms + Takst 6 abonnementsbidrag 975,00 ekskl. / 1.218,75 kr./år inkl. moms. Incitamentsbidrag for afkøling (ΔT): tillæg/fradrag i % = 40 − årsafkøling (eks. 45 °C → -5 % rabat, 35 °C → +5 % tillæg)."
         },
@@ -2319,6 +2375,11 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": null,
           "fixed_fee_dkk_per_year": 5125.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 40.0,
+          "cooling_bonus_temp": 40.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": true,
           "source": "https://www.svogerslevfjernvarme.dk/p/Svogerslev%20Fjernvarme/Filer/Priser/Priser-2027.pdf",
           "source_note": "Priser 2027 (Svogerslev Fjernvarme A.m.b.a., gældende pr. 01-01-2027, inkl. moms): Forbrug 625,00 kr./MWh ekskl. / 781,25 kr./MWh inkl. moms (0,78125 kr./kWh). Andelshaverbidrag (Takst 4, standard): 4.100,00 ekskl. / 5.125,00 kr./år inkl. moms (+ Takst 6 1.243,75 kr./år pr. ekstra måler). Ikke-andelshavere (forbrugere) betaler Takst 5 effektbidrag 24,50 ekskl. / 30,63 kr./m²/år inkl. moms + Takst 6 abonnementsbidrag 995,00 ekskl. / 1.243,75 kr./år inkl. moms. Incitamentsbidrag for afkøling (ΔT): tillæg/fradrag i % = 40 − årsafkøling."
         }
@@ -2374,6 +2435,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 15.0,
           "fixed_fee_dkk_per_year": 893.75,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 30.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": false,
           "source": "https://ls-forsyning.dk/p/L%C3%B8gten-Sk%C3%B8dstrup%20Forsyning/Varme/Priser/Takstblad-2026.pdf",
           "source_note": "Takstblad 2026 (Løgten-Skødstrup Fjernvarmeværk A.m.b.a., gældende fra 01-01-2026, inkl. 25 % moms): Forbrugsbidrag 630,00 ekskl. / 787,50 kr./MWh inkl. moms (0,7875 kr./kWh). Effektbidrag efter BBR-areal: 12,00 ekskl. / 15,00 kr./m²/år inkl. moms. Årligt abonnement pr. måler (1½–3 m³, standard): 715,00 ekskl. / 893,75 kr./år inkl. moms (3½–6 m³: 2.200 kr.; 6½–20 m³: 2.750 kr.; 20½–60 m³: 3.437,50 kr.). Manglende afkøling: +1 % af den totale kWh-pris pr. manglende grad ved årlig gennemsnitlig afkøling (ΔT) under 30 °C (kun tillæg, ingen bonus)."
         },
@@ -2384,6 +2449,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 21.25,
           "fixed_fee_dkk_per_year": 937.5,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 30.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": false,
           "source": "https://ls-forsyning.dk/p/L%C3%B8gten-Sk%C3%B8dstrup%20Forsyning/Varme/Priser/Takstblad-L%C3%B8gten-Sk%C3%B8dstrup-Fjernvarmev%C3%A6rk-01.01.2027.pdf",
           "source_note": "Takstblad 2027 (Løgten-Skødstrup Fjernvarme A.m.b.a., gældende fra 01-01-2027, inkl. 25 % moms): Forbrugsbidrag 652,00 ekskl. / 815,00 kr./MWh inkl. moms (0,815 kr./kWh). Effektbidrag efter BBR-areal: 17,00 ekskl. / 21,25 kr./m²/år inkl. moms. Årligt abonnement pr. måler (1½–3 m³, standard): 750,00 ekskl. / 937,50 kr./år inkl. moms (3½–6 m³: 2.500 kr.; 6½–20 m³: 3.750 kr.; 20½–60 m³: 5.000 kr.). Manglende afkøling: +1 % af den totale kWh-pris pr. manglende grad ved årlig gennemsnitlig afkøling (ΔT) under 30 °C (kun tillæg, ingen bonus)."
         }
@@ -2624,6 +2693,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 37.5,
           "fixed_fee_dkk_per_year": 937.5,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": false,
           "source": "https://skaarup-fjernvarme.dk/oekonomi/priser/takstblad",
           "source_note": "Takstblad 01.04.2026–31.03.2027 (Skårup Fjernvarme, inkl. 25 % moms): Forbrugsbidrag 762,00 ekskl. / 952,50 kr./MWh inkl. moms (0,9525 kr./kWh). Fastbidrag pr. m² (BBR): 30,00 ekskl. / 37,50 kr./m²/år inkl. moms. Abonnementsbidrag: 750,00 ekskl. / 937,50 kr./år inkl. moms. Manglende afkøling: +1 % pr. grad under 25 °C afkøling (ΔT) af årets varmeudgift (kun afgift, ingen bonus)."
         }
@@ -2955,6 +3028,10 @@
           "price_dkk_per_kwh": 0.78641,
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 41.7125,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 20.0,
+          "motivation_dkk_per_kwh_per_k": 0.00835,
+          "motivation_bonus": false,
           "source": "https://solrodforsyning.dk/p/Solr%C3%B8d%20Forsyning/Filer/Takstblade/Takstblad-2026-.pdf",
           "source_note": "Takstblad 2026 (Solrød Fjernvarme): Variabelt bidrag 629,13 kr./MWh ekskl. moms / 786,41 kr./MWh inkl. moms (0,78641 kr./kWh). Fast bidrag: 14,20 ekskl. / 17,75 kr./m³/år inkl. moms × 2,35 m loftshøjde = 33,37 ekskl. / 41,7125 kr./m²/år inkl. moms. Målerbidrag (< 30 kW): 229,98 kr./år inkl. moms. Afkølingstarif (kun straf på årsafkøling ΔT): +8,35 kr./MWh/°C inkl. moms ved årsafkøling under 20 °C.",
           "fixed_fee_dkk_per_year": 229.98
@@ -3257,6 +3334,10 @@
           "effective_from": "2026-06-01",
           "price_dkk_per_kwh": 0.375,
           "price_dkk_per_m3": null,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_pct_per_k": 2.0,
+          "motivation_bonus": false,
           "source": "https://www.ansager-fjernvarme.dk/priser.php",
           "source_note": "Priser pr. 1. juni 2026 (Ansager Varmeværk): Variabel afgift 300,00 kr./MWh ekskl. moms / 375,00 kr./MWh inkl. moms (0,375 kr./kWh). Fast afgift (rumfangsbaseret, ikke m²): 20,00 ekskl. / 25,00 kr./m³/år inkl. moms (<= 300 m³). Målerleje: 300,00 ekskl. / 375,00 kr./år inkl. moms. Afkølingstillæg (kun straf, ΔT): +2 %/°C (+7,50 kr./MWh/K inkl. moms; opfølgning under 25 °C årsafkøling).",
           "fixed_fee_dkk_per_year": 375.0
@@ -4455,6 +4536,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 10.0,
           "fixed_fee_dkk_per_year": 500.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": false,
           "source": "https://www.verdo.com/dk/privat/fjernvarme/priserogvilkaar/randers/",
           "source_note": "Takstblad Verdo Varme A/S (Randers), gældende fra 2026-04-01 / 2026-07-01 inkl. moms: Forbrugsbidrag 0,5963 kr./kWh (0,4770 ekskl. moms), effektbidrag 10,00 kr./m²/år efter BBR-areal (kælder 25 %), abonnement 500,00 kr./år. Afkølingskrav: mindst 25 °C i årligt gennemsnit (20 °C for 1-strengs radiatoranlæg) med +1 % tillægsbetaling af forbrugsbidraget pr. manglende grad."
         },
@@ -4465,6 +4550,10 @@
           "price_dkk_per_m3": null,
           "fixed_fee_dkk_per_m2_year": 11.0,
           "fixed_fee_dkk_per_year": 600.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_pct_per_k": 1.0,
+          "motivation_bonus": false,
           "source": "https://www.verdo.com/media/12276/samlet-takstblad_verdo-varme-randers-_version-01-02-2027.pdf",
           "source_note": "Takstblad Verdo Varme A/S (Randers), gældende fra 2027-02-01 inkl. moms: Forbrugsbidrag 0,6875 kr./kWh (0,5500 ekskl. moms), effektbidrag 11,00 kr./m²/år efter BBR-areal, abonnement 600,00 kr./år. Afkølingskrav fortsat min. 25 °C (+1 % pr. manglende grad)."
         }
@@ -4490,6 +4579,9 @@
           "price_dkk_per_m3": 3.125,
           "fixed_fee_dkk_per_m2_year": 15.375,
           "fixed_fee_dkk_per_year": 937.5,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_bonus": false,
           "source": "https://www.verdo.com/media/12279/takstblad-samlet-herning-2026.pdf",
           "source_note": "Takstblad Verdo Varme Herning ApS, gældende fra 2026-04-01 inkl. moms: Energi 0,4200 kr./kWh (0,3360 ekskl.), fjernvarmevand 3,1250 kr./m³ (2,5000 ekskl.), effektbidrag 15,375 kr./m²/år (12,30 ekskl.), abonnement (alm. måler) 937,50 kr./år (750,00 ekskl.). Krav til minimumsafkøling: 25 °C."
         },
@@ -4500,6 +4592,9 @@
           "price_dkk_per_m3": 3.125,
           "fixed_fee_dkk_per_m2_year": 15.375,
           "fixed_fee_dkk_per_year": 600.0,
+          "motivation_mode": "cooling",
+          "cooling_min_temp": 25.0,
+          "motivation_bonus": false,
           "source": "https://www.verdo.com/media/11882/takstblad-samlet-herning.pdf",
           "source_note": "Takstblad Verdo Varme Herning ApS, gældende fra 2027-01-01 inkl. moms: Energi 0,4612 kr./kWh (0,3689 ekskl.), fjernvarmevand 3,1250 kr./m³ (2,5000 ekskl.), effektbidrag 15,375 kr./m²/år (12,30 ekskl.), abonnement (alm. måler) 600,00 kr./år (480,00 ekskl.). Krav til minimumsafkøling: 25 °C."
         }

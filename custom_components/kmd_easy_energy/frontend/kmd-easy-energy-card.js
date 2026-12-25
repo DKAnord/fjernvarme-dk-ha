@@ -427,7 +427,7 @@
           await this._hass.callWS({ type: wsType, ...payload });
           return;
         } catch (err) {
-          if (err?.code === "unauthorized") throw err;
+          if (err?.code !== "unknown_command") throw err;
         }
         if (this.isConnected === false) return;
       }
@@ -493,9 +493,10 @@
     _subscribeMitid(hass) {
       if (this.isConnected === false || !hass?.connection?.subscribeMessage) return;
       const st = this._resolveEntity();
-      const targetEntryId = st?.attributes?.entry_id ? String(st.attributes.entry_id) : "";
+      const targetEntryId = st?.attributes?.entry_id ? String(st.attributes.entry_id).trim() : "";
+      if (!targetEntryId) return;
       if (this._unsubMitid) {
-        if (this._mitidSubEntryId === targetEntryId || !targetEntryId) return;
+        if (this._mitidSubEntryId === targetEntryId) return;
         this._unsubscribeMitid();
       }
       const seq = (this._mitidSubSeq = (this._mitidSubSeq || 0) + 1);
@@ -532,9 +533,7 @@
         this._render();
         this._syncQrAnimation();
       };
-      const subPayload = targetEntryId
-        ? { type: "kmd_easy_energy/mitid/subscribe", entry_id: targetEntryId }
-        : { type: "kmd_easy_energy/mitid/subscribe" };
+      const subPayload = { type: "kmd_easy_energy/mitid/subscribe", entry_id: targetEntryId };
       this._mitidSubEntryId = targetEntryId;
       const p = hass.connection.subscribeMessage(onMsg, subPayload);
       if (this.isConnected === false || this._mitidSubSeq !== seq) {
@@ -1576,8 +1575,23 @@
       const coolCur = (Number.isFinite(coolAnnVal) && coolAnnVal > 0)
         ? coolAnnVal
         : (coolMList.length ? coolMList.reduce((s, v) => s + v, 0) / coolMList.length : 0);
-      const coolLow = (typeof coolObj.low_limit === "number" && Number.isFinite(coolObj.low_limit) && coolObj.low_limit > 0) ? coolObj.low_limit : null;
-      const coolHigh = (typeof coolObj.high_limit === "number" && Number.isFinite(coolObj.high_limit) && coolObj.high_limit > 0) ? coolObj.high_limit : null;
+      const isCoolingMotivation = tariffObj.motivation_mode === "cooling";
+      const tierMaxBelow = Array.isArray(tariffObj.cooling_tiers)
+        ? tariffObj.cooling_tiers.reduce((mx, item) => {
+            const bc = Number(item?.below_c);
+            return Number.isFinite(bc) && bc > mx ? bc : mx;
+          }, 0)
+        : 0;
+      const tariffCoolMin = isCoolingMotivation
+        ? (Number(tariffObj.cooling_min_temp) > 0 ? Number(tariffObj.cooling_min_temp) : (tierMaxBelow > 0 ? tierMaxBelow : null))
+        : null;
+      const tariffCoolHigh = (isCoolingMotivation && tariffObj.motivation_bonus !== false && Number(tariffObj.cooling_bonus_temp) > 0)
+        ? Number(tariffObj.cooling_bonus_temp)
+        : null;
+      const rawCoolLow = coolObj.low_limit ?? tariffCoolMin;
+      const rawCoolHigh = coolObj.high_limit ?? tariffCoolHigh;
+      const coolLow = (typeof rawCoolLow === "number" && Number.isFinite(rawCoolLow) && rawCoolLow > 0) ? rawCoolLow : null;
+      const coolHigh = (typeof rawCoolHigh === "number" && Number.isFinite(rawCoolHigh) && rawCoolHigh > 0) ? rawCoolHigh : null;
       const estMotivKrRaw = costEst.est_annual_bonus_penalty_kr ?? a.est_annual_bonus_penalty_kr ?? a.motivation?.est_annual_bonus_penalty_kr;
       const estMotivKr = (typeof estMotivKrRaw === "number" && Number.isFinite(estMotivKrRaw)) ? estMotivKrRaw : null;
       const marginCRaw = costEst.margin_to_threshold_c ?? a.margin_to_threshold_c ?? rt.margin_to_threshold_c ?? coolObj.margin_to_threshold_c ?? a.motivation?.margin_to_threshold_c;
@@ -2551,7 +2565,7 @@
                       : (isEn ? `At expected return (${bonusT} °C)` : `På forventet retur (${bonusT} °C)`)))
                   : (rtCur < bonusT
                     ? (isEn ? `🟢 Bonus zone (<${bonusT} °C)` : `🟢 Bonus-zone (<${bonusT} °C)`)
-                    : (isEn ? `${fmtDec(rtCur - bonusT)} °C to bonus (<${bonusT} °C)` : `${fmtDec(rtCur - bonusT)} °C til bonus (<${bonusT} °C)`)))}${marginTxt}${motivShortTxt}</div>
+                    : (isEn ? `${fmtDec(rtCur - bonusT)} °C to bonus (<${bonusT} °C)` : `${fmtDec(rtCur - bonusT)} °C til bonus (<${bonusT} °C)`)))}${!isCoolingMotivation ? `${marginTxt}${motivShortTxt}` : ""}</div>
             </div>` : ""}
             ${showCoolingKpi ? (() => {
               const coolCls = (coolLow !== null && coolCur < coolLow)
@@ -2569,7 +2583,7 @@
                   : ((showReturnTempKpi && fwdTemp !== null && rtCur > 0)
                     ? (isEn ? `Forward ${fmtDec(fwdTemp)} °C − Return ${fmtDec(rtCur)} °C` : `Fremløb ${fmtDec(fwdTemp)} °C − Retur ${fmtDec(rtCur)} °C`)
                     : (isEn ? "Average cooling (ΔT)" : "Gennemsnitlig afkøling (ΔT)")));
-              const coolSub = coolSubBase + (!showReturnTempKpi ? `${marginTxt}${motivShortTxt}` : "");
+              const coolSub = coolSubBase + ((isCoolingMotivation || !showReturnTempKpi) ? `${marginTxt}${motivShortTxt}` : "");
               return `<div class="kpi" data-kpi="cooling"${coolEnt ? ` data-more-info="${esc(coolEnt)}" role="button" tabindex="0"` : ""}>
                 <div class="k-lbl">${esc(t.kpi_cool)} ${coolYr}</div>
                 <div class="k-val ${coolCls}">${fmtDec(coolCur)} °C</div>
@@ -5135,8 +5149,10 @@
         const kCool = ka.cooling || {};
         const vCoolAnnPick = pickYearVal(kCool.annual, curYrNum);
         const vCool = Number(kCool.latest ?? vCoolAnnPick.value);
-        const vCoolLow = Number.isFinite(Number(kCool.low_limit)) && Number(kCool.low_limit) > 0 ? Number(kCool.low_limit) : null;
-        const vCoolHigh = Number.isFinite(Number(kCool.high_limit)) && Number(kCool.high_limit) > 0 ? Number(kCool.high_limit) : null;
+        const vCoolRawLow = kCool.low_limit ?? (kTar.motivation_mode === "cooling" ? kTar.cooling_min_temp : null);
+        const vCoolRawHigh = kCool.high_limit ?? ((kTar.motivation_mode === "cooling" && kTar.motivation_bonus !== false) ? kTar.cooling_bonus_temp : null);
+        const vCoolLow = Number.isFinite(Number(vCoolRawLow)) && Number(vCoolRawLow) > 0 ? Number(vCoolRawLow) : null;
+        const vCoolHigh = Number.isFinite(Number(vCoolRawHigh)) && Number(vCoolRawHigh) > 0 ? Number(vCoolRawHigh) : null;
         const vBonus = Number(cfg.bonus_temp ?? kRet.thresholds?.bonus ?? ka.bonus_temp ?? 30);
         const vPenalty = Number(cfg.penalty_temp ?? kRet.thresholds?.penalty ?? ka.penalty_temp ?? 40);
         const allowBonus = (cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)

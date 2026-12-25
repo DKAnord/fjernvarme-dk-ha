@@ -874,3 +874,72 @@ async def test_webtools_retries_502_and_volume_stops_early_after_2_empty_months(
     assert vol_months == [11, 10, 9]
     by_day = {r["date"]: r for r in fetched["daily_rows"]}
     assert by_day["2026-11-01"]["m3"] == 1.2
+
+
+@pytest.mark.asyncio
+async def test_webtools_explicit_copenhagen_date_conversion_under_utc() -> None:
+    from datetime import datetime, timezone
+
+    # 2026-10-31T23:00:00Z == 2026-11-01T00:00:00+01:00 (Europe/Copenhagen midnight).
+    # Even if ms_to_local_dt returns a UTC-zoned datetime under TZ=UTC, explicit
+    # .astimezone(CPH_TZ).date() must bucket every series on 2026-11-01 (not 2026-10-31).
+    nov1_cph_midnight_ms = int(datetime(2026, 10, 31, 23, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    nov15_cph_midnight_ms = int(datetime(2026, 11, 14, 23, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    base_handler = _sample_handler(hidden_volume=False)
+
+    def handler(method: str, url: str, call: dict):
+        form = call.get("data") or {}
+        if "/wts/overviewDistrictHeating/" in url:
+            code, resp = base_handler(method, url, call)
+            return (
+                code,
+                {
+                    **resp,
+                    "start": nov1_cph_midnight_ms,
+                    "end": nov15_cph_midnight_ms,
+                },
+            )
+        if url.endswith("/wts/consumptionView/data") and form.get("zoomLevel") == "month_by_days":
+            mo = datetime.fromtimestamp(int(form.get("start") or 0) / 1000.0, tz=CPH_TZ).month
+            if mo == 11:
+                vid = str(form.get("viewId"))
+                val = 0.042 if vid == "9045" else (28.5 if vid == "9061" else 1.4)
+                return (
+                    200,
+                    {
+                        "series": [
+                            {
+                                "key": f"{SERIES_ENERGY}$0",
+                                "serieData": {
+                                    "seriesId": SERIES_ENERGY,
+                                    "datapoints": [
+                                        {
+                                            "start": nov1_cph_midnight_ms,
+                                            "value": val,
+                                            "complete": True,
+                                            "null": False,
+                                        }
+                                    ],
+                                },
+                            }
+                        ]
+                    },
+                )
+            return (200, {"series": [{"serieData": {"datapoints": []}}]})
+        return base_handler(method, url, call)
+
+    def _utc_dt(ms: int | float) -> datetime:
+        return datetime.fromtimestamp(float(ms) / 1000.0, tz=timezone.utc)
+
+    sess = FakeWebtoolsSession(handler)
+    with patch("kmd_easy_energy.api.webtools_client.ms_to_local_dt", side_effect=_utc_dt):
+        fetched = await WebtoolsClient(PORTAL_URL, USERNAME, PASSWORD, session=sess).async_fetch(
+            TODAY, first_sync=False
+        )
+
+    assert fetched["overview"]["period"] == "01.11.2026 - 15.11.2026"
+    by_day = {r["date"]: r for r in fetched["daily_rows"]}
+    assert "2026-10-31" not in by_day
+    assert by_day["2026-11-01"]["kwh"] == 42.0  # 0.042 MWh (mega@energy_watt) -> 42.0 kWh
+    assert by_day["2026-11-01"]["m3"] == 1.4
+    assert fetched["daily_cooling"]["2026-11-01"] == 28.5

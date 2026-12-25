@@ -723,8 +723,8 @@ class WebtoolsClient:
                 t_high = _first_num(ov_raw.get("temperatureHighLimit"))
                 period_txt = ""
                 if _is_num(ov_raw.get("start")) and _is_num(ov_raw.get("end")):
-                    s_dt = ms_to_local_dt(ov_raw["start"]).date()
-                    e_dt = ms_to_local_dt(ov_raw["end"]).date()
+                    s_dt = ms_to_local_dt(ov_raw["start"]).astimezone(CPH_TZ).date()
+                    e_dt = ms_to_local_dt(ov_raw["end"]).astimezone(CPH_TZ).date()
                     period_txt = f"{s_dt:%d.%m.%Y} - {e_dt:%d.%m.%Y}"
                 ov_summary = {
                     "penalty_type": penalty_type or None,
@@ -767,7 +767,7 @@ class WebtoolsClient:
                     start_ms = dp.get("start")
                     if not _is_num(val) or not _is_num(start_ms):
                         continue
-                    day_iso = ms_to_local_dt(start_ms).date().isoformat()
+                    day_iso = ms_to_local_dt(start_ms).astimezone(CPH_TZ).date().isoformat()
                     if day_iso >= today_iso:
                         continue
                     kwh = round(float(val) * energy_factor, 4)
@@ -826,7 +826,7 @@ class WebtoolsClient:
                         deg = float(val)
                         if not (0 < deg < 150):
                             continue
-                        day_iso = ms_to_local_dt(start_ms).date().isoformat()
+                        day_iso = ms_to_local_dt(start_ms).astimezone(CPH_TZ).date().isoformat()
                         if day_iso >= today_iso:
                             continue
                         if kind == "cooling":
@@ -885,7 +885,7 @@ class WebtoolsClient:
                         start_ms = dp.get("start")
                         if not _is_num(val) or not _is_num(start_ms) or float(val) < 0:
                             continue
-                        day_iso = ms_to_local_dt(start_ms).date().isoformat()
+                        day_iso = ms_to_local_dt(start_ms).astimezone(CPH_TZ).date().isoformat()
                         if day_iso >= today_iso:
                             continue
                         daily_by_date.setdefault(day_iso, {"date": day_iso, "days": 1})["m3"] = round(

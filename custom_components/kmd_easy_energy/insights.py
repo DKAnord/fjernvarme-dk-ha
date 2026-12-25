@@ -617,26 +617,73 @@ def detect_abnormal_consumption(
                 paired_hdd.append((value, hdd_val))
 
     result["samples"] = len(samples)
-    if len(samples) < min_samples:
+    target_t = _finite_float(target_temp_c)
+    sig_slope = (
+        _finite_float(heating_signature.get("slope_kwh_per_c"))
+        if isinstance(heating_signature, Mapping)
+        else None
+    )
+    sig_intercept = (
+        _finite_float(heating_signature.get("intercept_at_0c"))
+        if isinstance(heating_signature, Mapping)
+        else None
+    )
+    sig_days_raw = (
+        _finite_float(heating_signature.get("days"))
+        if isinstance(heating_signature, Mapping)
+        else None
+    )
+    sig_can_use = bool(
+        isinstance(heating_signature, Mapping)
+        and heating_signature.get("reliable") is True
+        and target_t is not None
+        and -40.0 <= target_t <= 45.0
+        and sig_slope is not None
+        and sig_slope > 0.0
+        and sig_intercept is not None
+    )
+    has_enough_sig_days = sig_can_use and (
+        sig_days_raw is not None and sig_days_raw >= 10.0
+    )
+    if len(samples) < min_samples and not has_enough_sig_days:
         result["reason"] = "insufficient_history"
         return result
 
-    avg = mean(samples)
+    avg = mean(samples) if samples else 0.0
     target_hdd = _finite_float((daily_hdd or {}).get(target))
     sig_used = False
+    residuals: list[float] = []
     if (
-        isinstance(heating_signature, Mapping)
-        and heating_signature.get("reliable") is True
-        and target_temp_c is not None
-        and _finite_float(target_temp_c) is not None
-        and _finite_float(heating_signature.get("slope_kwh_per_c")) is not None
-        and _finite_float(heating_signature.get("intercept_at_0c")) is not None
+        sig_can_use
+        and isinstance(heating_signature, Mapping)
+        and target_t is not None
+        and sig_slope is not None
+        and sig_intercept is not None
     ):
-        slope = float(heating_signature["slope_kwh_per_c"])
-        intercept = float(heating_signature["intercept_at_0c"])
+        slope = float(sig_slope)
+        intercept = float(sig_intercept)
         base = _finite_float(heating_signature.get("warm_baseload_kwh_day")) or 0.0
-        expected = max(base, intercept - slope * float(target_temp_c))
+        expected = max(base, intercept - slope * target_t)
         result["reason"] = "signature_adjusted"
+        result["target_temp_c"] = round(target_t, 1)
+        result["signature_slope_kwh_per_c"] = round(slope, 2)
+        sig_r2 = _finite_float(heating_signature.get("r2_pct"))
+        if sig_r2 is not None:
+            result["signature_r2_pct"] = round(sig_r2, 1)
+        raw_pts = heating_signature.get("points")
+        target_iso = target.isoformat()
+        if isinstance(raw_pts, Sequence) and not isinstance(raw_pts, (str, bytes)):
+            for pt in raw_pts:
+                if (
+                    isinstance(pt, Sequence)
+                    and not isinstance(pt, (str, bytes))
+                    and len(pt) >= 3
+                    and str(pt[0])[:10] != target_iso
+                ):
+                    pt_t = _finite_float(pt[1])
+                    pt_k = _finite_float(pt[2])
+                    if pt_t is not None and pt_k is not None:
+                        residuals.append(pt_k - max(base, intercept - slope * pt_t))
         sig_used = True
 
     if not sig_used:
@@ -656,7 +703,13 @@ def detect_abnormal_consumption(
 
     result["expected_kwh"] = round(expected, 2)
     result["ratio"] = round(actual / expected, 3) if expected > 0 else None
-    spread = pstdev(samples) if len(samples) >= 2 else 0.0
+    if sig_used:
+        result["excess_kwh"] = round(actual - expected, 2)
+    spread = (
+        pstdev(residuals)
+        if (sig_used and len(residuals) >= 2)
+        else (pstdev(samples) if len(samples) >= 2 else 0.0)
+    )
     threshold = max(expected * ratio, expected + sigma * spread) if expected > 0 else actual + 1
     if actual > threshold and (actual - expected) >= float(min_excess_kwh) and expected > 0:
         result["abnormal"] = True

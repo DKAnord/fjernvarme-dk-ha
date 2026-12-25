@@ -357,3 +357,51 @@ def test_cooling_motivation_and_dhw_aware_prognose_and_energisignatur() -> None:
     sum_res = detect_abnormal_consumption(sum_kwh, sum_hdd, t_sum)
     assert sum_res["abnormal"] is False
     assert sum_res["reason"] == "weekday_average"  # below 3.0 HDD scaling floor
+
+
+def test_detect_abnormal_consumption_with_heating_signature_context() -> None:
+    today = date(2026, 12, 10)
+    target = today - timedelta(days=1)
+
+    # Build 15 prior days following kwh = 60 - 2.5 * temp (only 2 same-weekday samples)
+    daily_kwh: dict[date, float] = {}
+    daily_temp: dict[str, float] = {}
+    for offset in range(2, 17):
+        d = today - timedelta(days=offset)
+        t = -2.0 + (offset * 0.7)
+        daily_temp[d.isoformat()] = round(t, 1)
+        daily_kwh[d] = round(60.0 - 2.5 * t, 2)
+
+    sig = analyze_temp_consumption_correlation(daily_kwh, daily_temp, today=today)
+    assert sig["reliable"] is True
+
+    # 1. Cold snap on target (-6.0 °C -> expected 75.0 kWh): 76.0 kWh is normal for -6 °C
+    daily_kwh[target] = 76.0
+    cold_ok = detect_abnormal_consumption(
+        daily_kwh,
+        None,
+        target,
+        heating_signature=sig,
+        target_temp_c=-6.0,
+    )
+    assert cold_ok["abnormal"] is False
+    assert cold_ok["reason"] == "signature_adjusted"
+    assert cold_ok["expected_kwh"] == 75.0
+    assert cold_ok["target_temp_c"] == -6.0
+    assert cold_ok["excess_kwh"] == 1.0
+    assert cold_ok["signature_slope_kwh_per_c"] == 2.5
+
+    # 2. Mild-day leak on target (8.0 °C -> expected 40.0 kWh): 72.0 kWh (+80%, +32 kWh) trips alert
+    daily_kwh[target] = 72.0
+    leak_res = detect_abnormal_consumption(
+        daily_kwh,
+        None,
+        target,
+        heating_signature=sig,
+        target_temp_c=8.0,
+    )
+    assert leak_res["abnormal"] is True
+    assert leak_res["reason"] == "signature_adjusted_high"
+    assert leak_res["expected_kwh"] == 40.0
+    assert leak_res["target_temp_c"] == 8.0
+    assert leak_res["excess_kwh"] == 32.0

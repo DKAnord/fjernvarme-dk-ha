@@ -2898,8 +2898,8 @@ async def test_options_precedence_and_falsy_clears_across_coordinator(tmp_path: 
     assert meta["location"] == ""
     assert meta["notify_service"] == ""
     assert meta["has_mitid_username"] is False
-    assert meta["bonus_temp"] == 0.0
-    assert meta["penalty_temp"] == 0.0
+    assert meta["bonus_temp"] is None
+    assert meta["penalty_temp"] is None
 
     # _push_sync_ui preserves tariff-computed bonus_temp/penalty_temp when option is cleared to 0.0
     coord.data = {"bonus_temp": 33.5, "penalty_temp": 42.5}
@@ -3079,3 +3079,228 @@ async def test_coordinator_sanitized_reraises_drop_raw_cause(tmp_path: Path) -> 
             await coord.async_sync_verdo()
     assert exc_info.value.__cause__ is None
     assert secret not in str(exc_info.value)
+
+
+def test_enrich_derived_cooling_motivation_linear_and_tiered(tmp_path: Path) -> None:
+    import datetime as dt_mod
+    from kmd_easy_energy.derived import enrich_derived
+
+    today = dt_mod.date(2026, 11, 15)
+    yr_s = str(today.year)
+
+    linear_utils = [
+        {
+            "id": "cool-linear",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.60,
+                    "motivation_mode": "cooling",
+                    "cooling_min_temp": 25.0,
+                    "cooling_bonus_temp": 36.0,
+                    "motivation_dkk_per_kwh_per_k": 0.01,
+                    "motivation_bonus": True,
+                }
+            ],
+        },
+        {
+            "id": "cool-tiered",
+            "tariffs": [
+                {
+                    "year": 2026,
+                    "price_dkk_per_kwh": 0.50,
+                    "motivation_mode": "cooling",
+                    "cooling_tiers": [
+                        {"below_c": 20.0, "dkk_per_kwh": 0.05},
+                        {"below_c": 30.0, "dkk_per_kwh": 0.025},
+                    ],
+                }
+            ],
+        },
+    ]
+
+    coord, _, entry, _ = make_coordinator(tmp_path, utility_id="cool-linear")
+    # Penalty case: 22.0 °C < 25.0 °C -> +0.03 DKK/kWh
+    state_pen = {"cooling": {"annual": {yr_s: 22.0}, "latest": 22.0}}
+    enrich_derived(
+        state_pen,
+        entry=entry,
+        backend="kmd",
+        today=today,
+        opt_fn=coord._opt,
+        outdoor_temp_summary_fn=coord._outdoor_temp_summary,
+        entity_capabilities_fn=coord._entity_capabilities_for,
+        effective_capabilities_fn=coord.capabilities,
+        utilities=linear_utils,
+    )
+    assert state_pen["motivation_status"] == "penalty"
+    assert state_pen["motivation_dkk_per_kwh"] == 0.03
+    assert state_pen["bonus_temp"] is None
+    assert state_pen["penalty_temp"] is None
+
+    # Bonus case: 39.0 °C > 36.0 °C -> -0.03 DKK/kWh
+    state_bon = {"cooling": {"annual": {yr_s: 39.0}, "latest": 39.0}}
+    enrich_derived(
+        state_bon,
+        entry=entry,
+        backend="kmd",
+        today=today,
+        opt_fn=coord._opt,
+        outdoor_temp_summary_fn=coord._outdoor_temp_summary,
+        entity_capabilities_fn=coord._entity_capabilities_for,
+        effective_capabilities_fn=coord.capabilities,
+        utilities=linear_utils,
+    )
+    assert state_bon["motivation_status"] == "bonus"
+    assert state_bon["motivation_dkk_per_kwh"] == -0.03
+
+    # Tiered cooling case: 18.0 °C < 20.0 °C -> +0.05 DKK/kWh
+    coord_t, _, entry_t, _ = make_coordinator(tmp_path, utility_id="cool-tiered")
+    state_tier = {"cooling": {"annual": {yr_s: 18.0}, "latest": 18.0}}
+    enrich_derived(
+        state_tier,
+        entry=entry_t,
+        backend="kmd",
+        today=today,
+        opt_fn=coord_t._opt,
+        outdoor_temp_summary_fn=coord_t._outdoor_temp_summary,
+        entity_capabilities_fn=coord_t._entity_capabilities_for,
+        effective_capabilities_fn=coord_t.capabilities,
+        utilities=linear_utils,
+    )
+    assert state_tier["motivation_status"] == "penalty"
+    assert state_tier["motivation_dkk_per_kwh"] == 0.05
+
+
+@pytest.mark.asyncio
+async def test_base_meta_and_sync_preserve_none_and_dynamic_thresholds(tmp_path: Path) -> None:
+    import datetime as dt_mod
+    from kmd_easy_energy.const import CONF_BONUS_TEMP, CONF_PENALTY_TEMP
+
+    # 1. Unmotivated utility (envafors): _base_meta(), async_initialize_cache(),
+    #    _async_finish_backend_sync(), _push_sync_ui(), and dashboard_payload()
+    #    must keep bonus_temp/penalty_temp as None.
+    store = FakeStore({})
+    coord, _hass, entry, _ = make_coordinator(
+        tmp_path,
+        store=store,
+        utility="Envafors / SK Forsyning",
+        utility_id="envafors",
+        portal_url="https://www.envafors.dk/",
+    )
+    coord._state_lock = None
+    coord._sync_lock = None
+    coord._suppressed_entry_snapshots = None
+    coord._last_entry_snapshot = None
+    coord._last_user_config_fp = None
+    coord._consecutive_auth_failures = 0
+    coord._auto_retry_unsub = None
+    coord._integration_version = "1.9.2"
+    coord.registered_entity_capabilities = None
+    coord.started_auto_sync_signature = None
+    coord.async_set_updated_data = MagicMock(side_effect=lambda d: setattr(coord, "data", d))
+    coord._async_update_weather = AsyncMock()
+    coord._async_import_statistics = AsyncMock()
+
+    meta = coord._base_meta()
+    assert meta["bonus_temp"] is None
+    assert meta["penalty_temp"] is None
+
+    init_state = await coord.async_initialize_cache()
+    assert init_state["bonus_temp"] is None
+    assert init_state["penalty_temp"] is None
+
+    state: dict = {"annual": {"2026": 1000}, "monthly": {"2026": {"Jan": 500}}}
+    await coord._async_finish_backend_sync(state, dt_mod.date(2026, 11, 15))
+    assert coord.data["bonus_temp"] is None
+    assert coord.data["penalty_temp"] is None
+
+    coord._push_sync_ui("idle", "")
+    assert coord.data["bonus_temp"] is None
+    assert coord.data["penalty_temp"] is None
+
+    payload = coord.dashboard_payload()
+    assert payload["bonus_temp"] is None
+    assert payload["penalty_temp"] is None
+
+    # 2. Motivated / dynamic threshold in coord.data with "tariff" present:
+    #    dashboard_payload() and async_initialize_cache() preserve tariff-resolved
+    #    thresholds (never clobbered to None or 30/40).
+    coord.data = {
+        **coord.data,
+        "tariff": {"utility_id": "kredslob", "bonus_temp": 29.5, "penalty_temp": 38.5},
+        "bonus_temp": 29.5,
+        "penalty_temp": 38.5,
+    }
+    dyn_payload = coord.dashboard_payload()
+    assert dyn_payload["bonus_temp"] == 29.5
+    assert dyn_payload["penalty_temp"] == 38.5
+
+    dyn_store = FakeStore(
+        {
+            "tariff": {"utility_id": "kredslob", "bonus_temp": 29.5, "penalty_temp": 38.5},
+            "bonus_temp": 29.5,
+            "penalty_temp": 38.5,
+        }
+    )
+    coord._store = dyn_store
+    dyn_init = await coord.async_initialize_cache()
+    assert dyn_init["bonus_temp"] == 29.5
+    assert dyn_init["penalty_temp"] == 38.5
+
+    # 3. Explicit user override in entry.options: _base_meta() reflects explicit values.
+    entry.options = {CONF_BONUS_TEMP: 28.0, CONF_PENALTY_TEMP: 37.0}
+    override_meta = coord._base_meta()
+    assert override_meta["bonus_temp"] == 28.0
+    assert override_meta["penalty_temp"] == 37.0
+
+
+def test_enrich_derived_wires_energisignatur_into_abnormal_consumption(tmp_path: Path) -> None:
+    import datetime as dt_mod
+    from kmd_easy_energy.derived import enrich_derived
+
+    today = dt_mod.date(2026, 12, 16)
+    target = dt_mod.date(2026, 12, 15)
+    coord, _, entry, _ = make_coordinator(tmp_path, utility_id="galten-varmevaerk")
+
+    # 15 prior days following kwh = 60 - 2.5 * temp, plus an acute leak (140 kWh at 8.0 °C) on target
+    hist_kwh: dict[str, float] = {}
+    daily_temp: dict[str, float] = {}
+    for offset in range(2, 18):
+        d = today - dt_mod.timedelta(days=offset)
+        t = -2.0 + (offset * 0.6)
+        t_r = round(t, 1)
+        daily_temp[d.isoformat()] = t_r
+        hist_kwh[d.isoformat()] = round(60.0 - 2.5 * t_r, 2)
+    daily_temp[target.isoformat()] = 8.0
+    hist_kwh[target.isoformat()] = 140.0
+
+    state: dict = {
+        "daily_kwh_history": hist_kwh,
+        "daily": {
+            "month": "Dec 2026",
+            "days": {"15": 140.0},
+            "latest_date": target.isoformat(),
+            "latest_complete": True,
+        },
+        "weather": {"daily_temp": daily_temp},
+        "cooling": {"annual": {"2026": 27.0}, "latest": 27.0},
+    }
+    enrich_derived(
+        state,
+        entry=entry,
+        backend="kmd",
+        today=today,
+        opt_fn=coord._opt,
+        outdoor_temp_summary_fn=coord._outdoor_temp_summary,
+        entity_capabilities_fn=coord._entity_capabilities_for,
+        effective_capabilities_fn=coord.capabilities,
+    )
+    abn = state["abnormal_consumption"]
+    assert abn["abnormal"] is True
+    assert abn["reason"] == "signature_adjusted_high"
+    assert abn["target_temp_c"] == 8.0
+    assert abn["expected_kwh"] == 40.0
+    assert abn["excess_kwh"] == 100.0
+    assert state["cooling"]["low_limit"] == 30.0
+    assert state["motivation_status"] == "penalty"

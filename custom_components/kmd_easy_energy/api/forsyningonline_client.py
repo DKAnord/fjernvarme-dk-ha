@@ -35,6 +35,7 @@ from bs4 import BeautifulSoup
 from ..mitid_browserclient.BrowserClient import BrowserClient
 from ..util import redact_url, validate_public_https_url
 from .base import BackendAuthError, BackendError
+from .http_resilience import strip_cross_origin_request_headers
 from .kmd_mitid_auth import (
     MAX_RESPONSE_BYTES,
     UrllibSession,
@@ -218,7 +219,10 @@ class _FORedirectHandler(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError(
                 f"Blocked unsafe redirect target: {redact_url(clean_url)[:120]}"
             )
-        return super().redirect_request(req, fp, code, msg, headers, clean_url)
+        new_req = super().redirect_request(req, fp, code, msg, headers, clean_url)
+        return strip_cross_origin_request_headers(
+            getattr(req, "full_url", ""), clean_url, new_req
+        )
 
 
 class ForsyningOnlineSession(UrllibSession):

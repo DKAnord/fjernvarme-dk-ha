@@ -26,6 +26,7 @@ from bs4 import BeautifulSoup
 
 from ..mitid_browserclient.BrowserClient import BrowserClient
 from ..util import redact_secret, redact_url, validate_public_https_url
+from .http_resilience import strip_cross_origin_request_headers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -449,7 +450,10 @@ class _CaptureCodeRedirectHandler(urllib.request.HTTPRedirectHandler):
                     raise RuntimeError("OIDC state mismatch on callback")
             self.oidc_code = qs["code"][0]
             return None
-        return super().redirect_request(req, fp, code, msg, headers, clean_url)
+        new_req = super().redirect_request(req, fp, code, msg, headers, clean_url)
+        return strip_cross_origin_request_headers(
+            getattr(req, "full_url", ""), clean_url, new_req
+        )
 
 
 class _Resp:

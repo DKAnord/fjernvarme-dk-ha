@@ -31,6 +31,7 @@ from .http_resilience import (
     RetryPolicy,
     compute_backoff,
     parse_retry_after,
+    strip_cross_origin_request_headers,
 )
 from .kmd_mitid_auth import (
     MSG_MITID_PARALLEL_SESSION,
@@ -143,7 +144,10 @@ class _VerdoRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError(
                 f"Blocked unsafe redirect target: {redact_url(clean_url)[:120]}"
             )
-        return super().redirect_request(req, fp, code, msg, headers, clean_url)
+        new_req = super().redirect_request(req, fp, code, msg, headers, clean_url)
+        return strip_cross_origin_request_headers(
+            getattr(req, "full_url", ""), clean_url, new_req
+        )
 
 
 class VerdoSession(UrllibSession):

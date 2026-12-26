@@ -16,6 +16,13 @@ from urllib.parse import urljoin
 import aiohttp
 
 from ..util import redact_url, validate_public_https_url
+from .redirect_security import (
+    _effective_origin as _effective_origin,
+    is_same_origin as is_same_origin,
+    sanitize_redirect_hop,
+    strip_cross_origin_headers as strip_cross_origin_headers,
+    strip_cross_origin_request_headers as strip_cross_origin_request_headers,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -198,20 +205,22 @@ async def async_request_json(
 
                     if validate_redirect is not None and status in _REDIRECT_STATUSES:
                         loc = hdrs.get("location")
-                        if not loc or hop >= max_redirects:
-                            resp.raise_for_status()
-                            return None
+                        if not loc:
+                            raise aiohttp.ClientError(
+                                f"Redirect HTTP {status} missing Location header"
+                            )
+                        if hop >= max_redirects:
+                            raise aiohttp.ClientError("Too many redirects")
                         next_url = urljoin(cur_url, loc)
                         validated = validate_redirect(next_url)
                         if not validated:
                             raise aiohttp.ClientError(
                                 f"Blocked unsafe redirect to {redact_url(next_url)[:120]}"
                             )
+                        cur_method = sanitize_redirect_hop(
+                            status, cur_method, cur_url, validated, cur_kwargs
+                        )
                         cur_url = validated
-                        if status == 303 or (status in (301, 302) and cur_method.upper() == "POST"):
-                            cur_method = "GET"
-                            cur_kwargs.pop("data", None)
-                            cur_kwargs.pop("json", None)
                         continue
 
                     if status in policy.retry_statuses and attempt + 1 < max_attempts:
@@ -271,9 +280,10 @@ async def async_safe_get_text(
     if not cur_url:
         raise aiohttp.ClientError("Blocked unsafe URL")
 
+    cur_headers = dict(headers) if headers is not None else None
     for hop in range(max_redirects + 1):
         call_kwargs: dict[str, Any] = {
-            "headers": headers,
+            "headers": cur_headers,
             "timeout": timeout,
             "allow_redirects": False,
         }
@@ -297,6 +307,7 @@ async def async_safe_get_text(
                     raise aiohttp.ClientError(
                         f"Blocked unsafe redirect to {redact_url(next_url)[:120]}"
                     )
+                cur_headers = strip_cross_origin_headers(cur_url, validated, cur_headers)
                 cur_url = validated
                 continue
             final_url = str(getattr(resp, "url", "") or cur_url)

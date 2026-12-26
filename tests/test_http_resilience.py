@@ -72,7 +72,7 @@ class _FakeResponse:
     async def read(self) -> bytes:
         return self._body if self._body is not None else b""
 
-    async def json(self, content_type=None):  # noqa: ARG002
+    async def json(self, _content_type=None):
         return self._json_data
 
 

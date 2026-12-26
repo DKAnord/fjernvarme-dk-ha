@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -11,11 +11,18 @@ import json
 import logging
 import secrets
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import aiohttp
 
 from ..util import redact_url, validate_public_https_url
+from .redirect_security import (
+    _effective_origin as _effective_origin,
+    is_same_origin as is_same_origin,
+    sanitize_redirect_hop,
+    strip_cross_origin_headers as strip_cross_origin_headers,
+    strip_cross_origin_request_headers as strip_cross_origin_request_headers,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,17 +30,6 @@ DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10, sock_read=25)
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB safety guard
 TRANSIENT_HTTP_STATUSES = frozenset({429, 502, 503, 504})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-_CROSS_ORIGIN_SENSITIVE_HEADERS = frozenset(
-    {
-        "authorization",
-        "proxy-authorization",
-        "cookie",
-        "customer-id",
-        "customer-number",
-        "x-api-key",
-    }
-)
-_BODY_HEADERS = frozenset({"content-type", "content-length"})
 _TRANSIENT_EXCEPTIONS = (
     aiohttp.ServerDisconnectedError,
     aiohttp.ClientConnectionError,
@@ -58,83 +54,6 @@ class RetryPolicy:
 
 
 DEFAULT_RETRY_POLICY = RetryPolicy()
-
-
-def _effective_origin(url: str) -> tuple[str, str, int | None] | None:
-    try:
-        parts = urlsplit(str(url or ""))
-        port = parts.port
-    except ValueError:
-        return None
-    scheme = (parts.scheme or "").lower()
-    host = (parts.hostname or "").strip().lower().rstrip(".")
-    if not scheme or not host:
-        return None
-    if port is None:
-        if scheme == "https":
-            port = 443
-        elif scheme == "http":
-            port = 80
-    return (scheme, host, port)
-
-
-def is_same_origin(url_a: str, url_b: str) -> bool:
-    """Return True when two URLs share scheme, host, and effective port."""
-    orig_a = _effective_origin(url_a)
-    orig_b = _effective_origin(url_b)
-    return bool(orig_a is not None and orig_a == orig_b)
-
-
-def strip_cross_origin_headers(
-    old_url: str,
-    new_url: str,
-    headers: Mapping[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Return a copy of headers with sensitive auth/session headers stripped on cross-origin hops."""
-    if headers is None:
-        return None
-    if is_same_origin(old_url, new_url):
-        return dict(headers)
-    return {
-        k: v
-        for k, v in headers.items()
-        if str(k).lower() not in _CROSS_ORIGIN_SENSITIVE_HEADERS
-    }
-
-
-def _strip_body_headers(headers: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    if headers is None:
-        return None
-    return {
-        k: v
-        for k, v in headers.items()
-        if str(k).lower() not in _BODY_HEADERS
-    }
-
-
-def strip_cross_origin_request_headers(
-    orig_url: str,
-    new_url: str,
-    new_req: Any,
-) -> Any:
-    """Strip sensitive auth/cookie headers from a urllib Request on cross-origin redirect."""
-    if (
-        new_req is None
-        or not isinstance(orig_url, str)
-        or not orig_url
-        or is_same_origin(orig_url, new_url)
-    ):
-        return new_req
-    for attr in ("headers", "unredirected_hdrs"):
-        hdr_map = getattr(new_req, attr, None)
-        if isinstance(hdr_map, dict):
-            for k in [
-                key
-                for key in hdr_map
-                if str(key).lower() in _CROSS_ORIGIN_SENSITIVE_HEADERS
-            ]:
-                hdr_map.pop(k, None)
-    return new_req
 
 
 def parse_retry_after(header_value: str | None, *, cap: float = 15.0) -> float | None:
@@ -298,20 +217,10 @@ async def async_request_json(
                             raise aiohttp.ClientError(
                                 f"Blocked unsafe redirect to {redact_url(next_url)[:120]}"
                             )
-                        if cur_kwargs.get("headers") is not None:
-                            cur_kwargs["headers"] = strip_cross_origin_headers(
-                                cur_url, validated, cur_kwargs.get("headers")
-                            )
-                        cur_kwargs.pop("params", None)
+                        cur_method = sanitize_redirect_hop(
+                            status, cur_method, cur_url, validated, cur_kwargs
+                        )
                         cur_url = validated
-                        if status == 303 or (status in (301, 302) and cur_method.upper() == "POST"):
-                            cur_method = "GET"
-                            cur_kwargs.pop("data", None)
-                            cur_kwargs.pop("json", None)
-                            if cur_kwargs.get("headers") is not None:
-                                cur_kwargs["headers"] = _strip_body_headers(
-                                    cur_kwargs.get("headers")
-                                )
                         continue
 
                     if status in policy.retry_statuses and attempt + 1 < max_attempts:

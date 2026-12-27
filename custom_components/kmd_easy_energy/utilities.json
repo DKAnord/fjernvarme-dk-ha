@@ -796,6 +796,52 @@
       ]
     },
     {
+      "id": "forsyning-helsingor-kmd",
+      "name": "Forsyning Helsingør (Mit FH)",
+      "city": "Helsingør",
+      "portal_url": "https://www.fh.dk/selvbetjening/mit-fh",
+      "kmd_login_type": "mf",
+      "portal_aliases": [
+        "https://www.fh.dk/selvbetjening",
+        "https://minforsyning-2.kmd.dk/Login?plant=156&utility=1&plus=True",
+        "https://minforsyning-2.kmd.dk/login?plant=156&utility=1&plus=True",
+        "https://minforsyning-2.kmd.dk/login?plant=156&utility=1",
+        "https://minforsyning-2.kmd.dk/Login?plant=156&utility=1",
+        "https://minforsyning-2.kmd.dk/?plant=156&utility=1",
+        "https://minforsyning-2.kmd.dk/?plant=156&utility=1&plus=True"
+      ],
+      "kmd_utility_code": "0156001",
+      "status": "confirmed",
+      "tier": "confirmed",
+      "auth_method": "MitID",
+      "backend": "kmd",
+      "latitude": 56.036,
+      "longitude": 12.613,
+      "notes": "KMD Min Forsyning 2 (minforsyning-2.kmd.dk, plant 156 / utility 0156001; OIDC discovery bekræftet live fra fh.dk/selvbetjening/mit-fh). Bekræftet live via issue #165 af @Mikkel-Mellerup på v1.9.2 med lokalt MitID (Pure-HA SRP + OIDC PKCE) og MWh/m³-måling (direct_temp_unit: false). Officielle 2026- og 2027-takster for Forsyning Helsingør Varme A/S indbygget (0,56739 / 0,57874 kr./kWh, 4,39 / 4,48 kr./m³, fast BBR-arealbidrag 27,88 / 28,43 kr./m²/år og målerabonnement 1.203,75 / 1.227,50 kr./år inkl. moms; -250,00 kr./år ved egen veksler).",
+      "tariffs": [
+        {
+          "year": 2026,
+          "effective_from": "2026-01-01",
+          "price_dkk_per_kwh": 0.56739,
+          "price_dkk_per_m3": 4.39,
+          "fixed_fee_dkk_per_m2_year": 27.88,
+          "fixed_fee_dkk_per_year": 1203.75,
+          "source": "https://www.fh.dk/files/media/document/2026%20-%20Varme.pdf",
+          "source_note": "Takster 2026 (Forsyning Helsingør Varme A/S): Variabelt varmebidrag 453,91 kr./MWh ekskl. moms / 567,39 kr./MWh inkl. moms (0,56739 kr./kWh). Variabelt transportbidrag: 3,51 ekskl. / 4,39 kr./m³ inkl. moms (fremløbskorrigeret afkølingsafregning). Fast arealbidrag (BBR): 22,30 ekskl. / 27,88 kr./m²/år inkl. moms. Målerabonnement (lille måler inkl. vekslerleje): 963,00 ekskl. / 1.203,75 kr./år inkl. moms (-250,00 kr./år ved egen veksler)."
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.57874,
+          "price_dkk_per_m3": 4.48,
+          "fixed_fee_dkk_per_m2_year": 28.43,
+          "fixed_fee_dkk_per_year": 1227.5,
+          "source": "https://www.fh.dk/files/media/document/Varme%20-%20takstblad%202027.pdf",
+          "source_note": "Takster 2027 (Forsyning Helsingør Varme A/S): Variabelt varmebidrag 462,99 kr./MWh ekskl. moms / 578,74 kr./MWh inkl. moms (0,57874 kr./kWh). Variabelt transportbidrag: 3,58 ekskl. / 4,48 kr./m³ inkl. moms (fremløbskorrigeret afkølingsafregning). Fast arealbidrag (BBR): 22,75 ekskl. / 28,43 kr./m²/år inkl. moms. Målerabonnement (lille måler inkl. vekslerleje): 982,00 ekskl. / 1.227,50 kr./år inkl. moms (-250,00 kr./år ved egen veksler)."
+        }
+      ]
+    },
+    {
       "id": "soroe-fjernvarme",
       "name": "Sorø Fjernvarme",
       "city": "Sorø",
@@ -4413,6 +4459,16 @@
           "source": "https://www.fh.dk/files/media/document/2026%20-%20Varme.pdf",
           "source_note": "Takster 2026 (Forsyning Helsingør Varme A/S): Variabelt varmebidrag 453,91 kr./MWh ekskl. moms / 567,39 kr./MWh inkl. moms (0,56739 kr./kWh). Variabelt transportbidrag: 3,51 ekskl. / 4,39 kr./m³ inkl. moms (fremløbskorrigeret afkølingsafregning). Fast arealbidrag (BBR): 22,30 ekskl. / 27,88 kr./m²/år inkl. moms. Målerabonnement (lille måler inkl. vekslerleje): 963,00 ekskl. / 1.203,75 kr./år inkl. moms (-250,00 kr./år ved egen veksler).",
           "fixed_fee_dkk_per_year": 1203.75
+        },
+        {
+          "year": 2027,
+          "effective_from": "2027-01-01",
+          "price_dkk_per_kwh": 0.57874,
+          "price_dkk_per_m3": 4.48,
+          "fixed_fee_dkk_per_m2_year": 28.43,
+          "fixed_fee_dkk_per_year": 1227.5,
+          "source": "https://www.fh.dk/files/media/document/Varme%20-%20takstblad%202027.pdf",
+          "source_note": "Takster 2027 (Forsyning Helsingør Varme A/S): Variabelt varmebidrag 462,99 kr./MWh ekskl. moms / 578,74 kr./MWh inkl. moms (0,57874 kr./kWh). Variabelt transportbidrag: 3,58 ekskl. / 4,48 kr./m³ inkl. moms (fremløbskorrigeret afkølingsafregning). Fast arealbidrag (BBR): 22,75 ekskl. / 28,43 kr./m²/år inkl. moms. Målerabonnement (lille måler inkl. vekslerleje): 982,00 ekskl. / 1.227,50 kr./år inkl. moms (-250,00 kr./år ved egen veksler)."
         }
       ]
     },
@@ -4637,5 +4693,5 @@
       ]
     }
   ],
-  "last_updated": "2026-12-19"
+  "last_updated": "2026-12-27"
 }

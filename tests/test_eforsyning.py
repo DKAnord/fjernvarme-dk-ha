@@ -982,6 +982,11 @@ def test_utilities_json_backend_field_and_hjorring() -> None:
     assert ringsted["status"] == "confirmed"
     assert ringsted["tier"] == "confirmed"
     assert ringsted["kmd_utility_code"] == "0612000"
+    fh_kmd = by_id["forsyning-helsingor-kmd"]
+    assert fh_kmd["backend"] == "kmd"
+    assert fh_kmd["status"] == "confirmed"
+    assert fh_kmd["tier"] == "confirmed"
+    assert fh_kmd["kmd_utility_code"] == "0156001"
     for uid in eforsyning:
         u = by_id[uid]
         assert is_uuid(u["eforsyning_supplier_id"]), uid

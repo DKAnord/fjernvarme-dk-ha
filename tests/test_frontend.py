@@ -154,6 +154,7 @@ def test_card_cost_estimate_and_utilities_fallback() -> None:
     assert 'id: "struer-energi", name: "Struer Energi", city: "Struer", url: "https://struerenergi.dk/selvbetjening/", status: "confirmed"' in js
     assert 'id: "glostrup-forsyning", name: "Glostrup Forsyning", city: "Glostrup", url: "https://glostrupforsyning.dk/selvbetjening/min-forsyning", status: "confirmed"' in js
     assert 'id: "ringsted-forsyning", name: "Ringsted Forsyning", city: "Ringsted", url: "https://ringstedforsyning.dk/min-forsyning", status: "confirmed"' in js
+    assert 'id: "forsyning-helsingor-kmd", name: "Forsyning Helsingør (Mit FH)", city: "Helsingør", url: "https://www.fh.dk/selvbetjening/mit-fh", status: "confirmed"' in js
     assert 'id: "ans-kraftvarmevaerk", name: "Ans Kraftvarmeværk", city: "Ans By", url: "https://eforsyning.dk/ans/", status: "confirmed", backend: "eforsyning"' in js
     assert 'id: "ghh-fjernvarme", name: "Genner, Hellevad og Hovslund Forenede Kraftvarmeværker a.m.b.a.", city: "Hellevad / Rødekro", url: "https://eforsyning.dk/ghh/", status: "confirmed", backend: "eforsyning"' in js
     assert 'id: "stoholm-fjernvarme", name: "Stoholm Fjernvarme A.m.b.A.", city: "Stoholm", url: "https://eforsyning.dk/stoholmfjernvarme/", status: "confirmed", backend: "eforsyning"' in js

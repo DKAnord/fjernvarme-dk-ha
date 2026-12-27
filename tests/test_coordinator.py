@@ -3195,7 +3195,7 @@ async def test_base_meta_and_sync_preserve_none_and_dynamic_thresholds(tmp_path:
     coord._last_user_config_fp = None
     coord._consecutive_auth_failures = 0
     coord._auto_retry_unsub = None
-    coord._integration_version = "1.9.2"
+    coord._integration_version = "1.9.3"
     coord.registered_entity_capabilities = None
     coord.started_auto_sync_signature = None
     coord.async_set_updated_data = MagicMock(side_effect=lambda d: setattr(coord, "data", d))

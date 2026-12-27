@@ -2,7 +2,7 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.9.3] - 2026-12-27
 
 ### Tilføjet — Strukturerede ΔT-afkølingstariffer & Energisignatur-lækagedetektion
 - **Struktureret `motivation_mode: "cooling"` for 16 fjernvarmeværker i `utilities.json`:** Udfyldt verificerede ΔT-afkølingsgrænser og -satser (`cooling_min_temp`, `cooling_bonus_temp`, `motivation_pct_per_k` / `motivation_dkk_per_kwh_per_k`, `motivation_max_pct`, `motivation_bonus`) for de 16 værker, hvis officielle `source_note` dokumenterer ΔT-afkølingstariffer (`galten-varmevaerk`, `glostrup-forsyning`, `hjorring-varmeforsyning`, `marstal-fjernvarme`, `hammel-fjernvarme`, `holme-lundshoj-fjernvarme`, `losning-fjernvarme`, `hadsten-varmevaerk` 2026, `helsinge-fjernvarme`, `svogerslev-fjernvarme`, `logten-skodstrup-fjernvarmevaerk`, `skaarup-fjernvarme`, `solrod-fjernvarme`, `ansager-varmevaerk`, `verdo-randers` og `verdo-herning`), hvilket aktiverer `KMDMotivationBonusSensor`, `KMDMotivationStatusSensor` og ΔT-margintiles i kortene (mens værker uden ΔT-tarif som `vestforbraending` og `koge-fjernvarme` bevares uden motivationstarif).
@@ -12,6 +12,11 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 - **Fjernet hårdkodede `30.0`/`40.0` °C-fallbacks i `_base_meta()` (#158):** `KMDEasyEnergyCoordinator._base_meta()` returnerer nu `None` i stedet for `30.0`/`40.0`, når brugeren ikke har sat eksplicitte tærskler, og ny hjælper `_meta_preserving_thresholds()` bevarer tarif-opløste `None`- og dynamiske motivationstærskler på tværs af `dashboard_payload()`, `async_initialize_cache()`, `async_sync_with_token()`, `_async_finish_backend_sync()` og `_push_sync_ui()`.
 - **Hærdet WebSocket-fallback & MitID-abonnement i frontend-kortet:** `_callAdminCommand` i `kmd-easy-energy-card.js` falder nu **kun** tilbage til `hass.callService` ved `err.code === "unknown_command"` (så fejlede WebSocket-kald aldrig lækker `access_token` eller `mitid_username` til Home Assistants service-bus / Recorder), og `_subscribeMitid` springer tomme/manglende `entry_id` over.
 - **Eksplicit `Europe/Copenhagen`-datokonvertering i `api/webtools_client.py`:** Alle 5 `.date()`-opslag på parsede datotidsstempler konverterer nu eksplicit med `.astimezone(CPH_TZ).date()`, så døgn- og periodegrænser er entydige under `TZ=UTC`.
+- **Hærdet HTTP-omdirigering & cross-origin header-rensning (#164):** Udskilt `api/redirect_security.py` og hærdet `http_resilience.py` samt `UrllibSession` i `kmd_mitid_auth.py`, `verdo_client.py` og `forsyningonline_client.py`, så følsomme `Authorization`/cookie/API-headere fjernes ved cross-origin redirect, query-parametre/`Content-Type`/`Content-Length` droppes ved POST→GET-nedgradering, og manglende `Location` eller redirect-løkker afvises med `aiohttp.ClientError`.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.9.3`.
+
+### Tilføjet & Bekræftet live
+- **Forsyning Helsingør (Mit FH) tilføjet og bekræftet live + officielle 2026/2027-takster ([issue #165](https://github.com/DKAnord/fjernvarme-dk-ha/issues/165), tak til `@Mikkel-Mellerup`):** Tilføjet som dedikeret ✅ **Bekræftet** KMD Min Forsyning 2-værk (`forsyning-helsingor-kmd`, `plant=156&utility=1` / `kmd_utility_code: "0156001"`, `https://www.fh.dk/selvbetjening/mit-fh`, automatisk opgradering fra `custom`, verificeret live på `v1.9.2` med lokalt MitID og `MWh`/`m³`) med officielle 2026- og 2027-takster inkl. moms (`0,56739 kr./kWh` + `4,39 kr./m³` i 2026; `0,57874 kr./kWh` + `4,48 kr./m³`, fast BBR-bidrag `28,43 kr./m²/år` og målerabonnement `1.227,50 kr./år` i 2027; 2027-takstbladet er ligeledes tilføjet til `forsyning-helsingor` på Watts On — nu **85** live-bekræftede værker og **104/104** forudfyldte værker med officielle 2026/2027-takster).
 
 ## [1.9.2] - 2026-12-24
 

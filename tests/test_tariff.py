@@ -869,10 +869,10 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
     from kmd_easy_energy.tariff import load_utilities
 
     utilities = load_utilities()
-    assert len(utilities) == 103
+    assert len(utilities) == 104
     with_tariffs = [u for u in utilities if u.get("tariffs")]
-    assert len(with_tariffs) == len(utilities) == 103
-    assert len({u["id"] for u in utilities}) == 103
+    assert len(with_tariffs) == len(utilities) == 104
+    assert len({u["id"] for u in utilities}) == 104
 
     backends = {}
     for u in utilities:
@@ -882,7 +882,7 @@ def test_bundled_utilities_json_all_69_have_tariffs_and_spot_checks() -> None:
             assert t["price_dkk_per_kwh"] > 0, u["id"]
             assert str(t.get("source", "")).startswith("https://"), u["id"]
     assert backends == {
-        "kmd": 19,
+        "kmd": 20,
         "eforsyning": 76,
         "wattson": 4,
         "webtools": 1,
@@ -4177,3 +4177,61 @@ def test_structured_cooling_tariffs_across_utilities_and_unmotivated_guards() ->
         unmot = resolve_tariff(_entry(data={"utility_id": uid}), today=on_date, utilities=utilities)
         assert unmot.motivation_mode is None, (uid, on_date)
         assert unmot.bonus_temp is None and unmot.penalty_temp is None, (uid, on_date)
+
+
+def test_forsyning_helsingor_kmd_confirmed_2026_2027_and_custom_matching() -> None:
+    from kmd_easy_energy.tariff import load_utilities, match_utility_for_entry
+
+    utilities = load_utilities()
+    by_id = {u["id"]: u for u in utilities}
+
+    fh = by_id["forsyning-helsingor-kmd"]
+    assert fh["status"] == "confirmed"
+    assert fh["tier"] == "confirmed"
+    assert fh["backend"] == "kmd"
+    assert fh["kmd_utility_code"] == "0156001"
+    assert fh["kmd_login_type"] == "mf"
+
+    for portal in (
+        "https://minforsyning-2.kmd.dk/login?plant=156&utility=1",
+        "https://minforsyning-2.kmd.dk/Login?plant=156&utility=1&plus=True",
+        "https://www.fh.dk/selvbetjening/mit-fh",
+    ):
+        matched = match_utility_for_entry(
+            {"utility_id": "custom", "portal_url": portal},
+            utilities,
+        )
+        assert matched is not None and matched["id"] == "forsyning-helsingor-kmd", portal
+
+    fh_26 = resolve_tariff(
+        _entry(data={"utility_id": "forsyning-helsingor-kmd"}),
+        today=date(2026, 12, 27),
+        utilities=utilities,
+    )
+    assert fh_26.utility_id == "forsyning-helsingor-kmd"
+    assert fh_26.price_dkk_per_kwh == 0.56739
+    assert fh_26.price_dkk_per_m3 == 4.39
+    assert fh_26.fixed_fee_dkk_per_m2_year == 27.88
+    assert fh_26.suggested_fixed_fee_dkk_per_year == 1203.75
+
+    fh_27 = resolve_tariff(
+        _entry(data={"utility_id": "forsyning-helsingor-kmd"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert fh_27.utility_id == "forsyning-helsingor-kmd"
+    assert fh_27.price_dkk_per_kwh == 0.57874
+    assert fh_27.price_dkk_per_m3 == 4.48
+    assert fh_27.fixed_fee_dkk_per_m2_year == 28.43
+    assert fh_27.suggested_fixed_fee_dkk_per_year == 1227.5
+
+    fh_wattson_27 = resolve_tariff(
+        _entry(data={"utility_id": "forsyning-helsingor"}),
+        today=date(2027, 1, 15),
+        utilities=utilities,
+    )
+    assert fh_wattson_27.utility_id == "forsyning-helsingor"
+    assert fh_wattson_27.price_dkk_per_kwh == 0.57874
+    assert fh_wattson_27.price_dkk_per_m3 == 4.48
+    assert fh_wattson_27.fixed_fee_dkk_per_m2_year == 28.43
+    assert fh_wattson_27.suggested_fixed_fee_dkk_per_year == 1227.5

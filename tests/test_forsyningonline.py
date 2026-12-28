@@ -23,7 +23,12 @@ from kmd_easy_energy.api.forsyningonline_client import (
     ForsyningOnlineLoginError,
     ForsyningOnlineMitIDAuthenticator,
     _decode_resp_json,
+    _detect_metric,
+    _detect_unit_from_text,
+    _format_x_mask,
+    _parse_temporal_label,
     _resp_json,
+    _strip_html,
     extract_forsyningonline_prefix,
     normalize_forsyningonline_url,
 )
@@ -1147,3 +1152,357 @@ def test_2xx_reject_shapes_recorded_and_survive_diagnostics_redaction() -> None:
         blob = json.dumps(redacted, ensure_ascii=False)
         for secret in (DEMO_USER, DEMO_LOC_GUID, DEMO_REL_ID, DEMO_JWT):
             assert secret not in blob, f"{label}: leaked {secret!r}"
+
+
+def _nested_cell(text: str) -> dict:
+    return {"value": "", "content": [{"elementType": 5, "value": text}]}
+
+
+def test_guldborgsund_v193_topology_nested_cells_history_and_skip_widgets() -> None:
+    today = date(2026, 12, 28)
+
+    def _heat_form(sel_period: str, sel_date: str) -> dict:
+        return {
+            "elementType": 4,
+            "pageRequests": [{"pageId": "p-varme-query"}],
+            "content": [
+                {
+                    "elementType": 3,
+                    "name": "meter",
+                    "label": "Måler",
+                    "value": "heat-1",
+                    "options": [{"text": "Varmemåler", "value": "heat-1"}],
+                },
+                {
+                    "elementType": 3,
+                    "name": "date",
+                    "label": "Dato",
+                    "type": "date",
+                    "value": sel_date,
+                },
+                {
+                    "elementType": 3,
+                    "name": "period",
+                    "label": "Periode",
+                    "value": sel_period,
+                    "options": [
+                        {"text": "År", "value": "year"},
+                        {"text": "Måned", "value": "month"},
+                        {"text": "Dag", "value": "day"},
+                        {"text": "Time", "value": "hour"},
+                    ],
+                },
+            ],
+        }
+
+    def _varme_response(period: str, sel_date: str) -> dict:
+        dd, mm, yyyy = (int(p) for p in sel_date.split("-"))
+        if period == "year":
+            hdrs = [{"value": "År"}, {"value": "kWh"}, {"value": "m<sup>3</sup>"}]
+            rows = [
+                {"data": [_nested_cell(str(y)), _nested_cell(f"{10000 + y % 10 * 100},0"), _nested_cell("210,5")]}
+                for y in range(2022, 2027)
+            ]
+            pts = [{"name": str(y), "value": 99999} for y in range(2022, 2027)]
+        elif period == "month":
+            hdrs = [{"value": "Måned"}, {"value": "kWh"}, {"value": "m<sup>3</sup>"}]
+            base_kwh = 800 if yyyy == 2026 else 700
+            rows = [
+                {"data": [_nested_cell(m), _nested_cell(f"{base_kwh + i},0"), _nested_cell("18,2")]}
+                for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"])
+            ]
+            pts = [{"name": m, "value": 100} for m in ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"]]
+        elif period == "day":
+            hdrs = [{"value": "Dato"}, {"value": "kWh"}, {"value": "m<sup>3</sup>"}]
+            if mm == 12:
+                rows = [
+                    {
+                        "data": [
+                            _nested_cell(str(d)),
+                            _nested_cell("0,0" if d >= 28 else f"{30 + d},5"),
+                            _nested_cell("0,0" if d >= 28 else "1,25"),
+                        ]
+                    }
+                    for d in range(1, 32)
+                ]
+            else:
+                rows = [
+                    {"data": [_nested_cell(str(d)), _nested_cell(f"{25 + d},0"), _nested_cell("0,95")]}
+                    for d in range(1, 31)
+                ]
+            pts = [{"name": str(d), "value": 10} for d in range(1, len(rows) + 1)]
+        else:
+            hdrs = [{"value": "Time"}, {"value": "kWh"}, {"value": "m<sup>3</sup>"}]
+            rows = [
+                {"data": [_nested_cell(f"{h:02d}:00"), _nested_cell(f"{1.0 + dd * 0.01:.2f}".replace(".", ",")), _nested_cell("0,05")]}
+                for h in range(24)
+            ]
+            pts = [{"name": f"{h:02d}:00", "value": 0.1} for h in range(24)]
+
+        return {
+            "elementType": 9,
+            "title": "Varme",
+            "sections": [
+                _heat_form(period, sel_date),
+                {"elementType": 6, "chartType": 3, "xAxisLabel": "", "yAxisLabel": "", "legendTitle": "", "data": pts},
+                {"elementType": 7, "headers": hdrs, "rows": rows},
+            ],
+        }
+
+    pages = {
+        PAGE_ID_SETTINGS: {"elementType": 24, "userDescription": "Test Bruger", "userDescription2": "Nørregade 99"},
+        PAGE_ID_MENU: {
+            "elementType": 10,
+            "menuSections": [
+                {
+                    "title": "Forbrug",
+                    "links": [
+                        {"title": "Varme", "pageRequests": [{"pageId": "p-varme"}]},
+                        {"title": "Vand", "pageRequests": [{"pageId": "p-vand-menu"}]},
+                        {"title": "Sammenlign varmeforbrug", "pageRequests": [{"pageId": "p-compare"}]},
+                    ],
+                }
+            ],
+        },
+        PAGE_ID_DEFAULT: {
+            "elementType": 9,
+            "title": "Forside",
+            "sections": [
+                {"elementType": 14, "value1": "Vandforbrug", "value2": "Se dit forbrug", "pageRequests": [{"pageId": "p-vand-widget"}]},
+                {"elementType": 14, "value1": "Mine oplysninger", "value2": "Se og redigér dine kontaktoplysninger", "pageRequests": [{"pageId": "p-profile"}]},
+            ],
+        },
+        "p-compare": {
+            "elementType": 9,
+            "title": "Sammenlign varmeforbrug",
+            "sections": [
+                {
+                    "elementType": 4,
+                    "pageRequests": [{"pageId": "p-compare-sub"}],
+                    "content": [
+                        {"elementType": 3, "name": "size", "label": "Boligstørrelse m<sup>2</sup>", "value": "120"},
+                        {"elementType": 3, "name": "unit", "label": "Måleenhed", "value": "KWH", "options": [{"text": "KWH", "value": "KWH"}, {"text": "M3", "value": "M3"}]},
+                    ],
+                }
+            ],
+        },
+        "p-varme": _varme_response("year", "28-12-2026"),
+    }
+    requested: list[str] = []
+
+    def _handler(m, u, kw):
+        if u.endswith("/relay/page"):
+            req = kw["json"]
+            pid = req["pageId"]
+            requested.append(pid)
+            assert pid not in ("p-vand-menu", "p-vand-widget", "p-profile", "p-compare-sub"), f"must skip {pid}"
+            if pid == "p-varme-query":
+                form = req["option"]["form"]
+                return _FakeResp(json_data=_varme_response(form["period"], form["date"]))
+            return _FakeResp(json_data=pages.get(pid, {"elementType": 9, "sections": []}))
+        return _FakeResp(json_data=[])
+
+    client = ForsyningOnlineClient(
+        FORSYNINGONLINE_DEFAULT_URL,
+        session=_MockSession(_handler),
+        user_token=DEMO_JWT,
+    )
+    res = client.fetch(today, cached_hourly_days={"2026-12-26"})
+    assert res["probe_only"] is False
+    assert len(res["annual_energy"]) == 5
+    # Labelled table value wins over chart's dummy 99999.
+    assert res["annual_energy"]["2026"] == 10600.0
+    assert res["monthly_energy"]["2026"][1] == 800.0
+    assert res["monthly_energy"]["2025"][1] == 700.0
+
+    by_day = {r["date"]: r for r in res["daily_rows"]}
+    # Dec 1..27 present with kWh + m3; zero today (Dec 28) and future Dec 29..31 stripped!
+    assert "2026-12-27" in by_day and by_day["2026-12-27"]["kwh"] == 57.5 and by_day["2026-12-27"]["m3"] == 1.25
+    assert "2026-11-30" in by_day and by_day["2026-11-30"]["kwh"] == 55.0 and by_day["2026-11-30"]["m3"] == 0.95
+    assert "2026-12-28" not in by_day
+    assert "2026-12-29" not in by_day
+    assert "2026-12-31" not in by_day
+
+    # Cached 2026-12-26 skipped, while 2026-12-27 and 2026-12-25 fetched (plus default 2026-12-28 hourly).
+    hr_days = {h["start"][:10] for h in res["hourly_intervals"]}
+    assert "2026-12-27" in hr_days
+    assert "2026-12-25" in hr_days
+    assert "2026-12-26" not in hr_days
+    assert "p-vand-widget" not in requested
+    assert "p-profile" not in requested
+
+
+def test_chart_inference_fallback_table_priority_and_water_guard() -> None:
+    today = date(2026, 12, 28)
+    pages = {
+        PAGE_ID_MENU: {
+            "elementType": 10,
+            "menuSections": [
+                {"title": "Forbrug", "links": [{"title": "Varme", "pageRequests": [{"pageId": "p-heat"}]}]}
+            ],
+        },
+        "p-heat": {
+            "elementType": 9,
+            "title": "Varme",
+            "sections": [
+                {
+                    "elementType": 6,
+                    "chartType": 3,
+                    "xAxisLabel": "",
+                    "yAxisLabel": "",
+                    "legendTitle": "",
+                    "data": [
+                        {"name": "2025", "value": 1111},
+                        {"name": "2026", "value": 2222},
+                    ],
+                },
+                {
+                    "elementType": 7,
+                    "headers": [{"value": "År"}, {"value": "kWh"}, {"value": "m 3"}],
+                    "rows": [
+                        {"data": [{"value": "2026"}, {"value": "9500"}]},
+                    ],
+                },
+            ],
+        },
+        PAGE_ID_DEFAULT: {
+            "elementType": 9,
+            "title": "Forside",
+            "sections": [],
+        },
+    }
+
+    client = ForsyningOnlineClient(
+        FORSYNINGONLINE_DEFAULT_URL,
+        session=_MockSession(lambda m, u, kw: _FakeResp(json_data=pages.get(kw["json"]["pageId"], {"elementType": 9})) if u.endswith("/relay/page") else _FakeResp(json_data=[])),
+        user_token=DEMO_JWT,
+    )
+    res = client.fetch(today)
+    # 2025 came from inferred chart; 2026 came from explicit table (wins over chart 2222).
+    assert res["annual_energy"]["2025"] == 1111.0
+    assert res["annual_energy"]["2026"] == 9500.0
+    pg = next(p for p in res["probe_log"]["pages_seen"] if p["page_label"] == "Varme")
+    assert pg["charts"][0]["metric"] == "energy"
+    assert pg["charts"][0]["metric_source"] == "inferred_page"
+    assert pg["charts"][0]["pts_parsed"] == 2
+    assert pg["tables"][0]["rows_parsed"] == 1
+
+    # Water page with unlabelled chartType=3 and 'Forbrug m<sup>3</sup>' must yield 0 points.
+    water_pages = {
+        PAGE_ID_MENU: {
+            "elementType": 10,
+            "menuSections": [
+                {"title": "Forbrug", "links": [{"title": "Vandforbrug", "pageRequests": [{"pageId": "p-water"}]}]}
+            ],
+        },
+        PAGE_ID_DEFAULT: {
+            "elementType": 9,
+            "title": "Forside",
+            "sections": [
+                {"elementType": 14, "value1": "Vandforbrug", "value2": "Se forbrug", "pageRequests": [{"pageId": "p-water"}]},
+            ],
+        },
+        "p-water": {
+            "elementType": 9,
+            "title": "Vandforbrug",
+            "sections": [
+                {"elementType": 6, "chartType": 3, "xAxisLabel": "", "yAxisLabel": "", "legendTitle": "", "data": [{"name": "2026", "value": 99}]},
+                {"elementType": 7, "headers": [{"value": "År"}, {"value": "Forbrug m<sup>3</sup>"}], "rows": [{"data": [{"value": "2026"}, {"value": "99"}]}]},
+            ],
+        },
+    }
+    w_client = ForsyningOnlineClient(
+        FORSYNINGONLINE_DEFAULT_URL,
+        session=_MockSession(lambda m, u, kw: _FakeResp(json_data=water_pages.get(kw["json"]["pageId"], {"elementType": 9})) if u.endswith("/relay/page") else _FakeResp(json_data=[])),
+        user_token=DEMO_JWT,
+    )
+    w_res = w_client.fetch(today)
+    assert w_res["probe_only"] is True
+    assert w_res["annual_energy"] == {}
+    assert w_res["daily_rows"] == []
+
+
+def test_temporal_and_unit_edge_cases() -> None:
+    d_hint = date(2026, 12, 27)
+    assert _strip_html("m<sup>3</sup>") == "m³"
+    assert _strip_html("Boligstørrelse m<sup>2</sup>") == "Boligstørrelse m²"
+    assert _detect_unit_from_text("m 3") == "m3"
+    assert _detect_unit_from_text("m<sup>3</sup>") is None  # raw HTML stripped first:
+    assert _detect_unit_from_text(_strip_html("m<sup>3</sup>")) == "m3"
+    assert _detect_unit_from_text("Returtemperatur (°C)") == "°C"
+    assert _detect_metric("Varme", "Returtemperatur (°C)", has_energy_on_page=True) == ("return_temp", "°C")
+
+    assert _parse_temporal_label("00:00 - 01:00", year_hint=2026, month_hint=12, day_hint=d_hint) == ("hourly", "2026-12-27T00:00:00+01:00")
+    assert _parse_temporal_label("Kl. 14:00", year_hint=2026, month_hint=12, day_hint=d_hint) == ("hourly", "2026-12-27T14:00:00+01:00")
+    assert _parse_temporal_label("1. dec", year_hint=2026, month_hint=None, day_hint=None) == ("daily", "2026-12-01")
+    assert _parse_temporal_label("01. dec. 2026", year_hint=2025, month_hint=None, day_hint=None) == ("daily", "2026-12-01")
+    assert _parse_temporal_label("man 14-12-2026", year_hint=2026, month_hint=None, day_hint=None) == ("daily", "2026-12-14")
+    assert _parse_temporal_label("01-12", year_hint=2026, month_hint=None, day_hint=None) == ("daily", "2026-12-01")
+    assert _parse_temporal_label("12-2026", year_hint=2025, month_hint=None, day_hint=None) == ("monthly", "2026-12")
+    assert _parse_temporal_label("01-01-2026 - 31-12-2026", year_hint=2026, month_hint=None, day_hint=None) == ("annual", "2026")
+    assert _parse_temporal_label("01-12-2026 - 31-12-2026", year_hint=2026, month_hint=None, day_hint=None) == ("monthly", "2026-12")
+    assert _parse_temporal_label("År 2025", year_hint=2026, month_hint=None, day_hint=None) == ("annual", "2025")
+    assert _parse_temporal_label("2026 - Jan", year_hint=2025, month_hint=None, day_hint=None) == ("monthly", "2026-01")
+    assert _parse_temporal_label("31-02-2026", year_hint=2026, month_hint=None, day_hint=None) is None
+
+
+def test_pii_free_structural_telemetry_and_masking() -> None:
+    assert _format_x_mask("Nørregade 99") == "A NN"
+    assert _format_x_mask("14") == "DD"
+    assert _format_x_mask("5") == "D"
+    assert _format_x_mask("00:00 - 01:00") == "HH:mm-HH:mm"
+    assert _format_x_mask("1. dec") == "D. MMM"
+    assert _format_x_mask("01-01-2026 - 31-12-2026") == "DD-MM-YYYY-DD-MM-YYYY"
+
+    pages = {
+        PAGE_ID_MENU: {
+            "elementType": 10,
+            "menuSections": [{"title": "Varme", "links": [{"title": "Varme", "pageRequests": [{"pageId": "p-unk"}]}]}],
+        },
+        "p-unk": {
+            "elementType": 9,
+            "title": "Varme",
+            "sections": [
+                {
+                    "elementType": 4,
+                    "pageRequests": [{"pageId": "p-unk-q"}],
+                    "content": [{"elementType": 3, "name": "date", "label": "Dato", "type": "date", "value": "28-12-2026"}],
+                },
+                {
+                    "elementType": 6,
+                    "chartType": 3,
+                    "data": [{"name": "Nørregade 99", "value": 12}],
+                },
+                {
+                    "elementType": 7,
+                    "headers": [{"value": "År"}, {"value": "kWh"}],
+                    "rows": [{"data": [{"custom": "Nørregade 99"}, {"value": "123,4"}]}],
+                },
+            ],
+        },
+        PAGE_ID_DEFAULT: {"elementType": 9, "sections": []},
+    }
+    client = ForsyningOnlineClient(
+        FORSYNINGONLINE_DEFAULT_URL,
+        session=_MockSession(lambda m, u, kw: _FakeResp(json_data=pages.get(kw["json"]["pageId"], {"elementType": 9})) if u.endswith("/relay/page") else _FakeResp(json_data=[])),
+        user_token=DEMO_JWT,
+    )
+    res = client.fetch(date(2026, 12, 28))
+    assert res["probe_only"] is True
+    plog = res["probe_log"]
+    pg = next(p for p in plog["pages_seen"] if p["page_label"] == "Varme")
+    assert pg["form_date_mask"] == "DD-MM-YYYY"
+    assert pg["charts"][0]["x_format"] == "A NN"
+    assert pg["charts"][0]["pts_parsed"] == 0
+    tb = pg["tables"][0]
+    assert tb["rows_parsed"] == 0
+    assert tb["row_shape"] == "data[2]:{custom}"
+    assert tb["skip_reason"] == "no_date_match"
+    assert "shape=data[2]:{custom}" in plog["summary_text"]
+    assert "skip=no_date_match" in plog["summary_text"]
+
+    redacted = _redact_data({"probe_log": plog})
+    blob = json.dumps(redacted, ensure_ascii=False)
+    assert "Nørregade" not in blob
+    assert redacted["probe_log"]["pages_seen"][0]["tables"][0]["skip_reason"] == "no_date_match"
+    assert redacted["probe_log"]["pages_seen"][0]["tables"][0]["row_shape"] == "data[2]:{custom}"

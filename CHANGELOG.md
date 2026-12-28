@@ -2,6 +2,15 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.9.4] - 2026-12-28
+
+### Rettet — Forsyning Online / Guldborgsund Forsyning parser & historik (#155)
+- **Indlejrede `TableComponent`-celler (`cell.content[]`):** `api/forsyningonline_client.py` udtrækker nu både direkte `cell.value` og indlejrede `content`-elementer (fx `TextComponent` `{elementType: 5, value: ...}`), samt alternative celle-/rækkeformater (`data`, `cells`, `columns`, `values`, `content`, header-nøglede dicts), så `År`/`Måned`/`Dag`/`Time`-tabellerne på `Varme`-siden matches.
+- **HTML-superscript & enheds-/datoformat-rettelser:** `_strip_html()` konverterer nu `<sup>3</sup>`/`<sup>2</sup>` til `³`/`²` før tag-fjernelse, `_UNIT_IN_TEXT_RE` matcher `m 3`, `m³` og `(°C)`, og `_parse_temporal_label()` understøtter nu ugedagspræfiks, datointervaller (`01-01-2026 - 31-12-2026`), `00:00 - 01:00`, `Kl. 14:00`, `1. dec`, `01. dec. 2026`, `01-12`, `12-2026`, `2026 - Jan` og `År 2025` (og afviser fremtidige dage samt tomme `0`-rækker for dags dato).
+- **Sidekontekst, `Dato`-styret historik & `chartType=3`-fallback:** Pre-scanning (`_scan_page_context()`) inkluderer nu tabelheaders og formularens valgte `Dato`/`Periode`, prioriterer eksplicitte tabelværdier over umærkede `chartType=3`-grafer (`inferred_page`, strengt afskærmet mod vand-sider), og henter automatisk historiske perioder inden for request-kvoten (forrige år for `Måned`, forrige måned for `Dag` og seneste 3–5 ucachede døgn for `Time`).
+- **Strengere widget-filtrering & PII-fri strukturtelemetri:** Springer nu `Vandforbrug` og `Mine oplysninger`-widgets (samt kalkulator-formularer uden graf/tabel) over direkte, maskerer ukendte aksetekster PII-sikkert (`A`/`N`), og tilføjer `rows_parsed`, `row_shape`, `date_format`, `val_format`, `skip_reason`, `form_date_mask` og `pts_parsed` i `probe_log` for evt. fortsat test.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.9.4`.
+
 ## [1.9.3] - 2026-12-27
 
 ### Tilføjet — Strukturerede ΔT-afkølingstariffer & Energisignatur-lækagedetektion

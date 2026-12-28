@@ -14,8 +14,9 @@ from __future__ import annotations
 import base64
 import binascii
 import csv
+import calendar
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import gzip
 import html as html_mod
 import io
@@ -61,7 +62,7 @@ PAGE_ID_MENU = "11111111-4ad4-431b-b678-d25c7124fe37"
 PAGE_ID_SETTINGS = "22222222-4ad4-431b-b678-d25c7124fe37"
 
 MAX_RELAY_REQUESTS = 30
-MAX_PAGES_SEEN = 12
+MAX_PAGES_SEEN = 16
 MAX_MENU_LABELS = 25
 MAX_SKIPPED_LABELS = 15
 MAX_SUMMARY_CHARS = 2400
@@ -108,16 +109,19 @@ _FO_ALLOWED_HOSTS: tuple[str, ...] = (
 
 # Strict heat vs. water/non-heat keyword filters.
 _WATER_OR_NON_HEAT_RE = re.compile(
-    r"(?<!\w)(?:vand|drikkevand|brugsvand|koldt\s*vand|spildevand|regnvand|kloak|"
+    r"(?<!\w)(?:vand(?:forbrug|måler|aflæsning|værk|forsyning|afledning|regning)?|"
+    r"drikkevand|brugsvand|koldt\s*vand|spildevand|regnvand|kloak|"
     r"affald|renovation|dagrenovation|genbrug|naturgas|bygas|elektricitet|"
     r"el-forbrug|elforbrug|faktura|fakturaer|regning|regninger|betaling|betalings|"
-    r"indbetaling|besked|beskeder|postkasse|profil|kontakt|log\s*ud|logout|"
-    r"indstilling|indstillinger|flyt|flytning|ejerskifte|samtykke|gdpr|privatliv|"
-    r"meddelelse|abonnement|opkrævning)(?!\w)|\bel\s+(?:forbrug|måler|aftale)",
+    r"betalingsservice|indbetaling|besked|beskeder|postkasse|profil|kontakt|"
+    r"kontaktoplysning\w*|mine\s+oplysninger|oplysninger|stamdata|kundedata|tilmeld\w*|"
+    r"log\s*ud|logout|indstilling|indstillinger|flyt|flytning|ejerskifte|samtykke|"
+    r"gdpr|privatliv|meddelelse|abonnement|opkrævning)(?!\w)|\bel\s+(?:forbrug|måler|aftale)",
     re.IGNORECASE,
 )
 _WATER_ONLY_SERIES_RE = re.compile(
-    r"(?<!\w)(?:vand|drikkevand|spildevand|koldt\s*vand|kloak|regnvand)(?!\w)",
+    r"(?<!\w)(?:vand(?:forbrug|måler|aflæsning|værk|forsyning)?|"
+    r"drikkevand|spildevand|koldt\s*vand|kloak|regnvand)(?!\w)",
     re.IGNORECASE,
 )
 _HEAT_RE = re.compile(
@@ -127,6 +131,10 @@ _HEAT_RE = re.compile(
 )
 _GENERIC_CONSUMPTION_RE = re.compile(
     r"(?:forbrug|aflæsning|måler|overblik|graf|historik|data|statistik|oversigt)",
+    re.IGNORECASE,
+)
+_PERIOD_ONLY_RE = re.compile(
+    r"(?<!\w)(?:år|års|year|måned|måneder|month|døgn|dag|dage|day|uge|uger|week|time|timer|hour)(?!\w)",
     re.IGNORECASE,
 )
 _PERIOD_BTN_RE = re.compile(
@@ -153,6 +161,8 @@ _MONTH_MAP: dict[str, int] = {
 _MONTH_KEYS_SHORT = (
     "Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"
 )
+_HTML_SUP3_RE = re.compile(r"<\s*sup\s*>\s*3\s*</\s*sup\s*>", re.IGNORECASE)
+_HTML_SUP2_RE = re.compile(r"<\s*sup\s*>\s*2\s*</\s*sup\s*>", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
@@ -167,23 +177,43 @@ _PHONE_RE = re.compile(
 _LONG_DIGITS_RE = re.compile(r"(?<!\d)\d{5,}(?!\d)")
 _URL_RE = re.compile(r"https?://[^\s\"'<>)]+", re.IGNORECASE)
 _YEAR_RE = re.compile(r"\b(20[12]\d)\b")
+_WEEKDAY_PREFIX_RE = re.compile(
+    r"^(?:mandag|tirsdag|onsdag|torsdag|fredag|lørdag|søndag|man|tir|ons|tor|fre|lør|søn)\.?\s+",
+    re.IGNORECASE,
+)
+_RANGE_SEP_RE = re.compile(r"\s+(?:[-–—]|til)\s+", re.IGNORECASE)
 _ISO_DT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::\d{2})?")
 _ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _ISO_YM_RE = re.compile(r"^(\d{4})-(\d{2})$")
-_DK_DT_RE = re.compile(r"^(\d{1,2})[./\-](\d{1,2})[./\-](\d{4})\s+(\d{1,2}):(\d{2})")
+_DK_DT_RE = re.compile(
+    r"^(\d{1,2})[./\-](\d{1,2})[./\-](\d{4})\s+(?:kl\.?\s*)?(\d{1,2}):(\d{2})"
+    r"(?::\d{2})?(?:\s*[-–—]\s*(?:kl\.?\s*)?\d{1,2}:\d{2}(?::\d{2})?)?$",
+    re.IGNORECASE,
+)
 _DK_DATE_RE = re.compile(r"^(\d{1,2})[./\-](\d{1,2})[./\-](\d{2,4})$")
-_DK_SHORT_DAY_RE = re.compile(r"^(\d{1,2})[./](\d{1,2})\.?$")
-_MONTH_YEAR_RE = re.compile(r"^([A-Za-zæøåÆØÅ]{3,12})\.?\s*['’]?(20[12]\d|\d{2})$")
+_DK_MM_YYYY_RE = re.compile(r"^(\d{1,2})[./\-](20[12]\d)$")
+_DK_SHORT_DAY_RE = re.compile(r"^(\d{1,2})[./\-](\d{1,2})\.?$")
+_DK_DAY_MONTH_RE = re.compile(
+    r"^(\d{1,2})\.?\s+([A-Za-zæøåÆØÅ]{3,12})\.?(?:\s+(20[12]\d|\d{2}))?$"
+)
+_YEAR_MONTH_RE = re.compile(r"^(20[12]\d)\s*[-–—/\s]\s*([A-Za-zæøåÆØÅ]{3,12})\.?$")
+_MONTH_YEAR_RE = re.compile(r"^([A-Za-zæøåÆØÅ]{3,12})\.?\s*[-–—/\s']?\s*['’]?(20[12]\d|\d{2})$")
 _MONTH_ONLY_RE = re.compile(r"^([A-Za-zæøåÆØÅ]{3,12})\.?$")
-_HOUR_ONLY_RE = re.compile(r"^(\d{1,2})(?::(\d{2})|\s*(?:[-–]\s*\d{1,2}(?::\d{2})?))?$")
-_YEAR_ONLY_RE = re.compile(r"^(20[12]\d)$")
+_HOUR_ONLY_RE = re.compile(
+    r"^(?:kl\.?\s*)?(\d{1,2})(?::(\d{2})(?::\d{2})?)?(?:\s*[-–—]\s*(?:kl\.?\s*)?\d{1,2}(?::\d{2}(?::\d{2})?)?)?$",
+    re.IGNORECASE,
+)
+_YEAR_ONLY_RE = re.compile(r"^(?:år\s+)?(20[12]\d)\*?$", re.IGNORECASE)
 _DAY_ONLY_RE = re.compile(r"^(?:d\.?\s*)?(\d{1,2})\.?$", re.IGNORECASE)
 _META_REFRESH_RE = re.compile(
     r"""http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["']\d+\s*;\s*URL\s*=\s*['"]?([^'">\s]+)""",
     re.IGNORECASE,
 )
 _OIDC_POST_FIELDS = {"code", "state", "id_token", "session_state", "SAMLResponse"}
-_UNIT_IN_TEXT_RE = re.compile(r"\b(gwh|mwh|kwh|wh|gj|mj|m3|m³|°c|degc)\b", re.IGNORECASE)
+_UNIT_IN_TEXT_RE = re.compile(
+    r"(?<!\w)(gwh|mwh|kwh|wh|gj|mj|m\s*3|m³|°\s*c|degc)(?!\w)",
+    re.IGNORECASE,
+)
 _UNSET: Any = object()
 _XSSI_PREFIX_RE = re.compile(r"^\)\]\}'\,?\r?\n")
 
@@ -277,8 +307,18 @@ def extract_forsyningonline_prefix(
 def _strip_html(raw: Any) -> str:
     if raw is None:
         return ""
-    text = html_mod.unescape(_HTML_TAG_RE.sub(" ", str(raw)))
+    s = str(raw)
+    s = _HTML_SUP3_RE.sub("³", s)
+    s = _HTML_SUP2_RE.sub("²", s)
+    text = html_mod.unescape(_HTML_TAG_RE.sub(" ", s))
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _mask_p_safe(raw: str, *, max_len: int = 24) -> str:
+    """Replace letters with 'A' and digits with 'N' so unknown text can never leak PII."""
+    s = re.sub(r"[A-Za-zæøåÆØÅäöüßÄÖÜ]+", "A", raw)
+    s = re.sub(r"\d", "N", s)
+    return re.sub(r"\s+", " ", s).strip()[:max_len]
 
 
 def _sanitize_label(raw: Any, pii_literals: list[str], *, max_len: int = 80) -> str:
@@ -302,33 +342,221 @@ def _sanitize_label(raw: Any, pii_literals: list[str], *, max_len: int = 80) -> 
 
 
 def _format_x_mask(sample: str) -> str:
-    """Convert a chart x-axis label into a structural mask without exposing dates/IDs."""
+    """Convert a chart/table x-axis label into a PII-proof structural mask."""
     s = _strip_html(sample)
     if not s:
         return ""
-    if _ISO_DT_RE.match(s):
+    s_no_wd = _WEEKDAY_PREFIX_RE.sub("", s).strip()
+    parts = _RANGE_SEP_RE.split(s_no_wd)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        p0, p1 = parts[0].strip(), parts[1].strip()
+        if ":" in p0 and ":" in p1 and _HOUR_ONLY_RE.match(s_no_wd):
+            return "HH:mm-HH:mm"
+        if _ISO_DATE_RE.match(p0) and _ISO_DATE_RE.match(p1):
+            return "YYYY-MM-DD-YYYY-MM-DD"
+        if _DK_DATE_RE.match(p0) and _DK_DATE_RE.match(p1):
+            return "DD-MM-YYYY-DD-MM-YYYY"
+    if _ISO_DT_RE.match(s_no_wd):
         return "YYYY-MM-DDTHH:mm"
-    if _ISO_DATE_RE.match(s):
+    if _ISO_DATE_RE.match(s_no_wd):
         return "YYYY-MM-DD"
-    if _ISO_YM_RE.match(s):
+    if _ISO_YM_RE.match(s_no_wd):
         return "YYYY-MM"
-    if _DK_DT_RE.match(s):
+    if _DK_DT_RE.match(s_no_wd):
         return "DD-MM-YYYY HH:mm"
-    if _DK_DATE_RE.match(s):
+    if _DK_DATE_RE.match(s_no_wd):
         return "DD-MM-YYYY"
-    if _DK_SHORT_DAY_RE.match(s):
-        return "DD/MM"
-    if _YEAR_ONLY_RE.match(s):
+    if _DK_MM_YYYY_RE.match(s_no_wd):
+        return "MM-YYYY"
+    if _DK_SHORT_DAY_RE.match(s_no_wd):
+        return "DD-MM" if "-" in s_no_wd else "DD/MM"
+    if _YEAR_ONLY_RE.match(s_no_wd):
         return "YYYY"
-    if _MONTH_YEAR_RE.match(s):
+    m_dm = _DK_DAY_MONTH_RE.match(s_no_wd)
+    if m_dm and m_dm.group(2).lower() in _MONTH_MAP:
+        return "D. MMM YYYY" if m_dm.group(3) else "D. MMM"
+    m_ym = _YEAR_MONTH_RE.match(s_no_wd)
+    if m_ym and m_ym.group(2).lower() in _MONTH_MAP:
+        return "YYYY MMM"
+    m_my = _MONTH_YEAR_RE.match(s_no_wd)
+    if m_my and m_my.group(1).lower() in _MONTH_MAP:
         return "MMM YYYY"
-    if _MONTH_ONLY_RE.match(s) and s.rstrip(".").lower() in _MONTH_MAP:
+    if _MONTH_ONLY_RE.match(s_no_wd) and s_no_wd.rstrip(".").lower() in _MONTH_MAP:
         return "MMM"
-    if _HOUR_ONLY_RE.match(s):
-        return "HH:mm" if ":" in s else "H"
-    if _DAY_ONLY_RE.match(s):
-        return "DD"
-    return re.sub(r"\d", "N", s)[:24]
+    if ":" in s_no_wd and _HOUR_ONLY_RE.match(s_no_wd):
+        return "HH:mm-HH:mm" if ("-" in s_no_wd or "–" in s_no_wd or "—" in s_no_wd) else "HH:mm"
+    m_day = _DAY_ONLY_RE.match(s_no_wd)
+    if m_day:
+        return "D" if len(m_day.group(1)) == 1 else "DD"
+    return _mask_p_safe(s, max_len=24)
+
+
+def _mask_val_format(raw_text: str) -> str:
+    """Return a 100% PII-free structural mask describing a table value cell."""
+    s = _strip_html(raw_text)
+    if not s:
+        return "empty"
+    has_unit = bool(_UNIT_IN_TEXT_RE.search(s))
+    s_num = re.sub(r"\(\s*\)", "", _UNIT_IN_TEXT_RE.sub("", s)).strip()
+    if parse_danish_number(s_num, allow_negative=True) is not None:
+        return "num+unit" if has_unit else "num"
+    return _mask_p_safe(s, max_len=20)
+
+
+def _extract_cell_text(cell: Any, _depth: int = 0) -> str:
+    """Extract visible text from a 365Portal table cell (supports nested content[] elements)."""
+    if _depth > 6 or cell is None or isinstance(cell, bool):
+        return ""
+    if isinstance(cell, (int, float)):
+        return str(cell)
+    if isinstance(cell, str):
+        return _strip_html(cell)
+    if isinstance(cell, list):
+        parts: list[str] = []
+        for item in cell[:12]:
+            txt = _extract_cell_text(item, _depth + 1)
+            if txt and (not parts or parts[-1] != txt):
+                parts.append(txt)
+        return " ".join(parts).strip()
+    if isinstance(cell, dict):
+        parts = []
+        val_txt = _strip_html(cell.get("value")) if cell.get("value") is not None else ""
+        if val_txt:
+            parts.append(val_txt)
+        else:
+            for fk in ("text", "label", "title", "value1", "value2"):
+                raw_f = cell.get(fk)
+                if raw_f is not None and not isinstance(raw_f, bool):
+                    ftxt = _strip_html(raw_f)
+                    if ftxt:
+                        parts.append(ftxt)
+                        if fk != "value1":
+                            break
+        content = cell.get("content")
+        if isinstance(content, list):
+            for child in content[:12]:
+                ctxt = _extract_cell_text(child, _depth + 1)
+                if ctxt and (not parts or parts[-1] != ctxt):
+                    parts.append(ctxt)
+        elif isinstance(content, dict):
+            ctxt = _extract_cell_text(content, _depth + 1)
+            if ctxt and (not parts or parts[-1] != ctxt):
+                parts.append(ctxt)
+        return " ".join(parts).strip()
+    return ""
+
+
+def _extract_table_cells(row: Any, headers: list[str]) -> list[Any]:
+    """Normalize a 365Portal table row into an ordered list of cell objects."""
+    if isinstance(row, list):
+        return row
+    if not isinstance(row, dict):
+        return []
+    for k in ("data", "cells", "columns", "values", "content"):
+        cand = row.get(k)
+        if isinstance(cand, list):
+            return cand
+    if headers and any(h in row for h in headers):
+        return [row.get(h) for h in headers]
+    return []
+
+
+def _describe_row_shape(row: Any) -> str:
+    """Return a 100% PII-free structural description of rows[0] (keys, length, elementType ints)."""
+    _SAFE_ROW_KEYS = ("data", "cells", "columns", "values", "content", "rows")
+    if isinstance(row, list):
+        return f"list[{len(row)}]"
+    if not isinstance(row, dict):
+        return type(row).__name__
+    for rk in _SAFE_ROW_KEYS:
+        cells = row.get(rk)
+        if isinstance(cells, list):
+            if not cells:
+                return f"{rk}[0]"
+            c0 = cells[0]
+            if isinstance(c0, dict):
+                has_val = bool(c0.get("value") is not None and _strip_html(c0.get("value")))
+                content = c0.get("content")
+                if isinstance(content, list) and content:
+                    ets = sorted(
+                        {
+                            str(ch.get("elementType"))
+                            for ch in content[:6]
+                            if isinstance(ch, dict)
+                            and isinstance(ch.get("elementType"), int)
+                            and not isinstance(ch.get("elementType"), bool)
+                        }
+                    )
+                    et_tag = f"et={','.join(ets)}" if ets else "obj"
+                    prefix = "val+" if has_val else ""
+                    return f"{rk}[{len(cells)}]:{prefix}content[{et_tag}]"
+                if has_val:
+                    return f"{rk}[{len(cells)}]:val"
+                ckeys = sorted(
+                    k for k in c0.keys() if isinstance(k, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,18}", k)
+                )[:4]
+                return f"{rk}[{len(cells)}]:{{{','.join(ckeys)}}}" if ckeys else f"{rk}[{len(cells)}]:dict"
+            return f"{rk}[{len(cells)}]:{type(c0).__name__}"
+    safe_keys = sorted(
+        k for k in row.keys() if isinstance(k, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,18}", k)
+    )[:5]
+    return f"keys={','.join(safe_keys)}" if safe_keys else "dict"
+
+
+def _parse_form_date(raw: Any) -> tuple[date | None, str]:
+    """Parse a 365Portal form date input value and return ``(date, fmt_tag)``."""
+    if raw is None or isinstance(raw, bool):
+        return (None, "dd-mm-yyyy")
+    s = _strip_html(raw)
+    if not s:
+        return (None, "dd-mm-yyyy")
+    m = _ISO_DT_RE.match(s)
+    if m:
+        try:
+            d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            return (d, "iso_dt")
+        except ValueError:
+            return (None, "iso_dt")
+    m = _ISO_DATE_RE.match(s)
+    if m:
+        try:
+            return (date(int(m.group(1)), int(m.group(2)), int(m.group(3))), "iso")
+        except ValueError:
+            return (None, "iso")
+    m = _DK_DT_RE.match(s)
+    if m:
+        try:
+            return (date(int(m.group(3)), int(m.group(2)), int(m.group(1))), "dk_dt")
+        except ValueError:
+            return (None, "dk_dt")
+    m = _DK_DATE_RE.match(s)
+    if m:
+        dd, mm, yy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        yyyy = yy + 2000 if yy < 100 else yy
+        try:
+            sep = "." if "." in s else ("/" if "/" in s else "-")
+            return (date(yyyy, mm, dd), f"dd{sep}mm{sep}yyyy")
+        except ValueError:
+            return (None, "dd-mm-yyyy")
+    return (None, "dd-mm-yyyy")
+
+
+def _format_form_date(d: date, fmt_tag: str, template_raw: str = "") -> str:
+    """Format a ``date`` to match the server's form ``Dato`` input format."""
+    if fmt_tag == "iso_dt":
+        tail = template_raw[10:] if isinstance(template_raw, str) and len(template_raw) > 10 else "T00:00:00"
+        return f"{d.isoformat()}{tail}"
+    if fmt_tag == "iso":
+        return d.isoformat()
+    if fmt_tag == "dk_dt":
+        m = re.search(r"\s+\d{1,2}:\d{2}(?::\d{2})?", str(template_raw or ""))
+        tail = m.group(0) if m else " 00:00"
+        return f"{d.day:02d}-{d.month:02d}-{d.year:04d}{tail}"
+    if fmt_tag == "dd.mm.yyyy":
+        return f"{d.day:02d}.{d.month:02d}.{d.year:04d}"
+    if fmt_tag == "dd/mm/yyyy":
+        return f"{d.day:02d}/{d.month:02d}/{d.year:04d}"
+    return f"{d.day:02d}-{d.month:02d}-{d.year:04d}"
 
 
 def _meta_refresh_target(html_text: str, base_url: str) -> str | None:
@@ -883,7 +1111,7 @@ def _detect_unit_from_text(text: str) -> str | None:
     m = _UNIT_IN_TEXT_RE.search(text)
     if not m:
         return None
-    u = m.group(1).lower()
+    u = re.sub(r"\s+", "", m.group(1).lower())
     if u in ("m3", "m³"):
         return "m3"
     if u in ("°c", "degc"):
@@ -946,6 +1174,24 @@ def _detect_metric(
     return (None, None)
 
 
+def _parse_single_date(text: str) -> date | None:
+    m = _ISO_DATE_RE.match(text)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = _DK_DATE_RE.match(text)
+    if m:
+        dd, mm, yy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        yyyy = yy + 2000 if yy < 100 else yy
+        try:
+            return date(yyyy, mm, dd)
+        except ValueError:
+            return None
+    return None
+
+
 def _parse_temporal_label(
     raw_label: str,
     *,
@@ -965,6 +1211,24 @@ def _parse_temporal_label(
     label = _strip_html(raw_label)
     if not label:
         return None
+    label = _WEEKDAY_PREFIX_RE.sub("", label).strip()
+    if not label:
+        return None
+
+    # Date ranges (e.g. "01-01-2026 - 31-12-2026", "01-12-2026 - 31-12-2026")
+    parts = _RANGE_SEP_RE.split(label)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        d0 = _parse_single_date(parts[0].strip())
+        d1 = _parse_single_date(parts[1].strip())
+        if d0 and d1 and d0 <= d1:
+            if d0 == d1:
+                return ("daily", d0.isoformat())
+            last_day_m0 = calendar.monthrange(d0.year, d0.month)[1]
+            if d0.year == d1.year and d0.month == 1 and d0.day == 1 and d1.month == 12 and d1.day == 31:
+                return ("annual", str(d0.year))
+            if d0.year == d1.year and d0.month == d1.month and d0.day == 1 and d1.day >= last_day_m0 - 1:
+                return ("monthly", f"{d0.year}-{d0.month:02d}")
+            return ("daily", d0.isoformat())
 
     m = _ISO_DT_RE.match(label)
     if m:
@@ -981,23 +1245,9 @@ def _parse_temporal_label(
         except ValueError:
             return None
 
-    m = _ISO_DATE_RE.match(label)
-    if m:
-        try:
-            d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            return ("daily", d.isoformat())
-        except ValueError:
-            return None
-
-    m = _DK_DATE_RE.match(label)
-    if m:
-        dd, mm, yy = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        yyyy = yy + 2000 if yy < 100 else yy
-        try:
-            d = date(yyyy, mm, dd)
-            return ("daily", d.isoformat())
-        except ValueError:
-            return None
+    d_single = _parse_single_date(label)
+    if d_single is not None:
+        return ("daily", d_single.isoformat())
 
     m = _YEAR_ONLY_RE.match(label)
     if m:
@@ -1010,6 +1260,19 @@ def _parse_temporal_label(
             return ("monthly", f"{m.group(1)}-{mm:02d}")
         return None
 
+    m = _DK_MM_YYYY_RE.match(label)
+    if m:
+        mm = int(m.group(1))
+        if 1 <= mm <= 12:
+            return ("monthly", f"{m.group(2)}-{mm:02d}")
+        return None
+
+    m = _YEAR_MONTH_RE.match(label)
+    if m:
+        mo = _MONTH_MAP.get(m.group(2).lower())
+        if mo:
+            return ("monthly", f"{m.group(1)}-{mo:02d}")
+
     m = _MONTH_YEAR_RE.match(label)
     if m:
         mo = _MONTH_MAP.get(m.group(1).lower())
@@ -1017,6 +1280,18 @@ def _parse_temporal_label(
         yyyy = yy + 2000 if yy < 100 else yy
         if mo:
             return ("monthly", f"{yyyy}-{mo:02d}")
+
+    m = _DK_DAY_MONTH_RE.match(label)
+    if m:
+        dd = int(m.group(1))
+        mo = _MONTH_MAP.get(m.group(2).lower())
+        yy_raw = m.group(3)
+        yyyy = (int(yy_raw) + 2000 if int(yy_raw) < 100 else int(yy_raw)) if yy_raw else year_hint
+        if mo and yyyy:
+            try:
+                return ("daily", date(yyyy, mo, dd).isoformat())
+            except ValueError:
+                return None
 
     m = _MONTH_ONLY_RE.match(label)
     if m:
@@ -1095,6 +1370,44 @@ def _extract_context_hints(text: str, today: date) -> tuple[int | None, int | No
     elif re.search(r"\b(år|års|year|yearly|annual)\b", low):
         gran_hint = "annual"
 
+    return (year_hint, month_hint, day_hint, gran_hint)
+
+
+def _unpack_control(
+    item: tuple[Any, ...],
+) -> tuple[int, str, dict[str, Any], str, date | None]:
+    if len(item) >= 5:
+        return (int(item[0]), str(item[1]), item[2], str(item[3] or ""), item[4])
+    return (int(item[0]), str(item[1]), item[2], "", None)
+
+
+def _merge_hints(
+    ctx: str,
+    today: date,
+    *,
+    form_date: date | None = None,
+    form_period: str = "",
+    header_gran: str | None = None,
+) -> tuple[int | None, int | None, date | None, str | None]:
+    year_hint, month_hint, day_hint, gran_hint = _extract_context_hints(
+        f"{ctx} {form_period}".strip(), today
+    )
+    if form_date is not None:
+        day_hint = form_date
+        year_hint = form_date.year
+        month_hint = form_date.month
+    if header_gran is not None:
+        gran_hint = header_gran
+    elif form_period:
+        low_p = form_period.lower()
+        if re.search(r"\b(time|timer|hour|hourly)\b", low_p):
+            gran_hint = "hourly"
+        elif re.search(r"\b(døgn|dag|dage|day|daily)\b", low_p):
+            gran_hint = "daily"
+        elif re.search(r"\b(måned|måneder|month|monthly)\b", low_p):
+            gran_hint = "monthly"
+        elif re.search(r"\b(år|års|year|yearly|annual)\b", low_p):
+            gran_hint = "annual"
     return (year_hint, month_hint, day_hint, gran_hint)
 
 
@@ -1511,6 +1824,7 @@ class ForsyningOnlineClient:
             "annual_cooling": {},
             "energy_units_seen": set(),
             "energy_sources_seen": set(),
+            "energy_exact_keys": set(),
             "cached_hourly_days": set(cached_hourly_days or ()),
             "first_sync": first_sync,
         }
@@ -1577,11 +1891,20 @@ class ForsyningOnlineClient:
             need_more = (not self._has_any_data(crawl)) or (not crawl["daily_kwh"]) or (not crawl["hourly_kwh"])
             if need_more:
                 widget_reqs.sort(key=lambda x: -x[0])
-                for _, label, req in widget_reqs[:6]:
+                for item in widget_reqs[:6]:
+                    _, label, req, p_hint, d_hint = _unpack_control(item)
                     pg = self._relay_page(req, state=crawl)
                     if pg:
                         home_widgets_followed += 1
-                        self._process_element_tree(pg, label, today, crawl, stage="2_home_widgets")
+                        self._process_element_tree(
+                            pg,
+                            label,
+                            today,
+                            crawl,
+                            stage="2_home_widgets",
+                            parent_hint=p_hint,
+                            parent_date_hint=d_hint,
+                        )
             outcome = "data_found" if self._has_any_data(crawl) else ("widgets_followed" if home_widgets_followed else "checked")
             crawl["attempts"].append(
                 {
@@ -1600,11 +1923,20 @@ class ForsyningOnlineClient:
         crawl["pending_controls"].clear()
         stage3_hits = 0
         stage3_reqs.sort(key=lambda x: -x[0])
-        for _, label, req in stage3_reqs[:8]:
+        for item in stage3_reqs[:14]:
+            _, label, req, p_hint, d_hint = _unpack_control(item)
             pg = self._relay_page(req, state=crawl)
             if pg:
                 stage3_hits += 1
-                self._process_element_tree(pg, label, today, crawl, stage="3_tabs_buttons_forms")
+                self._process_element_tree(
+                    pg,
+                    label,
+                    today,
+                    crawl,
+                    stage="3_tabs_buttons_forms",
+                    parent_hint=p_hint,
+                    parent_date_hint=d_hint,
+                )
         crawl["attempts"].append(
             {
                 "attempt_stage": "3_tabs_buttons_forms",
@@ -1742,25 +2074,39 @@ class ForsyningOnlineClient:
         *,
         stage: str,
         parent_hint: str = "",
+        parent_date_hint: date | None = None,
     ) -> None:
         el_type = root.get("elementType")
         if el_type == 17:  # Me.file
             self._parse_file_element(root, page_label, today, crawl, parent_hint=parent_hint)
             return
 
-        # Pre-scan page context to check if heating energy units exist on this page
-        # (used by the strict m³ water guard).
-        page_text_bits: list[str] = [page_label, parent_hint, _strip_html(root.get("title"))]
-        self._collect_context_snippets(root, page_text_bits, depth=0)
-        full_ctx = " ".join(b for b in page_text_bits if b)
-        has_energy_on_page = bool(
-            re.search(r"\b(kwh|mwh|gwh|gj)\b", full_ctx, re.IGNORECASE)
-            and not (_WATER_ONLY_SERIES_RE.search(page_label) and not _HEAT_RE.search(page_label))
+        # Pre-scan page context (titles, chart labels, table headers, form Dato/Periode)
+        # so unlabelled chartType=3 bars and bare day/hour rows inherit authoritative context.
+        page_ctx = self._scan_page_context(root, page_label, parent_hint)
+        full_ctx = " ".join(b for b in page_ctx["snippets"] if b)
+        is_water_page = bool(
+            _WATER_ONLY_SERIES_RE.search(f"{page_label} {parent_hint}")
+            and not _HEAT_RE.search(f"{page_label} {parent_hint}")
         )
+        page_energy_unit: str | None = None
+        if not is_water_page:
+            for m_unit in _UNIT_IN_TEXT_RE.finditer(full_ctx):
+                cand_u = _detect_unit_from_text(m_unit.group(0))
+                if cand_u in ("kWh", "MWh", "GWh", "Wh", "GJ", "MJ"):
+                    page_energy_unit = cand_u
+                    break
+        has_energy_on_page = page_energy_unit is not None
 
         # Skip pages that are explicitly water-only.
-        if _classify_label(page_label) == "skip" and not has_energy_on_page:
+        if _classify_label(f"{page_label} {parent_hint}".strip()) == "skip" and not has_energy_on_page:
             return
+
+        # Response page's own Dato value is authoritative; fall back to requested hint only if blank.
+        form_date: date | None = page_ctx["form_date"] or parent_date_hint
+        form_date_mask: str = page_ctx["form_date_mask"]
+        form_period: str = page_ctx["form_period"]
+        has_chart_or_table: bool = page_ctx["has_chart_or_table"]
 
         elem_counts: Counter[str] = Counter()
         tabs_labels: list[str] = []
@@ -1802,7 +2148,7 @@ class ForsyningOnlineClient:
                     for r in tab.get("pageRequests") or []:
                         if isinstance(r, dict) and r.get("pageId"):
                             score = 90 if cls_t == "heat" else (70 if _PERIOD_BTN_RE.search(ttitle) else 50)
-                            crawl["pending_controls"].append((score, ttitle or page_label, r))
+                            crawl["pending_controls"].append((score, ttitle or page_label, r, sub_ctx, form_date))
                     _walk(tab.get("content"), f"{ctx} {ttitle}".strip(), depth + 1)
                 return
 
@@ -1813,6 +2159,9 @@ class ForsyningOnlineClient:
                     today,
                     crawl,
                     has_energy_on_page=has_energy_on_page,
+                    page_energy_unit=page_energy_unit,
+                    form_date=form_date,
+                    form_period=form_period,
                 )
                 if meta and len(charts_meta) < 8:
                     charts_meta.append(meta)
@@ -1825,6 +2174,8 @@ class ForsyningOnlineClient:
                     today,
                     crawl,
                     has_energy_on_page=has_energy_on_page,
+                    form_date=form_date,
+                    form_period=form_period,
                 )
                 if meta and len(tables_meta) < 6:
                     tables_meta.append(meta)
@@ -1832,25 +2183,33 @@ class ForsyningOnlineClient:
                 for row in node.get("rows") or []:
                     if not isinstance(row, dict):
                         continue
-                    row_txt = " ".join(_strip_html(c.get("value")) for c in (row.get("data") or []) if isinstance(c, dict))
+                    row_cells = _extract_table_cells(row, [])
+                    row_txt = " ".join(_extract_cell_text(c) for c in row_cells)
                     row_reqs = [r for r in (row.get("pageRequests") or []) if isinstance(r, dict) and r.get("pageId")]
                     if row_reqs and _classify_label(row_txt) in ("heat", "generic"):
-                        crawl["pending_controls"].append((50, row_txt[:40] or page_label, row_reqs[0]))
+                        crawl["pending_controls"].append((50, row_txt[:40] or page_label, row_reqs[0], sub_ctx, form_date))
                 return
 
             if et == 14:  # widgetNavigation
                 wtxt = f"{_strip_html(node.get('value1'))} {_strip_html(node.get('value2'))}".strip()
                 cls_w = _classify_label(wtxt)
-                if cls_w != "skip":
+                if cls_w in ("heat", "generic"):
                     for r in node.get("pageRequests") or []:
                         if isinstance(r, dict) and r.get("pageId"):
-                            score = 100 if cls_w == "heat" else (70 if cls_w == "generic" else 20)
-                            if score >= 20:
-                                crawl["pending_controls"].append((score, wtxt[:40] or "Widget", r))
+                            score = 100 if cls_w == "heat" else 70
+                            crawl["pending_controls"].append((score, wtxt[:40] or "Widget", r, wtxt[:40], None))
                 return
 
             if et == 4:  # form
-                self._inspect_form_element(node, sub_ctx, form_fields, crawl)
+                self._inspect_form_element(
+                    node,
+                    sub_ctx,
+                    form_fields,
+                    crawl,
+                    today=today,
+                    has_chart_or_table=has_chart_or_table,
+                    parent_label=page_label or parent_hint,
+                )
                 return
 
             if et in (2, 5):  # button / clickable text
@@ -1866,9 +2225,9 @@ class ForsyningOnlineClient:
                             crawl["pending_files"].append((btxt[:40], r))
                     elif _classify_label(btxt) != "skip":
                         if _PERIOD_BTN_RE.search(btxt):
-                            crawl["pending_controls"].append((85, f"{page_label}:{btxt}", reqs[0]))
+                            crawl["pending_controls"].append((85, f"{page_label}:{btxt}", reqs[0], sub_ctx, form_date))
                         elif _classify_label(btxt) in ("heat", "generic"):
-                            crawl["pending_controls"].append((75, btxt[:40], reqs[0]))
+                            crawl["pending_controls"].append((75, btxt[:40], reqs[0], sub_ctx, form_date))
 
             for child_key in ("sections", "content", "infoContent", "tipContent", "steps"):
                 if child_key in node:
@@ -1877,40 +2236,99 @@ class ForsyningOnlineClient:
         _walk(root, f"{page_label} {parent_hint}".strip(), 0)
 
         if len(crawl["pages_seen"]) < MAX_PAGES_SEEN:
-            crawl["pages_seen"].append(
-                {
-                    "page_label": _sanitize_label(page_label or root.get("title") or stage, self._pii_literals) or stage,
-                    "element_counts": dict(elem_counts),
-                    "tabs_labels": tabs_labels,
-                    "button_labels": button_labels,
-                    "form_fields": form_fields,
-                    "charts": charts_meta,
-                    "tables": tables_meta,
-                }
-            )
+            pg_entry: dict[str, Any] = {
+                "page_label": _sanitize_label(page_label or root.get("title") or stage, self._pii_literals) or stage,
+                "element_counts": dict(elem_counts),
+                "tabs_labels": tabs_labels,
+                "button_labels": button_labels,
+                "form_fields": form_fields,
+                "charts": charts_meta,
+                "tables": tables_meta,
+            }
+            if form_date_mask:
+                pg_entry["form_date_mask"] = form_date_mask
+            if form_period:
+                pg_entry["form_period"] = _sanitize_label(form_period, self._pii_literals, max_len=24)
+            crawl["pages_seen"].append(pg_entry)
 
-    def _collect_context_snippets(self, node: Any, out: list[str], depth: int) -> None:
-        if depth > 6 or len(out) > 40 or node is None:
-            return
-        if isinstance(node, list):
-            for item in node[:15]:
-                self._collect_context_snippets(item, out, depth + 1)
-            return
-        if not isinstance(node, dict):
-            return
-        for k in ("title", "yAxisLabel", "xAxisLabel", "legendTitle", "value1"):
-            val = _strip_html(node.get(k))
-            if val:
-                out.append(val[:60])
-        if node.get("elementType") == 6:
-            data = node.get("data") or []
-            if isinstance(data, list) and data and isinstance(data[0], dict):
-                nm = _strip_html(data[0].get("name"))
-                if nm:
-                    out.append(nm[:40])
-        for k in ("sections", "content", "tabList"):
-            if k in node:
-                self._collect_context_snippets(node[k], out, depth + 1)
+    def _scan_page_context(
+        self,
+        root: dict[str, Any],
+        page_label: str,
+        parent_hint: str,
+    ) -> dict[str, Any]:
+        snippets: list[str] = [page_label, parent_hint, _strip_html(root.get("title"))]
+        ctx_state: dict[str, Any] = {
+            "snippets": snippets,
+            "form_date": None,
+            "form_date_mask": "",
+            "form_period": "",
+            "has_chart_or_table": False,
+        }
+
+        def _scan(node: Any, depth: int) -> None:
+            if depth > 14 or node is None:
+                return
+            if isinstance(node, list):
+                for item in node[:20]:
+                    _scan(item, depth + 1)
+                return
+            if not isinstance(node, dict):
+                return
+            et = node.get("elementType")
+            for k in ("title", "yAxisLabel", "xAxisLabel", "legendTitle", "value1"):
+                val = _strip_html(node.get(k))
+                if val and len(snippets) < 80:
+                    snippets.append(val[:60])
+            if et == 6:
+                ctx_state["has_chart_or_table"] = True
+                data = node.get("data") or []
+                if isinstance(data, list) and data and isinstance(data[0], dict):
+                    nm = _strip_html(data[0].get("name"))
+                    if nm and len(snippets) < 80:
+                        snippets.append(nm[:40])
+            elif et == 7:
+                ctx_state["has_chart_or_table"] = True
+                for h in node.get("headers") or []:
+                    htxt = _extract_cell_text(h)
+                    if htxt and len(snippets) < 80:
+                        snippets.append(htxt[:60])
+                return
+            elif et == 3:
+                flabel = _strip_html(node.get("label") or node.get("placeholder") or node.get("name") or "")
+                ftype = str(node.get("type") or "").strip().lower()
+                raw_val = node.get("value")
+                if flabel and len(snippets) < 80:
+                    snippets.append(flabel[:40])
+                if ctx_state["form_date"] is None and raw_val is not None and (
+                    ftype == "date" or "dato" in flabel.lower() or "date" in flabel.lower()
+                ):
+                    parsed_d, _ = _parse_form_date(raw_val)
+                    if parsed_d is not None:
+                        ctx_state["form_date"] = parsed_d
+                        ctx_state["form_date_mask"] = _format_x_mask(str(raw_val))
+                opts = node.get("options") or node.get("items") or []
+                if isinstance(opts, list) and raw_val is not None:
+                    for opt in opts:
+                        if not isinstance(opt, dict):
+                            continue
+                        oval = opt.get("value") if "value" in opt else opt.get("id")
+                        if oval is None:
+                            continue
+                        if oval == raw_val or str(oval) == str(raw_val):
+                            olabel = _strip_html(opt.get("label") or opt.get("text") or opt.get("name") or "")
+                            if olabel and len(snippets) < 80:
+                                snippets.append(olabel[:40])
+                            if not ctx_state["form_period"] and _PERIOD_ONLY_RE.search(olabel):
+                                ctx_state["form_period"] = olabel
+                            break
+                return
+            for k in ("sections", "content", "tabList", "infoContent", "tipContent", "steps"):
+                if k in node:
+                    _scan(node[k], depth + 1)
+
+        _scan(root, 0)
+        return ctx_state
 
     def _inspect_form_element(
         self,
@@ -1918,28 +2336,66 @@ class ForsyningOnlineClient:
         ctx: str,
         form_fields: list[str],
         crawl: dict[str, Any],
+        *,
+        today: date,
+        has_chart_or_table: bool = True,
+        parent_label: str = "",
     ) -> None:
         inputs: list[dict[str, Any]] = []
-        for child in node.get("content") or []:
-            if isinstance(child, dict) and child.get("elementType") == 3:
-                inputs.append(child)
+        buttons: list[dict[str, Any]] = []
+
+        def _collect_form_children(children: Any, depth: int = 0) -> None:
+            if depth > 4 or not isinstance(children, list):
+                return
+            for child in children:
+                if not isinstance(child, dict):
+                    continue
+                cet = child.get("elementType")
+                if cet == 3:
+                    inputs.append(child)
+                elif cet == 2:
+                    buttons.append(child)
+                elif "content" in child:
+                    _collect_form_children(child.get("content"), depth + 1)
+
+        _collect_form_children(node.get("content"))
+
         base_form: dict[str, Any] = {}
         period_field: str | None = None
         period_options: list[tuple[str, Any]] = []
+        unit_field: str | None = None
+        unit_options: list[tuple[str, Any]] = []
+        date_field: str | None = None
+        date_raw_val: Any = None
+        date_parsed: date | None = None
+        date_fmt_tag: str = "dd-mm-yyyy"
+        is_calculator = False
 
         for inp in inputs:
             fname = str(inp.get("name") or inp.get("id") or "").strip()
             flabel = _strip_html(inp.get("label") or inp.get("placeholder") or fname)
+            flabel_low = flabel.lower()
+            ftype = str(inp.get("type") or "").strip().lower()
             safe_f = _sanitize_label(flabel or fname, self._pii_literals)
             if safe_f and safe_f not in form_fields and len(form_fields) < 10:
                 form_fields.append(safe_f)
+            if "boligstørrelse" in flabel_low or "sammenlign" in ctx.lower():
+                is_calculator = True
             if not fname:
                 continue
             val = inp.get("value")
             if val is not None:
                 base_form[fname] = val
             opts = inp.get("options") or inp.get("items") or []
-            if not isinstance(opts, list):
+            is_date_input = ftype == "date" or (
+                not (isinstance(opts, list) and opts)
+                and ("dato" in flabel_low or "date" in flabel_low)
+            )
+            if is_date_input and date_field is None:
+                date_field = fname
+                date_raw_val = val
+                date_parsed, date_fmt_tag = _parse_form_date(val)
+            if not isinstance(opts, list) or not opts:
                 continue
             # Prefer non-water heat meter option when multiple meters exist.
             heat_opt = None
@@ -1956,23 +2412,28 @@ class ForsyningOnlineClient:
                     heat_opt = oval
             if heat_opt is not None and fname not in base_form:
                 base_form[fname] = heat_opt
-            if any(_PERIOD_BTN_RE.search(ol) for ol, _ in parsed_opts):
+            if any(_PERIOD_ONLY_RE.search(ol) for ol, _ in parsed_opts):
                 period_field = fname
                 period_options = parsed_opts
+            elif any(_PERIOD_BTN_RE.search(ol) for ol, _ in parsed_opts):
+                unit_field = fname
+                unit_options = parsed_opts
 
         reqs = [r for r in (node.get("pageRequests") or []) if isinstance(r, dict) and r.get("pageId")]
         if not reqs:
-            for child in node.get("content") or []:
-                if isinstance(child, dict) and child.get("elementType") == 2:
-                    creqs = [r for r in (child.get("pageRequests") or []) if isinstance(r, dict) and r.get("pageId")]
-                    if creqs:
-                        reqs = creqs
-                        break
+            for btn in buttons:
+                creqs = [r for r in (btn.get("pageRequests") or []) if isinstance(r, dict) and r.get("pageId")]
+                if creqs:
+                    reqs = creqs
+                    break
         if not reqs:
             return
         template = reqs[0]
+        p_hint = _strip_html(parent_label or ctx)[:40]
+
         if period_field and period_options:
-            for olabel, oval in period_options[:4]:
+            period_by_gran: dict[str, tuple[str, Any]] = {}
+            for olabel, oval in period_options[:6]:
                 if _classify_label(olabel) == "skip":
                     continue
                 opt_copy = dict(template.get("option") or {})
@@ -1980,11 +2441,74 @@ class ForsyningOnlineClient:
                 form_copy[period_field] = oval
                 opt_copy["form"] = form_copy
                 req_copy = {**template, "option": opt_copy}
-                crawl["pending_controls"].append((82, f"form:{olabel[:24]}", req_copy))
+                low_ol = olabel.lower()
+                if re.search(r"\b(år|års|year)\b", low_ol):
+                    score, gkey = 92, "annual"
+                elif re.search(r"\b(måned|måneder|month)\b", low_ol):
+                    score, gkey = 93, "monthly"
+                elif re.search(r"\b(døgn|dag|dage|day)\b", low_ol):
+                    score, gkey = 94, "daily"
+                elif re.search(r"\b(time|timer|hour)\b", low_ol):
+                    score, gkey = 95, "hourly"
+                else:
+                    score, gkey = 88, ""
+                if gkey and gkey not in period_by_gran:
+                    period_by_gran[gkey] = (olabel, oval)
+                crawl["pending_controls"].append((score, f"form:{olabel[:24]}", req_copy, p_hint, date_parsed))
+
+            # Queue bounded date-stepped historical queries on heating forms with a Dato input.
+            if (
+                date_field
+                and has_chart_or_table
+                and _classify_label(f"{parent_label} {ctx}") != "skip"
+            ):
+                tpl_raw = str(date_raw_val or "")
+                hist_calls: list[tuple[int, str, str, date]] = []
+                if "monthly" in period_by_gran:
+                    prev_yr_d = date(today.year - 1, 12, 15)
+                    hist_calls.append((76, "monthly", period_by_gran["monthly"][0], prev_yr_d))
+                if "daily" in period_by_gran:
+                    prev_mo_end = today.replace(day=1) - timedelta(days=1)
+                    hist_calls.append((78, "daily", period_by_gran["daily"][0], prev_mo_end))
+                    if crawl["first_sync"]:
+                        two_mo_end = prev_mo_end.replace(day=1) - timedelta(days=1)
+                        hist_calls.append((75, "daily", period_by_gran["daily"][0], two_mo_end))
+                if "hourly" in period_by_gran:
+                    max_days = 5 if crawl["first_sync"] else 3
+                    for offset in range(1, max_days + 1):
+                        hd = today - timedelta(days=offset)
+                        if hd.isoformat() in crawl["cached_hourly_days"]:
+                            continue
+                        hist_calls.append((80, "hourly", period_by_gran["hourly"][0], hd))
+                for score, gkey, olabel, target_d in hist_calls:
+                    if date_parsed is not None and target_d == date_parsed:
+                        continue
+                    opt_copy = dict(template.get("option") or {})
+                    form_copy = dict(base_form)
+                    form_copy[period_field] = period_by_gran[gkey][1]
+                    form_copy[date_field] = _format_form_date(target_d, date_fmt_tag, tpl_raw)
+                    opt_copy["form"] = form_copy
+                    req_copy = {**template, "option": opt_copy}
+                    crawl["pending_controls"].append(
+                        (score, f"form:{olabel[:16]}:{target_d.isoformat()}", req_copy, p_hint, target_d)
+                    )
+        elif unit_field and unit_options:
+            if not has_chart_or_table and is_calculator:
+                return
+            for olabel, oval in unit_options[:4]:
+                if _classify_label(olabel) == "skip":
+                    continue
+                opt_copy = dict(template.get("option") or {})
+                form_copy = dict(base_form)
+                form_copy[unit_field] = oval
+                opt_copy["form"] = form_copy
+                crawl["pending_controls"].append((40, f"form:{olabel[:24]}", {**template, "option": opt_copy}, p_hint, date_parsed))
         elif base_form:
+            if not has_chart_or_table and is_calculator:
+                return
             opt_copy = dict(template.get("option") or {})
             opt_copy["form"] = dict(base_form)
-            crawl["pending_controls"].append((65, f"form:{_strip_html(ctx)[:24]}", {**template, "option": opt_copy}))
+            crawl["pending_controls"].append((65, f"form:{_strip_html(ctx)[:24]}", {**template, "option": opt_copy}, p_hint, date_parsed))
 
     def _parse_chart_element(
         self,
@@ -1994,13 +2518,21 @@ class ForsyningOnlineClient:
         crawl: dict[str, Any],
         *,
         has_energy_on_page: bool,
+        page_energy_unit: str | None = None,
+        form_date: date | None = None,
+        form_period: str = "",
     ) -> dict[str, Any]:
         x_axis = _strip_html(node.get("xAxisLabel") or "")
         y_axis = _strip_html(node.get("yAxisLabel") or "")
         legend = _strip_html(node.get("legendTitle") or "")
         chart_type = node.get("chartType")
         chart_ctx = f"{ctx} {x_axis} {y_axis} {legend}".strip()
-        year_hint, month_hint, day_hint, gran_hint = _extract_context_hints(chart_ctx, today)
+        year_hint, month_hint, day_hint, gran_hint = _merge_hints(
+            chart_ctx,
+            today,
+            form_date=form_date,
+            form_period=form_period,
+        )
 
         raw_data = node.get("data")
         if not isinstance(raw_data, list):
@@ -2011,10 +2543,12 @@ class ForsyningOnlineClient:
                 "legend": _sanitize_label(legend, self._pii_literals),
                 "series_labels": [],
                 "point_count": 0,
+                "pts_parsed": 0,
                 "x_format": "",
                 "has_drilldown": False,
                 "metric": None,
                 "unit": None,
+                "metric_source": "",
                 "granularity": gran_hint,
             }
 
@@ -2033,30 +2567,65 @@ class ForsyningOnlineClient:
             series_groups.append((legend or y_axis or "", pts))
 
         total_points = 0
+        pts_parsed = 0
         has_drilldown = False
         first_x_sample = ""
         detected_metric: str | None = None
         detected_unit: str | None = None
+        metric_source = ""
         detected_gran: str | None = gran_hint
         series_labels: list[str] = []
+
+        # Safe month_hint fallback for bare daily numbers when form Dato was empty.
+        eff_year_hint = year_hint
+        eff_month_hint = month_hint
+        if gran_hint == "daily" and eff_month_hint is None and series_groups:
+            sample_names = [
+                _strip_html(pt.get("name") or "")
+                for _, pts in series_groups
+                for pt in pts
+                if _strip_html(pt.get("name") or "")
+            ]
+            max_days_cur = calendar.monthrange(today.year, today.month)[1]
+            if sample_names and all(
+                (m := _DAY_ONLY_RE.match(nm)) is not None and 1 <= int(m.group(1)) <= max_days_cur
+                for nm in sample_names
+            ):
+                eff_year_hint = eff_year_hint or today.year
+                eff_month_hint = today.month
 
         for sname, pts in series_groups:
             if sname:
                 safe_s = _sanitize_label(sname, self._pii_literals)
                 if safe_s and safe_s not in series_labels and len(series_labels) < 8:
                     series_labels.append(safe_s)
+            m_src = ""
             metric, unit = _detect_metric(
                 chart_ctx, sname, has_energy_on_page=has_energy_on_page
             )
+            if metric is not None:
+                m_src = "explicit"
             if metric is None and pts and isinstance(pts[0].get("extra"), dict):
                 extra_unit = str(pts[0]["extra"].get("unit") or "")
                 if extra_unit:
                     metric, unit = _detect_metric(
                         f"{chart_ctx} {extra_unit}", sname, has_energy_on_page=has_energy_on_page
                     )
+                    if metric is not None:
+                        m_src = "extra"
+            if (
+                metric is None
+                and has_energy_on_page
+                and page_energy_unit
+                and not _WATER_ONLY_SERIES_RE.search(f"{chart_ctx} {sname}")
+                and not re.search(r"(?:afkøl|temperatur|fremløb|retur|m\s*3|m³|°\s*c)", sname, re.IGNORECASE)
+            ):
+                metric, unit = ("energy", page_energy_unit)
+                m_src = "inferred_page"
             if metric and detected_metric is None:
-                detected_metric, detected_unit = metric, unit
+                detected_metric, detected_unit, metric_source = metric, unit, m_src
 
+            store_src = "chart_inferred" if m_src == "inferred_page" else "chart"
             for pt in pts:
                 total_points += 1
                 raw_name = _strip_html(pt.get("name") or "")
@@ -2065,8 +2634,8 @@ class ForsyningOnlineClient:
                 pt_reqs = [r for r in (pt.get("pageRequests") or []) if isinstance(r, dict) and r.get("pageId")]
                 parsed_t = _parse_temporal_label(
                     raw_name,
-                    year_hint=year_hint,
-                    month_hint=month_hint,
+                    year_hint=eff_year_hint,
+                    month_hint=eff_month_hint,
                     day_hint=day_hint,
                     granularity_hint=gran_hint,
                 )
@@ -2088,7 +2657,8 @@ class ForsyningOnlineClient:
                     continue
                 gran, key = parsed_t
                 detected_gran = gran
-                self._store_point(crawl, metric, unit, gran, key, val, source="chart")
+                self._store_point(crawl, metric, unit, gran, key, val, source=store_src)
+                pts_parsed += 1
 
         return {
             "chart_type": chart_type,
@@ -2097,10 +2667,12 @@ class ForsyningOnlineClient:
             "legend": _sanitize_label(legend, self._pii_literals),
             "series_labels": series_labels,
             "point_count": total_points,
+            "pts_parsed": pts_parsed,
             "x_format": _format_x_mask(first_x_sample),
             "has_drilldown": has_drilldown,
             "metric": detected_metric,
             "unit": detected_unit,
+            "metric_source": metric_source,
             "granularity": detected_gran,
         }
 
@@ -2149,38 +2721,100 @@ class ForsyningOnlineClient:
         crawl: dict[str, Any],
         *,
         has_energy_on_page: bool,
+        form_date: date | None = None,
+        form_period: str = "",
     ) -> dict[str, Any]:
         raw_headers = node.get("headers") or []
-        headers = [_strip_html(h.get("value") if isinstance(h, dict) else h) for h in raw_headers]
+        headers = [_extract_cell_text(h) for h in raw_headers]
         rows = node.get("rows") or []
         safe_headers = [_sanitize_label(h, self._pii_literals) for h in headers[:10] if h]
-        meta = {"headers": safe_headers, "row_count": len(rows) if isinstance(rows, list) else 0}
-        if not headers or not isinstance(rows, list) or not rows:
+        row_count = len(rows) if isinstance(rows, list) else 0
+        row_shape = _describe_row_shape(rows[0]) if row_count > 0 else ""
+        meta: dict[str, Any] = {
+            "headers": safe_headers,
+            "row_count": row_count,
+            "rows_parsed": 0,
+            "row_shape": row_shape,
+            "date_format": "",
+            "val_format": "",
+            "skip_reason": "",
+        }
+        if not headers:
+            meta["skip_reason"] = "no_headers"
+            return meta
+        if not isinstance(rows, list) or not rows:
+            meta["skip_reason"] = "no_rows"
             return meta
 
-        date_col = None
+        date_col: int | None = None
+        header_gran: str | None = None
         value_cols: list[tuple[int, str, str | None]] = []
         for idx, hdr in enumerate(headers):
             low = hdr.lower()
-            if date_col is None and any(k in low for k in ("dato", "periode", "tid", "måned", "år", "dag", "time")):
+            hdr_unit = _detect_unit_from_text(hdr)
+            if (
+                date_col is None
+                and hdr_unit is None
+                and any(
+                    k in low
+                    for k in ("dato", "periode", "tid", "måned", "år", "dag", "time", "date", "period", "month", "year", "day", "hour")
+                )
+            ):
                 date_col = idx
+                if any(k in low for k in ("time", "hour")):
+                    header_gran = "hourly"
+                elif any(k in low for k in ("måned", "month")):
+                    header_gran = "monthly"
+                elif any(k in low for k in ("år", "year")):
+                    header_gran = "annual"
+                elif any(k in low for k in ("dato", "dag", "date", "day")):
+                    header_gran = "daily"
                 continue
             metric, unit = _detect_metric(ctx, hdr, has_energy_on_page=has_energy_on_page)
             if metric:
                 value_cols.append((idx, metric, unit))
 
-        if date_col is None or not value_cols:
+        if date_col is None:
+            meta["skip_reason"] = "no_date_col"
+            return meta
+        if not value_cols:
+            meta["skip_reason"] = "no_value_cols"
             return meta
 
-        year_hint, month_hint, day_hint, gran_hint = _extract_context_hints(ctx, today)
-        for row in rows:
-            if not isinstance(row, dict):
+        year_hint, month_hint, day_hint, gran_hint = _merge_hints(
+            ctx,
+            today,
+            form_date=form_date,
+            form_period=form_period,
+            header_gran=header_gran,
+        )
+
+        # Safe fallback for daily bare day numbers when Dato input was empty/absent.
+        parsed_rows_cells = [_extract_table_cells(row, headers) for row in rows]
+        if gran_hint == "daily" and month_hint is None:
+            sample_days = [
+                _extract_cell_text(cells[date_col])
+                for cells in parsed_rows_cells
+                if date_col < len(cells) and _extract_cell_text(cells[date_col])
+            ]
+            max_days_cur = calendar.monthrange(today.year, today.month)[1]
+            if sample_days and all(
+                (m := _DAY_ONLY_RE.match(nm)) is not None and 1 <= int(m.group(1)) <= max_days_cur
+                for nm in sample_days
+            ):
+                year_hint = year_hint or today.year
+                month_hint = today.month
+
+        rows_parsed = 0
+        date_matches = 0
+        first_dtxt = ""
+        first_vtxt = ""
+        for cells in parsed_rows_cells:
+            if date_col >= len(cells):
                 continue
-            cells = row.get("data") or []
-            if not isinstance(cells, list) or date_col >= len(cells):
-                continue
-            dcell = cells[date_col]
-            dtxt = _strip_html(dcell.get("value") if isinstance(dcell, dict) else dcell)
+            dtxt = _extract_cell_text(cells[date_col])
+            if not first_dtxt and dtxt:
+                first_dtxt = dtxt
             parsed_t = _parse_temporal_label(
                 dtxt,
                 year_hint=year_hint,
@@ -2190,17 +2824,29 @@ class ForsyningOnlineClient:
             )
             if not parsed_t:
                 continue
+            date_matches += 1
             gran, key = parsed_t
+            row_hit = False
             for col_idx, metric, unit in value_cols:
                 if col_idx >= len(cells):
                     continue
-                vcell = cells[col_idx]
-                vtxt = _strip_html(vcell.get("value") if isinstance(vcell, dict) else vcell)
-                # Strip trailing unit from cell text before parsing number.
-                vtxt_num = _UNIT_IN_TEXT_RE.sub("", vtxt).strip()
+                vtxt = _extract_cell_text(cells[col_idx])
+                if not first_vtxt and vtxt:
+                    first_vtxt = vtxt
+                # Strip units and empty parens before parsing Danish/dot numbers.
+                vtxt_num = re.sub(r"\(\s*\)", "", _UNIT_IN_TEXT_RE.sub("", vtxt)).strip()
                 val = parse_danish_number(vtxt_num, allow_negative=False)
                 if val is not None:
                     self._store_point(crawl, metric, unit, gran, key, val, source="table")
+                    row_hit = True
+            if row_hit:
+                rows_parsed += 1
+
+        meta["rows_parsed"] = rows_parsed
+        meta["date_format"] = _format_x_mask(first_dtxt) if first_dtxt else ""
+        meta["val_format"] = _mask_val_format(first_vtxt) if first_vtxt else ("empty" if row_count else "")
+        if rows_parsed == 0:
+            meta["skip_reason"] = "no_date_match" if date_matches == 0 else "no_num_match"
         return meta
 
     def _parse_file_element(
@@ -2256,6 +2902,13 @@ class ForsyningOnlineClient:
         if not math.isfinite(val) or val < 0:
             return
         if metric == "energy":
+            # Never let an unlabelled inferred chart overwrite an explicit table/chart value.
+            exact_key = (gran, key)
+            if source == "chart_inferred":
+                if exact_key in crawl["energy_exact_keys"]:
+                    return
+            else:
+                crawl["energy_exact_keys"].add(exact_key)
             factor = energy_to_kwh_factor(unit or "kWh")
             if factor is None:
                 return
@@ -2292,12 +2945,28 @@ class ForsyningOnlineClient:
                 crawl["daily_temp_forward"][key] = round(val, 2)
 
     def _build_result(self, today: date, crawl: dict[str, Any]) -> dict[str, Any]:
-        # Roll hourly points into daily kWh where a full day (>= 10h) isn't already supplied.
+        # Strip strictly future days/hours and zero-valued current-day placeholder rows.
+        today_s = today.isoformat()
+        for dmap in (
+            crawl["daily_kwh"],
+            crawl["daily_m3"],
+            crawl["daily_cooling"],
+            crawl["daily_temp_return"],
+            crawl["daily_temp_forward"],
+        ):
+            for k in list(dmap):
+                if k > today_s or (k == today_s and dmap[k] == 0):
+                    del dmap[k]
+        for ts_iso in list(crawl["hourly_kwh"]):
+            if ts_iso[:10] > today_s:
+                del crawl["hourly_kwh"][ts_iso]
+
+        # Roll hourly points into daily kWh where a full past day (>= 10h) isn't already supplied.
         hourly_by_day: dict[str, list[float]] = {}
         for ts_iso, kwh in crawl["hourly_kwh"].items():
             hourly_by_day.setdefault(ts_iso[:10], []).append(kwh)
         for day_s, vals in hourly_by_day.items():
-            if day_s not in crawl["daily_kwh"] and len(vals) >= 10:
+            if day_s < today_s and day_s not in crawl["daily_kwh"] and len(vals) >= 10 and sum(vals) > 0:
                 crawl["daily_kwh"][day_s] = round(sum(vals), 3)
 
         all_days = sorted(
@@ -2465,9 +3134,14 @@ class ForsyningOnlineClient:
             summary_lines.append("menu: " + ", ".join(menu_labels[:12]))
         if skipped_labels:
             summary_lines.append("skipped: " + ", ".join(skipped_labels[:8]))
-        for pg in pages_seen[:8]:
+        for pg in pages_seen[:12]:
             ec = ",".join(f"{k}={v}" for k, v in sorted(pg["element_counts"].items())[:8])
-            summary_lines.append(f"page '{pg['page_label']}': [{ec}]")
+            extra_pg = ""
+            if pg.get("form_date_mask"):
+                extra_pg += f" d={pg['form_date_mask']}"
+            if pg.get("form_period"):
+                extra_pg += f" p={pg['form_period']}"
+            summary_lines.append(f"page '{pg['page_label']}': [{ec}]{extra_pg}")
             if pg["tabs_labels"]:
                 summary_lines.append("  tabs: " + ", ".join(pg["tabs_labels"][:8]))
             if pg["button_labels"]:
@@ -2475,15 +3149,24 @@ class ForsyningOnlineClient:
             if pg["form_fields"]:
                 summary_lines.append("  forms: " + ", ".join(pg["form_fields"][:6]))
             for ch in pg["charts"][:4]:
+                ms_sfx = f"/{ch['metric_source']}" if ch.get("metric_source") else ""
                 summary_lines.append(
                     f"  chart(t={ch['chart_type']}, x='{ch['x_axis']}', y='{ch['y_axis']}', "
-                    f"leg='{ch['legend']}', pts={ch['point_count']}, fmt='{ch['x_format']}', "
-                    f"drill={ch['has_drilldown']}, metric={ch['metric']}, unit={ch['unit']}, gran={ch['granularity']})"
+                    f"leg='{ch['legend']}', pts={ch['point_count']}, parsed={ch.get('pts_parsed', 0)}, "
+                    f"fmt='{ch['x_format']}', drill={ch['has_drilldown']}, metric={ch['metric']}{ms_sfx}, "
+                    f"unit={ch['unit']}, gran={ch['granularity']})"
                 )
             for tb in pg["tables"][:3]:
-                summary_lines.append(
-                    f"  table(rows={tb['row_count']}, hdrs={tb['headers'][:6]})"
-                )
+                tb_bits = [f"rows={tb['row_count']}", f"parsed={tb.get('rows_parsed', 0)}", f"hdrs={tb['headers'][:6]}"]
+                if tb.get("row_shape"):
+                    tb_bits.append(f"shape={tb['row_shape']}")
+                if tb.get("date_format"):
+                    tb_bits.append(f"dfmt='{tb['date_format']}'")
+                if tb.get("val_format"):
+                    tb_bits.append(f"vfmt='{tb['val_format']}'")
+                if tb.get("skip_reason"):
+                    tb_bits.append(f"skip={tb['skip_reason']}")
+                summary_lines.append("  table(" + ", ".join(tb_bits) + ")")
         if crawl["errors"]:
             summary_lines.append("errs: " + ",".join(sorted(set(crawl["errors"]))[:6]))
 

@@ -96,12 +96,20 @@ _SENSITIVE_CACHE_KEYS_NORM = frozenset(_norm_key(k) for k in SENSITIVE_CACHE_KEY
 
 _QS_SECRET_NAMES = (
     r"code|access_token|id_token|refresh_token|token|client_secret|cid|contract|"
-    r"session_?id|wt3sessionid|samlresponse|samlrequest|relaystate|code_verifier|"
+    r"(?:j|wt3)?session_?id|samlresponse|samlrequest|relaystate|code_verifier|"
     r"api_?key|otp|password|passwd|pass|pw|secret|email|cpr|auth|key|sig|signature|"
     r"x-amz-signature|x-amz-security-token|x-amz-credential"
 )
 _REDACT_QS = re.compile(
     rf"([?&#](?:{_QS_SECRET_NAMES})=)[^&#\s\"'<>]+",
+    re.IGNORECASE,
+)
+_REDACT_MATRIX_PARAM = re.compile(
+    rf"(;(?:{_QS_SECRET_NAMES})=)[^?&#;\s\"'<>]+",
+    re.IGNORECASE,
+)
+_REDACT_FORM_HEAD = re.compile(
+    rf"^((?:{_QS_SECRET_NAMES})=)[^&#;\s\"'<>]+",
     re.IGNORECASE,
 )
 _REDACT_QS_BARE = re.compile(
@@ -304,6 +312,7 @@ def redact_url(url: str | None) -> str:
     text = _REDACT_SCHEME_USERINFO.sub(r"\1", text)
     text = _REDACT_PROTO_REL_USERINFO.sub(r"\1//", text)
     text = _REDACT_QS.sub(r"\1[REDACTED]", text)
+    text = _REDACT_MATRIX_PARAM.sub(r"\1[REDACTED]", text)
     if "%" in text:
         text = _REDACT_VERDO_TOKEN_ENC.sub(_redact_verdo_enc_match, text)
         text = _REDACT_QS_VALUE.sub(_redact_encoded_qs_match, text)
@@ -331,6 +340,7 @@ def redact_secret(value: str | None) -> str:
     text = _REDACT_JWT_OR_JWE.sub("[REDACTED]", text)
     text = _REDACT_PROVIDER_TOKENS.sub("[REDACTED]", text)
     text = redact_url(text)
+    text = _REDACT_FORM_HEAD.sub(r"\1[REDACTED]", text)
     text = _REDACT_KV_SECRET.sub(_redact_kv_match, text)
     return text
 

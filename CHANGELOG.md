@@ -2,6 +2,12 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [1.9.5] - 2026-12-29
+
+### Sikkerhed & privatliv
+- **Udvidet hemmeligheds- og sessionsmaskering (`util.py`):** `redact_secret()` og `redact_url()` maskerer nu også JSON-/dict-citerede nøgler (bevarer gyldig JSON), URL-matrixparametre (`;jsessionid=`, `;wt3sessionid=`), start-af-body form-urlencoded felter (`SAMLResponse=`, `code_verifier=`), SOAP/XML-tags (`<Password>`, `<AccessToken>`, `<wt3SessionId>`) samt `sk-or-v*`- og `xox*`-tokens uden at ændre almindelig dansk målertelemetri.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.9.5`.
+
 ## [1.9.4] - 2026-12-28
 
 ### Rettet — Forsyning Online / Guldborgsund Forsyning parser & historik (#155)

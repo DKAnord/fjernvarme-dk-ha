@@ -155,11 +155,12 @@ _REDACT_PROVIDER_TOKENS = re.compile(
 )
 _REDACT_KV_SECRET = re.compile(
     r"(?<![A-Za-z0-9_])"
-    r"((?:[A-Za-z0-9_]{0,32}_)?(?:API_?KEY|CLIENT_?SECRET|ACCESS_?TOKEN|REFRESH_?TOKEN|ID_?TOKEN|"
-    r"AUTH_?TOKEN|TOKEN|JWT|SECRET|PASSWORD|PASSWD|PASS|PWD|ADGANGSKODE|KODEORD|"
-    r"OTP(?:_?CODE)?|PRIVATE_?KEY)"
-    r"\s*[:=]\s*)"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;\"'&<>]+)",
+    r"((?:[A-Za-z0-9_-]{0,32}[_-])?(?:API[_-]?KEY|CLIENT[_-]?SECRET|ACCESS[_-]?TOKEN|REFRESH[_-]?TOKEN|"
+    r"ID[_-]?TOKEN|AUTH[_-]?TOKEN|TOKEN|JWT|SECRET|PASSWORD|PASSWD|PASS|PWD|ADGANGSKODE|KODEORD|"
+    r"(?:WT3|J)?SESSION[_-]?ID|SET-COOKIE|COOKIE|SAML(?:RESPONSE|REQUEST)|CODE[_-]?VERIFIER|"
+    r"OTP(?:[_-]?CODE)?|PRIVATE[_-]?KEY)"
+    r"[\"']?\s*[:=]\s*)"
+    r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;\"'&<>]+)",
     re.IGNORECASE,
 )
 _PEM_BEGIN_RE = re.compile(
@@ -310,6 +311,13 @@ def redact_url(url: str | None) -> str:
     return text
 
 
+def _redact_kv_match(match: re.Match[str]) -> str:
+    prefix, val = match.group(1), match.group(2)
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+        return f"{prefix}{val[0]}[REDACTED]{val[0]}"
+    return f"{prefix}[REDACTED]"
+
+
 def redact_secret(value: str | None) -> str:
     """Redact bearer/basic/token auth, cookies, JWTs/JWEs, PEMs, API keys, KV secrets, and URLs."""
     if not value:
@@ -323,7 +331,7 @@ def redact_secret(value: str | None) -> str:
     text = _REDACT_JWT_OR_JWE.sub("[REDACTED]", text)
     text = _REDACT_PROVIDER_TOKENS.sub("[REDACTED]", text)
     text = redact_url(text)
-    text = _REDACT_KV_SECRET.sub(r"\1[REDACTED]", text)
+    text = _REDACT_KV_SECRET.sub(_redact_kv_match, text)
     return text
 
 

@@ -2,6 +2,14 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Rettet
+- **Bevar dagstotaler ved huller i timehistorik (`FV-01`, `statistics.py`):** `_stitch_daily_and_hourly()` vælger nu kilde pr. `Europe/Copenhagen`-døgn i stedet for et globalt cutover, så gyldige døgnværdier efter den første timedag ikke forsvinder.
+- **Prorater daglige volumenafgifter ved timebaseret energi (`FV-02`, `statistics.py`):** `build_cost_buckets()` matcher nu kun eksakte timetidsstempler for målte `hourly_m3`-rækker og fordeler `daily_stat_m3`/`daily_m3_history` via den eksisterende prorateringsregel.
+- **Eksakt UTC-timeslot-optælling ved DST i cache-skip (`FV-03`, `coordinator.py`):** `_cached_hourly_days_from_store()` tæller nu distinkte UTC-timer mod det lokale `Europe/Copenhagen`-døgns faktiske varighed (23/24/25 timer), så manglende timer eller duplikerede offset-stavemåder ikke blokerer refetch.
+- **Persistér saneret privat cache-migrering ved opstart (`FV-04`, `cache_store.py`, `coordinator.py`):** `CacheStore.async_load_and_migrate_legacy()` persisterer nu sanerede/migrerede ikke-tomme caches (og `coordinator.async_initialize_cache()` samler lagring i ét skriv sammen med evt. MWh→kWh-migrering).
+
 ## [1.9.5] - 2026-12-29
 
 ### Sikkerhed & privatliv

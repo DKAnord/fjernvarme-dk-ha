@@ -107,17 +107,17 @@ def _stitch_daily_and_hourly(
     daily_buckets: list[tuple[datetime, float]],
     hourly_buckets: list[tuple[datetime, float]],
 ) -> tuple[list[tuple[datetime, float]], bool]:
-    """Stitch older daily buckets strictly before the earliest hourly local day."""
+    """Use daily totals on local days without hourly observations."""
     if hourly_buckets and daily_buckets:
-        earliest_hourly_day = min(
+        hourly_days = {
             (s.astimezone(DK_TZ) if s.tzinfo else s).date() for s, _ in hourly_buckets
-        )
-        older_daily = [
+        }
+        uncovered_daily = [
             (s, v)
             for s, v in daily_buckets
-            if (s.astimezone(DK_TZ) if s.tzinfo else s).date() < earliest_hourly_day
+            if (s.astimezone(DK_TZ) if s.tzinfo else s).date() not in hourly_days
         ]
-        combined = sorted(older_daily + hourly_buckets, key=lambda pair: pair[0])
+        combined = sorted(uncovered_daily + hourly_buckets, key=lambda pair: pair[0])
         return combined, True
     if hourly_buckets:
         return hourly_buckets, True
@@ -284,7 +284,8 @@ def build_cost_buckets(
         cost_est.get("annual_return_temp"),
         cost_est.get("current_return_temp"),
     )
-    vol_buckets, _ = build_hybrid_volume_buckets(state)
+    # Daily statistics are midnight totals, not measured hourly volumes.
+    vol_buckets = hourly_points_to_buckets(state.get("hourly_m3") or [], complete_only=True)
     m3_by_start: dict[datetime, float] = {
         (hour_start_utc(s) if s.tzinfo else s): v for s, v in vol_buckets
     }
@@ -292,11 +293,13 @@ def build_cost_buckets(
         (s.astimezone(DK_TZ) if s.tzinfo else s).date().isoformat()
         for s in m3_by_start
     }
-    daily_m3 = (
+    daily_m3 = dict(
         state.get("daily_m3_history")
         if isinstance(state.get("daily_m3_history"), Mapping)
         else {}
     )
+    for start, volume in hourly_points_to_buckets(state.get("daily_stat_m3") or []):
+        daily_m3[start.astimezone(DK_TZ).date().isoformat()] = volume
     day_kwh_totals: dict[str, float] = {}
     day_bucket_counts: dict[str, int] = {}
     for start, kwh in energy_buckets:

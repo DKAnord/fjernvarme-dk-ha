@@ -376,7 +376,9 @@ class CacheStore:
         self._store = store
         self._legacy_paths = legacy_paths
 
-    async def async_load_and_migrate_legacy(self) -> tuple[dict[str, Any], bool]:
+    async def async_load_and_migrate_legacy(
+        self, *, persist_changes: bool = True
+    ) -> tuple[dict[str, Any], bool]:
         """Load private store, migrate any legacy www/ file, and run schema migration."""
         state = await self._store.async_load()
         migrated_legacy = False
@@ -385,7 +387,8 @@ class CacheStore:
                 read_legacy_www_cache, self._legacy_paths
             )
             if legacy:
-                state = sanitize_state_for_storage(legacy)
+                state = sanitize_cache(sanitize_state_for_storage(legacy))
+                migrate_cache_schema(state)
                 await self._store.async_save(state)
                 migrated_legacy = True
             else:
@@ -397,7 +400,10 @@ class CacheStore:
         clean = sanitize_cache(raw_state)
         cache_changed = clean != raw_state
         schema_changed = migrate_cache_schema(clean)
-        return clean, (migrated_legacy or cache_changed or schema_changed)
+        dirty = bool(raw_state) and (cache_changed or schema_changed)
+        if persist_changes and dirty:
+            await self._store.async_save(clean)
+        return clean, (migrated_legacy or dirty if persist_changes else dirty)
 
     async def async_load(self) -> dict[str, Any]:
         state = await self._store.async_load()

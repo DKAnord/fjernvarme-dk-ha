@@ -787,17 +787,21 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_initialize_cache(self) -> dict[str, Any]:
         """Load private store, migrate leftover www/ caches, and preload self.data."""
         async with self._get_state_lock():
-            state, _migrated = await self._cache_store().async_load_and_migrate_legacy()
+            state, needs_save = await self._cache_store().async_load_and_migrate_legacy(
+                persist_changes=False
+            )
             await async_load_utilities(self.hass)
             self._load_last_sync(state)
             state.update(self._meta_preserving_thresholds(state))
-            if _migrate_unscaled_kmd_cache(state):
+            unscaled_migrated = _migrate_unscaled_kmd_cache(state)
+            if unscaled_migrated:
                 try:
                     await self._async_import_statistics(state)
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.warning(
                         "Optional post-migration Energy statistics import failed: %s", err
                     )
+            if needs_save or unscaled_migrated:
                 await self._store.async_save(sanitize_state_for_storage(state))
             if self._initial_setup_complete is None:
                 self._initial_setup_complete = bool(
@@ -2132,19 +2136,31 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ------------------------------------------------------------------
     @staticmethod
     def _cached_hourly_days_from_store(state: Mapping[str, Any], key: str) -> set[str]:
-        by_day: dict[str, int] = {}
+        by_day: dict[dt_mod.date, set[datetime]] = {}
         store = state.get(key)
         if not isinstance(store, Mapping):
             return set()
         for start_s in store:
             try:
                 raw_dt = datetime.fromisoformat(str(start_s))
-                loc_dt = raw_dt.astimezone(DK_TZ) if raw_dt.tzinfo is not None else raw_dt.replace(tzinfo=DK_TZ)
-                day_iso = loc_dt.date().isoformat()
-            except ValueError:
+                if raw_dt.tzinfo is None:
+                    raw_dt = raw_dt.replace(tzinfo=DK_TZ)
+                utc_hour = raw_dt.astimezone(dt_mod.timezone.utc).replace(
+                    minute=0, second=0, microsecond=0
+                )
+                day = utc_hour.astimezone(DK_TZ).date()
+            except (ValueError, OverflowError):
                 continue
-            by_day[day_iso] = by_day.get(day_iso, 0) + 1
-        return {d for d, cnt in by_day.items() if cnt >= 23}
+            by_day.setdefault(day, set()).add(utc_hour)
+
+        complete = set()
+        for day, hours in by_day.items():
+            midnight = datetime.combine(day, dt_mod.time.min, tzinfo=DK_TZ)
+            following = midnight + timedelta(days=1)
+            duration = following.astimezone(dt_mod.timezone.utc) - midnight.astimezone(dt_mod.timezone.utc)
+            if len(hours) * timedelta(hours=1) == duration:
+                complete.add(day.isoformat())
+        return complete
 
     @classmethod
     def _cached_webtools_hourly_days(cls, state: Mapping[str, Any]) -> set[str]:

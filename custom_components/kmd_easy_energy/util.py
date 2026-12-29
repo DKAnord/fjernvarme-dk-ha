@@ -158,8 +158,16 @@ _REDACT_PROVIDER_TOKENS = re.compile(
     r"|npm_[A-Za-z0-9]{16,}"
     r"|(?:AKIA|ASIA)[0-9A-Z]{16}"
     r"|sk[-_](?:test|live|proj|svcacct|ant-api\d+)[-_A-Za-z0-9]{8,}"
+    r"|sk-or-v\d+-[A-Za-z0-9_-]{16,}"
+    r"|xox[baprs]-[0-9A-Za-z-]{20,}"
     r"|whsec_[A-Za-z0-9]{10,}"
     r")(?![A-Za-z0-9_-])"
+)
+_REDACT_XML_SECRET = re.compile(
+    r"<((?:[A-Za-z0-9_.-]+:)?(?:Password|Passwd|Access[_-]?Token|Refresh[_-]?Token|"
+    r"Id[_-]?Token|Auth[_-]?Token|Token|Client[_-]?Secret|Api[_-]?Key|Secret|"
+    r"(?:wt3|j)?Session[_-]?Id|Otp(?:[_-]?Code)?|Cpr))>[^<]+</\1>",
+    re.IGNORECASE,
 )
 _REDACT_KV_SECRET = re.compile(
     r"(?<![A-Za-z0-9_])"
@@ -341,6 +349,7 @@ def redact_secret(value: str | None) -> str:
     text = _REDACT_PROVIDER_TOKENS.sub("[REDACTED]", text)
     text = redact_url(text)
     text = _REDACT_FORM_HEAD.sub(r"\1[REDACTED]", text)
+    text = _REDACT_XML_SECRET.sub(r"<\1>[REDACTED]</\1>", text)
     text = _REDACT_KV_SECRET.sub(_redact_kv_match, text)
     return text
 

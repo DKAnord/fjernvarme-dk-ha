@@ -146,3 +146,83 @@ def test_legacy_www_cache_paths_validates_utility_id(tmp_path: Path) -> None:
         paths = legacy_www_cache_paths(hass, bad_uid)
         assert len(paths) == 1
         assert paths[0].name == "kmd_easy_energy_cache.json"
+
+
+def test_redact_json_form_matrix_and_xml_secrets() -> None:
+    import json
+
+    json_payloads = [
+        ('{"access_token": "json_atok_987654321", "expires_in": 3600}', ("json_atok_987654321",), "expires_in", 3600),
+        ('{"verdo_password": "VerdoJsonPass2026!", "customer": "100"}', ("VerdoJsonPass2026!",), "customer", "100"),
+        (
+            '{"refresh_token": "rt_json_11223344", "client_secret": "cs_json_55667788"}',
+            ("rt_json_11223344", "cs_json_55667788"),
+            None,
+            None,
+        ),
+        ('{"x-api-key": "xkey_json_abcdef1234", "status": 403}', ("xkey_json_abcdef1234",), "status", 403),
+        (
+            '{"Set-Cookie": ".ASPXAUTH=ASPX_JSON_SECRET_99; Path=/; HttpOnly", "ok": false}',
+            ("ASPX_JSON_SECRET_99",),
+            "ok",
+            False,
+        ),
+    ]
+    for raw, secrets, keep_key, keep_val in json_payloads:
+        out = redact_secret(raw)
+        for sec in secrets:
+            assert sec not in out
+        parsed = json.loads(out)
+        if keep_key is not None:
+            assert parsed[keep_key] == keep_val
+
+    pydict_out = redact_secret("{'wt3SessionId': 'wt3_pydict_secret_77', 'unit': 'MWh'}")
+    assert "wt3_pydict_secret_77" not in pydict_out
+    assert "'unit': 'MWh'" in pydict_out
+
+    saml_out = redact_secret("SAMLResponse=PHNhbWxwOlNlY3JldFBheWxvYWQ=&RelayState=relay_tok_11")
+    assert "PHNhbWxwOlNlY3JldFBheWxvYWQ=" not in saml_out
+    assert "relay_tok_11" not in saml_out
+
+    pkce_out = redact_secret("code_verifier=pkce_head_verifier_998877&grant_type=authorization_code")
+    assert "pkce_head_verifier_998877" not in pkce_out
+    assert "grant_type=authorization_code" in pkce_out
+
+    matrix_out = redact_url(
+        "https://portal.forsyning.dk/api/data;jsessionid=JSESS_MATRIX_9988;wt3sessionid=WT3_MAT_77?from=2026-01-01"
+    )
+    assert "JSESS_MATRIX_9988" not in matrix_out
+    assert "WT3_MAT_77" not in matrix_out
+    assert "from=2026-01-01" in matrix_out
+
+    xml_out = redact_secret(
+        "<Login><Password>SoapPass_2026!</Password><AccessToken>SoapTok_8899</AccessToken><Unit>MWh</Unit></Login>"
+    )
+    assert "SoapPass_2026!" not in xml_out
+    assert "SoapTok_8899" not in xml_out
+    assert "<Unit>MWh</Unit>" in xml_out
+
+    xml_sess_out = redact_secret("<Fault><wt3SessionId>wt3_soap_5544</wt3SessionId><Code>401</Code></Fault>")
+    assert "wt3_soap_5544" not in xml_sess_out
+    assert "<Code>401</Code>" in xml_sess_out
+
+    fake_or = "sk-or-" + "v1-" + "0123456789abcdef" * 2
+    fake_slack = "xoxb-" + "1234567890-" + "1234567890123-" + "FakeTestToken123456789012"
+    tok_out = redact_secret(f"err {fake_or} hook {fake_slack}")
+    assert "0123456789abcdef0123456789abcdef" not in tok_out
+    assert "FakeTestToken123456789012" not in tok_out
+
+    for benign_secret in (
+        "Årsforbrug 2026: 14,82 MWh (afkøling 34,2 °C, fremløb 68,5 °C, retur 34,3 °C)",
+        '{"utility": "kredslob", "energy_kwh": 14820.5, "return_temp_c": 34.3, "tariff_zone": "normal"}',
+        '{"token_bucket_capacity": 60, "password_policy_min_length": 12, "key_count": 3}',
+        "<MeterReading><Unit>MWh</Unit><Value>12.45</Value><Status>OK</Status></MeterReading>",
+        "grant_type=client_credentials&scope=meter.read&unit=MWh",
+    ):
+        assert redact_secret(benign_secret) == benign_secret
+
+    for benign_url in (
+        "https://minvarme.kredslob.dk/forbrug/oversigt?year=2026&unit=kWh&resolution=hour",
+        "https://www.fh.dk/selvbetjening/mit-fh?plant=156&utility=1",
+    ):
+        assert redact_url(benign_url) == benign_url

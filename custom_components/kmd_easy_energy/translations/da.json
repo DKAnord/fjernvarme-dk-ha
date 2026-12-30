@@ -383,6 +383,12 @@
       "effective_energy_price": {
         "name": "Effektiv varmepris"
       },
+      "annual_fixed_fee": {
+        "name": "Fast årsbidrag"
+      },
+      "monthly_fixed_fee": {
+        "name": "Fast månedsbidrag"
+      },
       "latest_day_cost": {
         "name": "Estimeret udgift (seneste døgn)"
       },

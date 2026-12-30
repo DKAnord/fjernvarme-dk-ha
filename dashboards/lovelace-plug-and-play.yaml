@@ -38,3 +38,22 @@ views:
 #   tap_action:
 #     action: perform-action
 #     perform_action: kmd_easy_energy.sync
+
+# Option C: Home Assistant 2027.1+ Native Heat Energy Dashboard Snippet
+# First configure your heat source + fixed cost in Settings > Dashboards > Energy
+# (Heat: `kmd_easy_energy:energy_<entry_id>`, Total cost: `kmd_easy_energy:cost_<entry_id>`,
+# Fixed cost monthly: `sensor.<utility>_monthly_fixed_fee` or annual: `sensor.<utility>_annual_fixed_fee`).
+#
+# - type: energy-date-selection
+#   collection_key: energy_heat_custom
+# - type: energy-compare
+#   collection_key: energy_heat_custom
+# - type: energy-resource-graph
+#   resource: heat
+#   title: Fjernvarmeforbrug & pris
+#   collection_key: energy_heat_custom
+# - type: energy-sources-table
+#   title: Varmekilder & faste bidrag
+#   types:
+#     - heat
+#   collection_key: energy_heat_custom

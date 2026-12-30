@@ -1913,6 +1913,34 @@
                 <button class="btn" id="obFbCopyBtn">${this._fbCopied ? (isEn ? "✅ Copied!" : "✅ Kopieret!") : (isEn ? "📋 Copy technical report" : "📋 Kopiér teknisk rapport")}</button>
               </div>
             </div>`;
+      const slugEntryId = a.entry_id ? String(a.entry_id).toLowerCase().replace(/[^a-z0-9_]/g, "_") : "";
+      const energyStatId = a.energy_statistic_id || (slugEntryId ? `kmd_easy_energy:energy_${slugEntryId}` : "");
+      const costStatId = a.cost_statistic_id || (slugEntryId ? `kmd_easy_energy:cost_${slugEntryId}` : "");
+      const rawMonthlyFeeEnt = this._findRelatedEntity(st, ["monthly_fixed_fee", "fast_manedsbidrag"]);
+      const rawAnnualFeeEnt = this._findRelatedEntity(st, ["annual_fixed_fee", "fast_arsbidrag"]);
+      const monthlyFeeEnt = rawMonthlyFeeEnt && rawMonthlyFeeEnt !== st?.entity_id ? rawMonthlyFeeEnt : "";
+      const annualFeeEnt = rawAnnualFeeEnt && rawAnnualFeeEnt !== st?.entity_id ? rawAnnualFeeEnt : "";
+      const energyDashGuide = (!isInitialSetup && energyStatId) ? `
+            <details class="ob-manual" data-section="energy-dashboard-guide">
+              <summary>${isEn ? "⚡ Home Assistant Energy Dashboard (Heat · HA 2027.1+)" : "⚡ Home Assistant Energi-dashboard (Fjernvarme · HA 2027.1+)"}</summary>
+              <div class="ob-note" style="margin:8px 0">
+                ${isEn
+                  ? `Add these sources under <b>Settings → Dashboards → Energy → Heat</b>:<br/>
+                  • <b>Heat consumption (kWh):</b> <code>${esc(energyStatId)}</code><br/>
+                  • <b>Total variable costs (DKK):</b> <code>${esc(costStatId)}</code><br/>
+                  ${monthlyFeeEnt || annualFeeEnt ? `• <b>Fixed costs:</b> ${monthlyFeeEnt ? `<code>${esc(monthlyFeeEnt)}</code> (DKK/month)` : ""}${monthlyFeeEnt && annualFeeEnt ? " / " : ""}${annualFeeEnt ? `<code>${esc(annualFeeEnt)}</code> (DKK/year)` : ""}<br/>` : ""}
+                  <span style="opacity:.85">Using the legacy Gas workaround? Accept the HA 2027.1 Repair to migrate history to Heat.</span>`
+                  : `Tilføj disse kilder under <b>Indstillinger → Dashboards → Energi → Varme (Heat)</b>:<br/>
+                  • <b>Varmeforbrug (kWh):</b> <code>${esc(energyStatId)}</code><br/>
+                  • <b>Samlede variable omkostninger (DKK):</b> <code>${esc(costStatId)}</code><br/>
+                  ${monthlyFeeEnt || annualFeeEnt ? `• <b>Faste omkostninger:</b> ${monthlyFeeEnt ? `<code>${esc(monthlyFeeEnt)}</code> (DKK/month)` : ""}${monthlyFeeEnt && annualFeeEnt ? " / " : ""}${annualFeeEnt ? `<code>${esc(annualFeeEnt)}</code> (DKK/year)` : ""}<br/>` : ""}
+                  <span style="opacity:.85">Bruger du stadig Gas-løsningen? Godkend HA 2027.1-reparationen for at flytte historik til Varme.</span>`}
+                <div class="tb-actions" style="margin-top:8px">
+                  <button type="button" class="btn" data-nav="/energy/heat">🔥 ${isEn ? "Open Heat tab" : "Åbn Varme-fane"}</button>
+                  <button type="button" class="btn" data-nav="/config/energy">⚙️ ${isEn ? "Energy settings" : "Energi-indstillinger"}</button>
+                </div>
+              </div>
+            </details>` : "";
       const efOnboard = `
           <div class="onboard" id="onboardCard"${!isInitialSetup ? ` role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(isEn ? "Utility settings" : "Værk & indstillinger")}"` : ""}>
             <div class="ob-head">
@@ -1976,7 +2004,7 @@
                   <button class="btn" id="saveTariffBtn">${isEn ? "💾 Save price &amp; return limits" : "💾 Gem pris &amp; returkrav"}</button>
                 </div>
               </div>
-            </details>${feedbackFooter}
+            </details>${energyDashGuide}${feedbackFooter}
           </div>`;
       const syncNudge = (syncReminder && !hasSyncMsg && syncReminderMsg)
         ? `<div class="sync-nudge" role="status"><span aria-hidden="true">💧</span><span>${esc(syncReminderMsg)}</span></div>`
@@ -2492,7 +2520,7 @@
               <div style="margin-top:8px">
                 <button class="btn primary" id="saveTokenBtn">${isEn ? "▶️ Sync once with token" : "▶️ Synkroniser én gang med token"}</button>
               </div>
-            </details>` : ""}${feedbackFooter}
+            </details>` : ""}${energyDashGuide}${feedbackFooter}
           </div>` : `
           <div class="banner">
             <div class="bn-main" id="syncTap" role="button" tabindex="0" title="${isEn ? "Tap to sync" : "Tryk for at synkronisere"}" aria-label="${esc(bannerTitle)}">
@@ -3069,6 +3097,9 @@
             open();
           }
         });
+      });
+      this.shadowRoot.querySelectorAll("[data-nav]").forEach((el) => {
+        el.addEventListener("click", () => dfNavigate(el.dataset.nav));
       });
 
       const sel = this.shadowRoot.getElementById("utilSel");
@@ -4758,6 +4789,7 @@
             <div id="dfEmbeddedHeatHost" class="df-heat-host"></div>
             <div class="ufoot">
               <button type="button" class="foot-btn df-foot-back" data-modal-close="1">‹ ${isEn ? "Back" : "Tilbage"}</button>
+              <button type="button" class="foot-btn" data-href="/energy/heat">🔥 ${isEn ? "HA Energy (Heat)" : "HA Energi (Varme)"}</button>
             </div>
           </div>
         `;

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
+import math
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -45,6 +46,11 @@ from .insights import (
     cooling_motivation_status,
     copenhagen_today,
     motivation_margin_c,
+)
+from .statistics import (
+    cost_statistic_id,
+    energy_statistic_id,
+    volume_statistic_id,
 )
 
 
@@ -89,6 +95,8 @@ SENSOR_CAPABILITY: dict[str, str | tuple[str, ...]] = {
     "KMDMotivationBonusSensor": (CAP_TEMPERATURES, CAP_COOLING),
     "KMDEnergyPriceSensor": CAP_COST,
     "KMDEffectivePriceSensor": CAP_COST,
+    "KMDAnnualFixedFeeSensor": CAP_COST,
+    "KMDMonthlyFixedFeeSensor": CAP_COST,
     "KMDLatestDayCostSensor": CAP_COST,
     "KMDMonthCostSensor": CAP_COST,
     "KMDYearCostSensor": CAP_COST,
@@ -156,6 +164,8 @@ def sensors_for(coordinator: KMDEasyEnergyCoordinator, entry: ConfigEntry) -> li
         KMDHDDSensor,
         KMDEnergyPriceSensor,
         KMDEffectivePriceSensor,
+        KMDAnnualFixedFeeSensor,
+        KMDMonthlyFixedFeeSensor,
         KMDLatestDayCostSensor,
         KMDMonthCostSensor,
         KMDYearCostSensor,
@@ -276,6 +286,9 @@ class KMDBaseSensor(CoordinatorEntity[KMDEasyEnergyCoordinator], SensorEntity):
             "dhw_baseload_kwh_day",
             "est_annual_bonus_penalty_kr",
             "margin_to_threshold_c",
+            "energy_statistic_id",
+            "cost_statistic_id",
+            "volume_statistic_id",
         }
     )
 
@@ -510,6 +523,9 @@ class KMDOverviewSensor(KMDBaseSensor):
             "tariff": data.get("tariff") or {},
             "est_annual_bonus_penalty_kr": motiv["est_annual_bonus_penalty_kr"],
             "margin_to_threshold_c": motiv["margin_to_threshold_c"],
+            "energy_statistic_id": energy_statistic_id(self._entry.entry_id),
+            "cost_statistic_id": cost_statistic_id(self._entry.entry_id),
+            "volume_statistic_id": volume_statistic_id(self._entry.entry_id),
             "has_mitid_username": bool(data.get("has_mitid_username", False)),
             "mitid_username_masked": data.get("mitid_username_masked", ""),
             "notify_service": data.get("notify_service", ""),
@@ -1130,6 +1146,82 @@ class KMDEffectivePriceSensor(KMDBaseSensor):
             "current_return_temp": est.get("current_return_temp"),
             "annual_return_temp": est.get("annual_return_temp"),
             "return_temp_basis": est.get("return_temp_basis"),
+        }
+
+
+def _tariff_annual_fixed_fee(data: Mapping[str, Any] | None) -> float | None:
+    tariff = (data or {}).get("tariff")
+    if not isinstance(tariff, Mapping):
+        return None
+    val = tariff.get("annual_fixed_fee_dkk")
+    if not _is_sensor_num(val):
+        return None
+    fval = float(val)
+    if not math.isfinite(fval) or fval < 0:
+        return None
+    return fval
+
+
+class KMDAnnualFixedFeeSensor(KMDBaseSensor):
+    """Total annual fixed fee in DKK/year (HA 2027.1+ Energy fixed cost compatible)."""
+
+    _attr_translation_key = "annual_fixed_fee"
+    _attr_native_unit_of_measurement = "DKK/year"
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:calendar-clock"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_annual_fixed_fee"
+
+    @property
+    def native_value(self) -> float | None:
+        val = _tariff_annual_fixed_fee(self.coordinator.data)
+        return round(val, 2) if val is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        tariff = (self.coordinator.data or {}).get("tariff") or {}
+        val = _tariff_annual_fixed_fee(self.coordinator.data)
+        return {
+            "fixed_fee_dkk_per_year": tariff.get("fixed_fee_dkk_per_year"),
+            "fixed_fee_dkk_per_m2_year": tariff.get("fixed_fee_dkk_per_m2_year"),
+            "heated_area_m2": tariff.get("heated_area_m2"),
+            "fixed_fee_source": tariff.get("fixed_fee_source"),
+            "fixed_fees_complete": tariff.get("fixed_fees_complete"),
+            "monthly_equivalent_dkk": round(val / 12.0, 2) if val is not None else None,
+        }
+
+
+class KMDMonthlyFixedFeeSensor(KMDBaseSensor):
+    """Monthly equivalent fixed fee in DKK/month (HA 2027.1+ Energy fixed cost compatible)."""
+
+    _attr_translation_key = "monthly_fixed_fee"
+    _attr_native_unit_of_measurement = "DKK/month"
+    _attr_device_class = None
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:calendar-month"
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_monthly_fixed_fee"
+
+    @property
+    def native_value(self) -> float | None:
+        val = _tariff_annual_fixed_fee(self.coordinator.data)
+        return round(val / 12.0, 2) if val is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        tariff = (self.coordinator.data or {}).get("tariff") or {}
+        val = _tariff_annual_fixed_fee(self.coordinator.data)
+        return {
+            "annual_fixed_fee_dkk": round(val, 2) if val is not None else None,
+            "fixed_fee_source": tariff.get("fixed_fee_source"),
+            "fixed_fees_complete": tariff.get("fixed_fees_complete"),
         }
 
 

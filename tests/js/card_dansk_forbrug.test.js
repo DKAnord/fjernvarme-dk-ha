@@ -279,6 +279,7 @@ async function run() {
   mHtml = card3.shadowRoot.innerHTML;
   assert.ok(mHtml.includes('data-modal="heat"'), "switches to heat modal");
   assert.ok(mHtml.includes('id="dfModalBack"') && mHtml.includes("df-foot-back"), "heat modal has top & footer Back buttons");
+  assert.ok(mHtml.includes('data-href="/energy/heat"'), "heat modal includes direct link to /energy/heat");
   const heatHost = card3.shadowRoot.getElementById("dfEmbeddedHeatHost");
   assert.ok(heatHost && heatHost.children.length === 1, "mounts embedded kmd-easy-energy-card");
   assert.strictEqual(heatHost.children[0]._config.entity, "sensor.kredslob_overview", "passes heat entity to embedded card");

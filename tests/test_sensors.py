@@ -559,3 +559,65 @@ def test_tier3_motivation_bonus_annual_rt_and_energisignatur_sensors() -> None:
     cool_bonus = KMDMotivationBonusSensor(cool_coord, entry)
     assert cool_bonus.native_value == 400.0  # +400 kr penalty
     assert cool_bonus.extra_state_attributes["margin_to_threshold_c"] == -4.0
+
+
+def test_fixed_fee_sensors_and_energy_statistic_ids() -> None:
+    from kmd_easy_energy.sensor import (
+        KMDAnnualFixedFeeSensor,
+        KMDMonthlyFixedFeeSensor,
+        KMDOverviewSensor,
+    )
+
+    entry = _entry()
+    coord = _coord(
+        {
+            "tariff": {
+                "annual_fixed_fee_dkk": 1060.0,
+                "fixed_fee_dkk_per_year": 1060.0,
+                "fixed_fee_dkk_per_m2_year": 23.75,
+                "heated_area_m2": None,
+                "fixed_fee_source": "manual",
+                "fixed_fees_complete": False,
+            }
+        }
+    )
+    annual = KMDAnnualFixedFeeSensor(coord, entry)
+    monthly = KMDMonthlyFixedFeeSensor(coord, entry)
+    assert annual.native_value == 1060.0
+    assert annual.native_unit_of_measurement == "DKK/year"
+    assert annual.device_class is None
+    assert annual.state_class == SensorStateClass.MEASUREMENT
+    assert annual.extra_state_attributes["monthly_equivalent_dkk"] == 88.33
+    assert annual.extra_state_attributes["fixed_fee_dkk_per_m2_year"] == 23.75
+    assert annual.extra_state_attributes["fixed_fees_complete"] is False
+
+    assert monthly.native_value == 88.33
+    assert monthly.native_unit_of_measurement == "DKK/month"
+    assert monthly.device_class is None
+    assert monthly.state_class == SensorStateClass.MEASUREMENT
+    assert monthly.extra_state_attributes["annual_fixed_fee_dkk"] == 1060.0
+    assert monthly.extra_state_attributes["fixed_fee_source"] == "manual"
+
+    zero_coord = _coord({"tariff": {"annual_fixed_fee_dkk": 0.0}})
+    assert KMDAnnualFixedFeeSensor(zero_coord, entry).native_value == 0.0
+    assert KMDMonthlyFixedFeeSensor(zero_coord, entry).native_value == 0.0
+
+    missing_coord = _coord({})
+    assert KMDAnnualFixedFeeSensor(missing_coord, entry).native_value is None
+    assert KMDMonthlyFixedFeeSensor(missing_coord, entry).native_value is None
+
+    nan_coord = _coord({"tariff": {"annual_fixed_fee_dkk": float("nan")}})
+    assert KMDAnnualFixedFeeSensor(nan_coord, entry).native_value is None
+    assert KMDMonthlyFixedFeeSensor(nan_coord, entry).native_value is None
+
+    neg_coord = _coord({"tariff": {"annual_fixed_fee_dkk": -10.0}})
+    assert KMDAnnualFixedFeeSensor(neg_coord, entry).native_value is None
+    assert KMDMonthlyFixedFeeSensor(neg_coord, entry).native_value is None
+
+    ov_attrs = KMDOverviewSensor(coord, entry).extra_state_attributes
+    assert ov_attrs["energy_statistic_id"] == "kmd_easy_energy:energy_test_entry"
+    assert ov_attrs["cost_statistic_id"] == "kmd_easy_energy:cost_test_entry"
+    assert ov_attrs["volume_statistic_id"] == "kmd_easy_energy:volume_test_entry"
+    assert "energy_statistic_id" in KMDOverviewSensor._unrecorded_attributes
+    assert "cost_statistic_id" in KMDOverviewSensor._unrecorded_attributes
+    assert "volume_statistic_id" in KMDOverviewSensor._unrecorded_attributes

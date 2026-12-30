@@ -383,6 +383,12 @@
       "effective_energy_price": {
         "name": "Effective heat price"
       },
+      "annual_fixed_fee": {
+        "name": "Annual fixed fee"
+      },
+      "monthly_fixed_fee": {
+        "name": "Monthly fixed fee"
+      },
       "latest_day_cost": {
         "name": "Estimated cost (latest day)"
       },

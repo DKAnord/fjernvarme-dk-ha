@@ -2,6 +2,14 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet — Klar til Home Assistant 2027.1 Fjernvarme (Heat) Energy-dashboard
+- **Nye fast-bidragssensorer (`sensor.py`):** Tilføjet `KMDAnnualFixedFeeSensor` (`DKK/year`) og `KMDMonthlyFixedFeeSensor` (`DKK/month`) med `state_class: measurement` og `device_class: None`, så de virker direkte med Home Assistant 2027.1's **Faste omkostninger (Fixed costs)** for **Varme (Heat)**.
+- **Eksponerede Energy-statistik-ID'er:** `KMDOverviewSensor` eksponerer nu `energy_statistic_id`, `cost_statistic_id` og `volume_statistic_id` (markeret i `_unrecorded_attributes`) for nem opsætning i HA 2027.1+.
+- **Frontend-kort & guide (`kmd-easy-energy-card.js`):** Tilføjet foldbar `HA 2027.1+ Energi-dashboard`-opsætningsguide i indstillingsdialogen (begge onboarding-visninger) med direkte genveje til `/energy/heat` og `/config/energy`, samt en **HA Energi (Varme)**-knap i `custom:dansk-forbrug-card`'s varme-modal.
+- **Dokumentation & Lovelace-eksempel:** Opdateret `README.md` og `dashboards/lovelace-plug-and-play.yaml` med native HA 2027.1 `heat`-kort og opsætning af faste omkostninger.
+
 ## [1.9.6] - 2026-12-29
 
 ### Rettet

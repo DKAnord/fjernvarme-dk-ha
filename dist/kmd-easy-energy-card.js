@@ -1915,11 +1915,14 @@
             </div>`;
       const slugEntryId = a.entry_id ? String(a.entry_id).toLowerCase().replace(/[^a-z0-9_]/g, "_") : "";
       const energyStatId = a.energy_statistic_id || (slugEntryId ? `kmd_easy_energy:energy_${slugEntryId}` : "");
-      const costStatId = a.cost_statistic_id || (slugEntryId ? `kmd_easy_energy:cost_${slugEntryId}` : "");
+      const costStatId = has("cost") ? (a.cost_statistic_id || (slugEntryId ? `kmd_easy_energy:cost_${slugEntryId}` : "")) : "";
       const rawMonthlyFeeEnt = this._findRelatedEntity(st, ["monthly_fixed_fee", "fast_manedsbidrag"]);
       const rawAnnualFeeEnt = this._findRelatedEntity(st, ["annual_fixed_fee", "fast_arsbidrag"]);
       const monthlyFeeEnt = rawMonthlyFeeEnt && rawMonthlyFeeEnt !== st?.entity_id ? rawMonthlyFeeEnt : "";
       const annualFeeEnt = rawAnnualFeeEnt && rawAnnualFeeEnt !== st?.entity_id ? rawAnnualFeeEnt : "";
+      const hasFixedFeeVal = Number(tariffObj.annual_fixed_fee_dkk) > 0;
+      const fixedFeeNoteEn = hasFixedFeeVal ? "" : " <i>(fill in heated area / subscription above)</i>";
+      const fixedFeeNoteDa = hasFixedFeeVal ? "" : " <i>(udfyld boligareal / abonnement ovenfor)</i>";
       const energyDashGuide = (!isInitialSetup && energyStatId) ? `
             <details class="ob-manual" data-section="energy-dashboard-guide">
               <summary>${isEn ? "⚡ Home Assistant Energy Dashboard (Heat · HA 2027.1+)" : "⚡ Home Assistant Energi-dashboard (Fjernvarme · HA 2027.1+)"}</summary>
@@ -1927,14 +1930,14 @@
                 ${isEn
                   ? `Add these sources under <b>Settings → Dashboards → Energy → Heat</b>:<br/>
                   • <b>Heat consumption (kWh):</b> <code>${esc(energyStatId)}</code><br/>
-                  • <b>Total variable costs (DKK):</b> <code>${esc(costStatId)}</code><br/>
-                  ${monthlyFeeEnt || annualFeeEnt ? `• <b>Fixed costs:</b> ${monthlyFeeEnt ? `<code>${esc(monthlyFeeEnt)}</code> (DKK/month)` : ""}${monthlyFeeEnt && annualFeeEnt ? " / " : ""}${annualFeeEnt ? `<code>${esc(annualFeeEnt)}</code> (DKK/year)` : ""}<br/>` : ""}
-                  <span style="opacity:.85">Using the legacy Gas workaround? Accept the HA 2027.1 Repair to migrate history to Heat.</span>`
+                  ${costStatId ? `• <b>Total variable costs (DKK):</b> <code>${esc(costStatId)}</code><br/>` : ""}
+                  ${monthlyFeeEnt || annualFeeEnt ? `• <b>Fixed costs:</b> ${monthlyFeeEnt ? `<code>${esc(monthlyFeeEnt)}</code> (DKK/month)` : ""}${monthlyFeeEnt && annualFeeEnt ? " / " : ""}${annualFeeEnt ? `<code>${esc(annualFeeEnt)}</code> (DKK/year)` : ""}${fixedFeeNoteEn}<br/>` : ""}
+                  <i>Using the legacy Gas workaround? Accept the HA 2027.1 Repair to migrate history to Heat.</i>`
                   : `Tilføj disse kilder under <b>Indstillinger → Dashboards → Energi → Varme (Heat)</b>:<br/>
                   • <b>Varmeforbrug (kWh):</b> <code>${esc(energyStatId)}</code><br/>
-                  • <b>Samlede variable omkostninger (DKK):</b> <code>${esc(costStatId)}</code><br/>
-                  ${monthlyFeeEnt || annualFeeEnt ? `• <b>Faste omkostninger:</b> ${monthlyFeeEnt ? `<code>${esc(monthlyFeeEnt)}</code> (DKK/month)` : ""}${monthlyFeeEnt && annualFeeEnt ? " / " : ""}${annualFeeEnt ? `<code>${esc(annualFeeEnt)}</code> (DKK/year)` : ""}<br/>` : ""}
-                  <span style="opacity:.85">Bruger du stadig Gas-løsningen? Godkend HA 2027.1-reparationen for at flytte historik til Varme.</span>`}
+                  ${costStatId ? `• <b>Samlede variable omkostninger (DKK):</b> <code>${esc(costStatId)}</code><br/>` : ""}
+                  ${monthlyFeeEnt || annualFeeEnt ? `• <b>Faste omkostninger:</b> ${monthlyFeeEnt ? `<code>${esc(monthlyFeeEnt)}</code> (DKK/month)` : ""}${monthlyFeeEnt && annualFeeEnt ? " / " : ""}${annualFeeEnt ? `<code>${esc(annualFeeEnt)}</code> (DKK/year)` : ""}${fixedFeeNoteDa}<br/>` : ""}
+                  <i>Bruger du stadig Gas-løsningen? Godkend HA 2027.1-reparationen for at flytte historik til Varme.</i>`}
                 <div class="tb-actions" style="margin-top:8px">
                   <button type="button" class="btn" data-nav="/energy/heat">🔥 ${isEn ? "Open Heat tab" : "Åbn Varme-fane"}</button>
                   <button type="button" class="btn" data-nav="/config/energy">⚙️ ${isEn ? "Energy settings" : "Energi-indstillinger"}</button>
@@ -3099,7 +3102,13 @@
         });
       });
       this.shadowRoot.querySelectorAll("[data-nav]").forEach((el) => {
-        el.addEventListener("click", () => dfNavigate(el.dataset.nav));
+        el.addEventListener("click", () => {
+          if (this._setupOpen) {
+            this._setupOpen = false;
+            this._syncSetupEscListener(false);
+          }
+          dfNavigate(el.dataset.nav);
+        });
       });
 
       const sel = this.shadowRoot.getElementById("utilSel");

@@ -1183,7 +1183,8 @@ class KMDAnnualFixedFeeSensor(KMDBaseSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        tariff = (self.coordinator.data or {}).get("tariff") or {}
+        raw_tariff = (self.coordinator.data or {}).get("tariff")
+        tariff = raw_tariff if isinstance(raw_tariff, Mapping) else {}
         val = _tariff_annual_fixed_fee(self.coordinator.data)
         return {
             "fixed_fee_dkk_per_year": tariff.get("fixed_fee_dkk_per_year"),
@@ -1216,7 +1217,8 @@ class KMDMonthlyFixedFeeSensor(KMDBaseSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        tariff = (self.coordinator.data or {}).get("tariff") or {}
+        raw_tariff = (self.coordinator.data or {}).get("tariff")
+        tariff = raw_tariff if isinstance(raw_tariff, Mapping) else {}
         val = _tariff_annual_fixed_fee(self.coordinator.data)
         return {
             "annual_fixed_fee_dkk": round(val, 2) if val is not None else None,

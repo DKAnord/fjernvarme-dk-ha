@@ -614,6 +614,14 @@ def test_fixed_fee_sensors_and_energy_statistic_ids() -> None:
     assert KMDAnnualFixedFeeSensor(neg_coord, entry).native_value is None
     assert KMDMonthlyFixedFeeSensor(neg_coord, entry).native_value is None
 
+    bad_tariff_coord = _coord({"tariff": "invalid"})
+    bad_annual = KMDAnnualFixedFeeSensor(bad_tariff_coord, entry)
+    bad_monthly = KMDMonthlyFixedFeeSensor(bad_tariff_coord, entry)
+    assert bad_annual.native_value is None
+    assert bad_monthly.native_value is None
+    assert bad_annual.extra_state_attributes["monthly_equivalent_dkk"] is None
+    assert bad_monthly.extra_state_attributes["annual_fixed_fee_dkk"] is None
+
     ov_attrs = KMDOverviewSensor(coord, entry).extra_state_attributes
     assert ov_attrs["energy_statistic_id"] == "kmd_easy_energy:energy_test_entry"
     assert ov_attrs["cost_statistic_id"] == "kmd_easy_energy:cost_test_entry"

@@ -1612,7 +1612,40 @@ assert.ok(!minimalNo124Html.includes('data-kpi="cooling"'), "no cooling KPI with
     assert.ok(html.includes("sensor.kredslob_annual_fixed_fee"), `${label}: guide shows annual fixed fee entity`);
     assert.ok(html.includes('data-nav="/energy/heat"'), `${label}: guide links to /energy/heat`);
     assert.ok(html.includes('data-nav="/config/energy"'), `${label}: guide links to /config/energy`);
+    assert.ok(html.includes("udfyld boligareal / abonnement ovenfor"), `${label}: zero fixed fee shows inline hint`);
+    assert.ok(!html.includes("opacity:.85"), `${label}: no low-opacity span inside muted .ob-note`);
+
+    const navHeatBtn = card.shadowRoot.querySelector('[data-nav="/energy/heat"]');
+    assert.ok(navHeatBtn, `${label}: /energy/heat nav button exists`);
+    navHeatBtn.click();
+    assert.strictEqual(card._setupOpen, false, `${label}: clicking [data-nav] closes settings modal`);
+    assert.strictEqual(card._onSetupEscKey, null, `${label}: clicking [data-nav] detaches Escape listener`);
   }
+
+  // Without "cost" capability, cost_statistic_id is omitted; positive fixed fee hides inline hint.
+  const noCostHass = mkHass({
+    backend: "kmd",
+    utility_id: "kredslob",
+    utility_status: "confirmed",
+    entry_id: "01TESTENTRYID",
+    initial_setup_complete: true,
+    energy_statistic_id: "kmd_easy_energy:energy_01testentryid",
+    cost_statistic_id: "kmd_easy_energy:cost_01testentryid",
+    tariff: { annual_fixed_fee_dkk: 1060 },
+    annual: { "2026": 12000 },
+    monthly: { "2026": { Jan: 1500 } },
+    daily: { days: { "1": 40 }, month: "Dec 2026", total: 40, gennemsnit: 40 },
+    capabilities: ["mitid", "daily", "monthly"],
+  }, []);
+  noCostHass.user = { is_admin: true };
+  noCostHass.states["sensor.kredslob_monthly_fixed_fee"] = { entity_id: "sensor.kredslob_monthly_fixed_fee", state: "88.33", attributes: { unit_of_measurement: "DKK/month" } };
+  const noCostCard = new Card();
+  noCostCard.setConfig({});
+  noCostCard.hass = noCostHass;
+  noCostCard.shadowRoot.getElementById("openSetupBtn")?.click();
+  const noCostHtml = noCostCard.shadowRoot.innerHTML;
+  assert.ok(!noCostHtml.includes("kmd_easy_energy:cost_01testentryid"), "cost_statistic_id omitted without cost capability");
+  assert.ok(!noCostHtml.includes("udfyld boligareal / abonnement ovenfor"), "positive fixed fee hides inline hint");
 }
 
 console.log("card_capabilities.test.js: OK");

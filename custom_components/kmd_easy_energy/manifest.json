@@ -7,12 +7,15 @@
     "recorder"
   ],
   "categories": [
-    "energy"
+    "energy.meters_monitoring"
   ],
   "codeowners": [
     "@DKAnord"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "documentation": "https://github.com/DKAnord/fjernvarme-dk-ha",
   "integration_type": "service",
   "iot_class": "cloud_polling",

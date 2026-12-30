@@ -2,13 +2,13 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
-## [Unreleased]
+## [1.9.7] - 2026-12-30
 
-### Tilføjet — Klar til Home Assistant 2027.1 Fjernvarme (Heat) Energy-dashboard
-- **Nye fast-bidragssensorer (`sensor.py`):** Tilføjet `KMDAnnualFixedFeeSensor` (`DKK/year`) og `KMDMonthlyFixedFeeSensor` (`DKK/month`) med `state_class: measurement` og `device_class: None`, så de virker direkte med Home Assistant 2027.1's **Faste omkostninger (Fixed costs)** for **Varme (Heat)**.
-- **Eksponerede Energy-statistik-ID'er:** `KMDOverviewSensor` eksponerer nu `energy_statistic_id`, `cost_statistic_id` og `volume_statistic_id` (markeret i `_unrecorded_attributes`) for nem opsætning i HA 2027.1+.
-- **Frontend-kort & guide (`kmd-easy-energy-card.js`):** Tilføjet foldbar `HA 2027.1+ Energi-dashboard`-opsætningsguide i indstillingsdialogen (begge onboarding-visninger) med direkte genveje til `/energy/heat` og `/config/energy`, samt en **HA Energi (Varme)**-knap i `custom:dansk-forbrug-card`'s varme-modal.
-- **Dokumentation & Lovelace-eksempel:** Opdateret `README.md` og `dashboards/lovelace-plug-and-play.yaml` med native HA 2027.1 `heat`-kort og opsætning af faste omkostninger.
+### Tilføjet — Klar til Home Assistant 2027.1 Fjernvarme (Heat) & faste omkostninger
+- **Faste bidrag til HA 2027.1 Energy (`sensor.py`):** Tilføjet `sensor.<værk>_monthly_fixed_fee` (`DKK/month`) og `sensor.<værk>_annual_fixed_fee` (`DKK/year`), så faste fjernvarmebidrag kan vælges direkte under **Faste omkostninger (Fixed costs)** for **Varme (Heat)** i Home Assistant 2027.1+.
+- **Nem opsætning & direkte genveje (`sensor.py`, `kmd-easy-energy-card.js`):** Overblikssensoren eksponerer nu `energy_statistic_id`, `cost_statistic_id` og `volume_statistic_id`, kortets indstillingsdialog har fået en foldbar **HA 2027.1+ Energi-dashboard**-guide med genveje til `/energy/heat` og `/config/energy`, og `custom:dansk-forbrug-card` har fået en **HA Energi (Varme)**-knap i varme-modalen.
+- **Dokumentation & Lovelace-eksempel (`README.md`, `dashboards/lovelace-plug-and-play.yaml`):** Opdateret med native HA 2027.1 **Varme (Heat)**-opsætning, Gas → Heat-migrering og eksempel-kort.
+- **Kortressource:** Opdateret cache-busting ressource-URL til `/kmd_easy_energy/kmd-easy-energy-card.js?v=1.9.7`.
 
 ## [1.9.6] - 2026-12-29
 

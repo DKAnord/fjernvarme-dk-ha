@@ -1580,46 +1580,61 @@ assert.ok(!minimalNo124Html.includes('data-kpi="cooling"'), "no cooling KPI with
 
 // HA 2027.1 Heat Energy Dashboard guide in settings modal (MitID + E|Forsyning)
 {
-  for (const [label, backend, caps] of [
-    ["kmd", "kmd", ["mitid", "daily", "monthly", "cost"]],
-    ["eforsyning", "eforsyning", ["auto_sync", "daily", "monthly", "cost"]],
-  ]) {
-    const hass = mkHass({
-      backend,
-      utility_id: backend === "kmd" ? "kredslob" : "eforsyning-custom",
-      utility_status: "confirmed",
-      entry_id: "01TESTENTRYID",
-      initial_setup_complete: true,
-      energy_statistic_id: "kmd_easy_energy:energy_01testentryid",
-      cost_statistic_id: "kmd_easy_energy:cost_01testentryid",
-      annual: { "2026": 12000 },
-      monthly: { "2026": { Jan: 1500 } },
-      daily: { days: { "1": 40 }, month: "Dec 2026", total: 40, gennemsnit: 40 },
-      capabilities: caps,
-    }, []);
-    hass.user = { is_admin: true };
-    hass.states["sensor.kredslob_monthly_fixed_fee"] = { entity_id: "sensor.kredslob_monthly_fixed_fee", state: "88.33", attributes: { unit_of_measurement: "DKK/month" } };
-    hass.states["sensor.kredslob_annual_fixed_fee"] = { entity_id: "sensor.kredslob_annual_fixed_fee", state: "1060.0", attributes: { unit_of_measurement: "DKK/year" } };
-    const card = new Card();
-    card.setConfig({});
-    card.hass = hass;
-    card.shadowRoot.getElementById("openSetupBtn")?.click();
-    const html = card.shadowRoot.innerHTML;
-    assert.ok(html.includes('data-section="energy-dashboard-guide"'), `${label}: settings shows HA 2027.1 energy guide`);
-    assert.ok(html.includes("kmd_easy_energy:energy_01testentryid"), `${label}: guide shows energy statistic id`);
-    assert.ok(html.includes("kmd_easy_energy:cost_01testentryid"), `${label}: guide shows cost statistic id`);
-    assert.ok(html.includes("sensor.kredslob_monthly_fixed_fee"), `${label}: guide shows monthly fixed fee entity`);
-    assert.ok(html.includes("sensor.kredslob_annual_fixed_fee"), `${label}: guide shows annual fixed fee entity`);
-    assert.ok(html.includes('data-nav="/energy/heat"'), `${label}: guide links to /energy/heat`);
-    assert.ok(html.includes('data-nav="/config/energy"'), `${label}: guide links to /config/energy`);
-    assert.ok(html.includes("udfyld boligareal / abonnement ovenfor"), `${label}: zero fixed fee shows inline hint`);
-    assert.ok(!html.includes("opacity:.85"), `${label}: no low-opacity span inside muted .ob-note`);
+  const origWinAdd = global.window.addEventListener;
+  const origWinRemove = global.window.removeEventListener;
+  const winKeydowns = new Set();
+  try {
+    global.window.addEventListener = (ev, fn) => { if (ev === "keydown") winKeydowns.add(fn); };
+    global.window.removeEventListener = (ev, fn) => { if (ev === "keydown") winKeydowns.delete(fn); };
+    for (const [label, backend, caps] of [
+      ["kmd", "kmd", ["mitid", "daily", "monthly", "cost"]],
+      ["eforsyning", "eforsyning", ["auto_sync", "daily", "monthly", "cost"]],
+    ]) {
+      const hass = mkHass({
+        backend,
+        utility_id: backend === "kmd" ? "kredslob" : "eforsyning-custom",
+        utility_status: "confirmed",
+        entry_id: "01TESTENTRYID",
+        initial_setup_complete: true,
+        energy_statistic_id: "kmd_easy_energy:energy_01testentryid",
+        cost_statistic_id: "kmd_easy_energy:cost_01testentryid",
+        annual: { "2026": 12000 },
+        monthly: { "2026": { Jan: 1500 } },
+        daily: { days: { "1": 40 }, month: "Dec 2026", total: 40, gennemsnit: 40 },
+        capabilities: caps,
+      }, []);
+      hass.user = { is_admin: true };
+      hass.states["sensor.kredslob_monthly_fixed_fee"] = { entity_id: "sensor.kredslob_monthly_fixed_fee", state: "88.33", attributes: { unit_of_measurement: "DKK/month" } };
+      hass.states["sensor.kredslob_annual_fixed_fee"] = { entity_id: "sensor.kredslob_annual_fixed_fee", state: "1060.0", attributes: { unit_of_measurement: "DKK/year" } };
+      const card = new Card();
+      card.setConfig({});
+      card.hass = hass;
+      card.shadowRoot.getElementById("openSetupBtn")?.click();
+      assert.strictEqual(typeof card._onSetupEscKey, "function", `${label}: opening settings attaches Escape listener`);
+      assert.ok(winKeydowns.has(card._onSetupEscKey), `${label}: Escape listener registered on window`);
+      const html = card.shadowRoot.innerHTML;
+      assert.ok(html.includes('data-section="energy-dashboard-guide"'), `${label}: settings shows HA 2027.1 energy guide`);
+      assert.ok(html.includes("kmd_easy_energy:energy_01testentryid"), `${label}: guide shows energy statistic id`);
+      assert.ok(html.includes("kmd_easy_energy:cost_01testentryid"), `${label}: guide shows cost statistic id`);
+      assert.ok(html.includes("sensor.kredslob_monthly_fixed_fee"), `${label}: guide shows monthly fixed fee entity`);
+      assert.ok(html.includes("sensor.kredslob_annual_fixed_fee"), `${label}: guide shows annual fixed fee entity`);
+      assert.ok(html.includes('data-nav="/energy/heat"'), `${label}: guide links to /energy/heat`);
+      assert.ok(html.includes('data-nav="/config/energy"'), `${label}: guide links to /config/energy`);
+      assert.ok(html.includes("udfyld boligareal / abonnement ovenfor"), `${label}: zero fixed fee shows inline hint`);
+      assert.ok(!html.includes("opacity:.85"), `${label}: no low-opacity span inside muted .ob-note`);
 
-    const navHeatBtn = card.shadowRoot.querySelector('[data-nav="/energy/heat"]');
-    assert.ok(navHeatBtn, `${label}: /energy/heat nav button exists`);
-    navHeatBtn.click();
-    assert.strictEqual(card._setupOpen, false, `${label}: clicking [data-nav] closes settings modal`);
-    assert.strictEqual(card._onSetupEscKey, null, `${label}: clicking [data-nav] detaches Escape listener`);
+      const navHeatBtn = card.shadowRoot.querySelector('[data-nav="/energy/heat"]');
+      assert.ok(navHeatBtn, `${label}: /energy/heat nav button exists`);
+      navHeatBtn.click();
+      assert.strictEqual(card._setupOpen, false, `${label}: clicking [data-nav] closes settings modal`);
+      assert.strictEqual(card._onSetupEscKey, null, `${label}: clicking [data-nav] detaches Escape listener`);
+      assert.strictEqual(winKeydowns.size, 0, `${label}: clicking [data-nav] removes Escape listener from window`);
+    }
+  } finally {
+    if (origWinAdd === undefined) delete global.window.addEventListener;
+    else global.window.addEventListener = origWinAdd;
+    if (origWinRemove === undefined) delete global.window.removeEventListener;
+    else global.window.removeEventListener = origWinRemove;
   }
 
   // Without "cost" capability, cost_statistic_id is omitted; positive fixed fee hides inline hint.

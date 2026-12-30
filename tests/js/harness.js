@@ -32,6 +32,7 @@ function parseDataNodes(html, attrName, datasetKey, allowDupes = false) {
       dataset: { [datasetKey]: val },
       listeners: {},
       addEventListener(ev, fn) { this.listeners[ev] = fn; },
+      click() { if (typeof this.listeners.click === "function") this.listeners.click({ target: this }); },
       setAttribute() {},
       style: {},
       classList: { add() {}, remove() {}, toggle() {} },
@@ -72,6 +73,7 @@ class FakeElement {
     this._detailNodes = [];
     this._closeNodes = [];
     this._hrefNodes = [];
+    this._navNodes = [];
     this._moreNodes = [];
     this._moreInfoNodes = [];
     this._tipNodes = [];
@@ -88,6 +90,7 @@ class FakeElement {
     this.children = [];
     this._detailNodes = parseDataNodes(this._html, "data-detail", "detail");
     this._hrefNodes = parseDataNodes(this._html, "data-href", "href");
+    this._navNodes = parseDataNodes(this._html, "data-nav", "nav");
     this._moreNodes = parseDataNodes(this._html, "data-more", "more", true);
     this._moreInfoNodes = parseDataNodes(this._html, "data-more-info", "moreInfo", true);
     this._tipNodes = parseDataNodes(this._html, "data-tip", "tip", true);
@@ -119,6 +122,10 @@ class FakeElement {
     if (typeof sel === "string" && sel.startsWith("#")) {
       return this.getElementById(sel.slice(1));
     }
+    const navMatch = typeof sel === "string" && sel.match(/^\[data-nav="([^"]+)"\]$/);
+    if (navMatch) {
+      return this._navNodes.find((n) => n.dataset.nav === navMatch[1]) || null;
+    }
     return null;
   }
 
@@ -126,6 +133,7 @@ class FakeElement {
     if (sel === "[data-detail]") return this._detailNodes;
     if (sel === "[data-modal-close]") return this._closeNodes;
     if (sel === "[data-href]") return this._hrefNodes;
+    if (sel === "[data-nav]") return this._navNodes;
     if (sel === "[data-more]") return this._moreNodes;
     if (sel === "[data-more-info]") return this._moreInfoNodes;
     if (sel === "[data-tip]") return this._tipNodes;

@@ -23,10 +23,10 @@
         "title": "Update MitID / Portal ({utility_name})",
         "description": "Login portal: {portal_url}\nUpdate your MitID User ID, notify service or portal URL.",
         "data": {
-          "portal_url": "Portal URL",
-          "mitid_username": "MitID User ID (saved locally in HA)",
+          "portal_url": "[%key:component::kmd_easy_energy::config::step::auth::data::portal_url%]",
+          "mitid_username": "[%key:component::kmd_easy_energy::config::step::auth::data::mitid_username%]",
           "notify_service": "Mobile notify service (optional)",
-          "customer_id": "Customer ID (optional)",
+          "customer_id": "[%key:component::kmd_easy_energy::config::step::auth::data::customer_id%]",
           "location_name": "City / Location label"
         }
       },
@@ -117,7 +117,7 @@
         "data": {
           "webtools_username": "Username",
           "webtools_password": "Password",
-          "portal_url": "Portal URL",
+          "portal_url": "[%key:component::kmd_easy_energy::config::step::auth::data::portal_url%]",
           "location_name": "City / Location label"
         },
         "data_description": {
@@ -138,7 +138,7 @@
         "data": {
           "webtools_username": "Username",
           "webtools_password": "Password (empty = keep)",
-          "portal_url": "Portal URL"
+          "portal_url": "[%key:component::kmd_easy_energy::config::step::auth::data::portal_url%]"
         },
         "data_description": {
           "webtools_username": "The username you use on the Webtools self-service portal.",
@@ -156,8 +156,8 @@
         "title": "Verdo Selvbetjening — MitID ({utility_name})",
         "description": "Status: {status_badge}\nLogin portal: {portal_url}\n\nEnter your MitID User ID (or fill it in on the dashboard card). After Submit, add the \"Dansk Fjernvarme: Dashboard\" card and press 🚀 Gem & Start MitID-synkronisering.",
         "data": {
-          "mitid_username": "MitID User ID (saved locally in HA)",
-          "notify_service": "Mobile notify service (optional, e.g. mobile_app_my_phone)",
+          "mitid_username": "[%key:component::kmd_easy_energy::config::step::auth::data::mitid_username%]",
+          "notify_service": "[%key:component::kmd_easy_energy::config::step::auth::data::notify_service%]",
           "location_name": "City / Location label"
         }
       },
@@ -208,9 +208,9 @@
         "title": "Forsyning Online — MitID ({utility_name})",
         "description": "Status: {status_badge}\nLogin portal: {portal_url}\n\nEnter your MitID User ID (or fill it in on the dashboard card). After Submit, add the \"Dansk Fjernvarme: Dashboard\" card and press 🚀 Gem & Start MitID-synkronisering. After the first sync, copy the sanitized test log from the card banner and post it on issue #155.",
         "data": {
-          "mitid_username": "MitID User ID (saved locally in HA)",
-          "notify_service": "Mobile notify service (optional, e.g. mobile_app_my_phone)",
-          "location_name": "City / Location label"
+          "mitid_username": "[%key:component::kmd_easy_energy::config::step::auth::data::mitid_username%]",
+          "notify_service": "[%key:component::kmd_easy_energy::config::step::auth::data::notify_service%]",
+          "location_name": "[%key:component::kmd_easy_energy::config::step::auth::data::location_name%]"
         }
       },
       "forsyningonline_password": {

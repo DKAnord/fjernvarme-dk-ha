@@ -1106,7 +1106,7 @@
           "bonus_temp": 0.0,
           "penalty_temp": 37.0,
           "source": "https://www.egedalfjernvarme.dk/media/rdvj1dvv/takstblad-2026-pr-1-august.pdf",
-          "source_note": "Takstblad 2026 pr. 1. august (jan–jul 2026: 480,00 kr./MWh = 0,48 kr./kWh inkl. moms): Variabel varmepris 437,00 kr./MWh ekskl. moms / 546,25 kr./MWh inkl. moms (0,54625 kr./kWh). Fast arealafgift: 21,00 ekskl. / 26,25 kr./m²/år inkl. moms. Fast varmepris: 140,00 ekskl. / 175,00 kr./MWh inkl. moms. Måler-/administrationsbidrag: 500,00 ekskl. / 625,00 kr./år inkl. moms. Incitamentspris (kun tillæg): +8,20 kr./MWh/°C ekskl. moms / +0,01025 kr./kWh/°C inkl. moms over 37 °C retur.",
+          "source_note": "Takstblad 2026 pr. 1. august (jan–jul 2026: 480,00 kr./MWh = 0,48 kr./kWh inkl. moms): Variabel varmepris 437,00 kr./MWh ekskl. moms / 546,25 kr./MWh inkl. moms (0,54625 kr./kWh). Fast arealafgift: 21,00 ekskl. / 26,25 kr./m²/år inkl. moms. Fast varmepris: 140,00 ekskl. / 175,00 kr./MWh inkl. moms. Måler-/administrationsbidrag: 500,00 ekskl. / 625,00 kr./år inkl. moms. Incitamentspris (kun tillæg): +8,20 kr./MWh/°C ekskl. moms / +0,01025 kr./kWh/°C inkl. moms over 37 °C retur. Kunder på A-modellen opkræves ikke individuel incitamentspris (slå 'Ingen motivationstarif' til i indstillingerne).",
           "fixed_fee_dkk_per_year": 625.0
         },
         {
@@ -1120,7 +1120,7 @@
           "bonus_temp": 0.0,
           "penalty_temp": 37.0,
           "source": "https://www.egedalfjernvarme.dk/media/qt1gfmk1/takstblad-2027.pdf",
-          "source_note": "Takstblad 2027 (gældende fra 2027-01-01): Variabel varmepris uændret 437,00 ekskl. / 546,25 kr./MWh inkl. moms (0,54625 kr./kWh). Fast arealafgift: 26,50 ekskl. / 33,125 kr./m²/år inkl. moms. Fast varmepris: 145,50 ekskl. / 181,88 kr./MWh inkl. moms. Målerbidrag: 500,00 ekskl. / 625,00 kr./år inkl. moms. Incitamentspris (kun tillæg): +0,01025 kr./kWh/°C inkl. moms over 37 °C retur.",
+          "source_note": "Takstblad 2027 (gældende fra 2027-01-01): Variabel varmepris uændret 437,00 ekskl. / 546,25 kr./MWh inkl. moms (0,54625 kr./kWh). Fast arealafgift: 26,50 ekskl. / 33,125 kr./m²/år inkl. moms. Fast varmepris: 145,50 ekskl. / 181,88 kr./MWh inkl. moms. Målerbidrag: 500,00 ekskl. / 625,00 kr./år inkl. moms. Incitamentspris (kun tillæg): +0,01025 kr./kWh/°C inkl. moms over 37 °C retur. Kunder på A-modellen opkræves ikke individuel incitamentspris (slå 'Ingen motivationstarif' til i indstillingerne).",
           "fixed_fee_dkk_per_year": 625.0
         }
       ]

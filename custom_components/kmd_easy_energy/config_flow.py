@@ -85,6 +85,7 @@ from .const import (
     CONF_AUTO_SYNC_INTERVAL_HOURS,
     CONF_BACKEND,
     CONF_BONUS_TEMP,
+    CONF_DISABLE_MOTIVATION,
     CONF_FORWARD_TEMP,
     CONF_EF_INSTALLATION_ID,
     CONF_EF_PASSWORD,
@@ -2445,9 +2446,12 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
                     cleaned[CONF_AUTO_SYNC_INTERVAL_HOURS] = (
                         iv if iv in AUTO_SYNC_INTERVAL_HOURS else DEFAULT_AUTO_SYNC_INTERVAL_HOURS
                     )
+                cleaned[CONF_DISABLE_MOTIVATION] = bool(
+                    cleaned.get(CONF_DISABLE_MOTIVATION, False)
+                )
                 bonus_val = float(cleaned.get(CONF_BONUS_TEMP) or 0.0)
                 penalty_val = float(cleaned.get(CONF_PENALTY_TEMP) or 0.0)
-                if bonus_val > 0 and penalty_val <= 0:
+                if not cleaned[CONF_DISABLE_MOTIVATION] and bonus_val > 0 and penalty_val <= 0:
                     cleaned[CONF_PENALTY_TEMP] = bonus_val
                 supply = str(cleaned.get(CONF_KMD_SUPPLY) or "").strip()
                 if supply:
@@ -2517,6 +2521,10 @@ class KMDEasyEnergyOptionsFlow(config_entries.OptionsFlow):
         schema = vol.Schema(
             {
                 **fields,
+                vol.Optional(
+                    CONF_DISABLE_MOTIVATION,
+                    default=bool(opts.get(CONF_DISABLE_MOTIVATION, False)),
+                ): bool,
                 vol.Optional(
                     CONF_BONUS_TEMP,
                     default=float(opts.get(CONF_BONUS_TEMP) or 0.0),

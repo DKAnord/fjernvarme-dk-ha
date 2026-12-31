@@ -4235,3 +4235,101 @@ def test_forsyning_helsingor_kmd_confirmed_2026_2027_and_custom_matching() -> No
     assert fh_wattson_27.price_dkk_per_m3 == 4.48
     assert fh_wattson_27.fixed_fee_dkk_per_m2_year == 28.43
     assert fh_wattson_27.suggested_fixed_fee_dkk_per_year == 1227.5
+
+
+def test_disable_motivation_egedal_model_a_cooling_and_clamps() -> None:
+    from kmd_easy_energy.const import CONF_BONUS_TEMP, CONF_DISABLE_MOTIVATION, CONF_PENALTY_TEMP
+    from kmd_easy_energy.insights import motivation_dkk_per_kwh, motivation_status
+    from kmd_easy_energy.tariff import load_utilities
+
+    utilities = load_utilities()
+
+    # Model A (egedal-fjernvarme) with disable_motivation=True clears all motivation fields
+    # while keeping base price and fixed fees intact.
+    egedal_a = resolve_tariff(
+        _entry(
+            data={"utility_id": "egedal-fjernvarme"},
+            options={
+                CONF_DISABLE_MOTIVATION: True,
+                CONF_BONUS_TEMP: 50.0,
+                CONF_PENALTY_TEMP: 37.0,
+            },
+        ),
+        today=date(2026, 12, 30),
+        utilities=utilities,
+    )
+    assert egedal_a.disable_motivation is True
+    assert egedal_a.motivation_mode is None
+    assert egedal_a.motivation_bonus is False
+    assert egedal_a.bonus_temp is None
+    assert egedal_a.penalty_temp is None
+    assert egedal_a.motivation_dkk_per_kwh_per_k is None
+    assert egedal_a.motivation_bonus_dkk_per_kwh_per_k is None
+    assert egedal_a.motivation_penalty_dkk_per_kwh_per_k is None
+    assert egedal_a.motivation_pct_per_k is None
+    assert egedal_a.motivation_max_pct is None
+    assert egedal_a.expected_return_by_forward_temp is None
+    assert egedal_a.price_dkk_per_kwh == 0.54625
+    assert egedal_a.fixed_fee_dkk_per_m2_year == 26.25
+    assert egedal_a.suggested_fixed_fee_dkk_per_year == 625.0
+
+    # Cooling-mode utility with disable_motivation=True clears cooling limits/tiers too.
+    cool_disabled = resolve_tariff(
+        _entry(
+            data={"utility_id": "frederiksberg-forsyning"},
+            options={CONF_DISABLE_MOTIVATION: True},
+        ),
+        today=date(2026, 12, 30),
+        utilities=utilities,
+    )
+    assert cool_disabled.disable_motivation is True
+    assert cool_disabled.motivation_mode is None
+    assert cool_disabled.motivation_bonus is False
+    assert cool_disabled.cooling_min_temp is None
+    assert cool_disabled.cooling_bonus_temp is None
+    assert cool_disabled.cooling_tiers is None
+
+    # Inverted threshold guard when bonus_temp > penalty_temp (disable_motivation=False)
+    egedal_inv = resolve_tariff(
+        _entry(
+            data={"utility_id": "egedal-fjernvarme"},
+            options={CONF_BONUS_TEMP: 50.0},
+        ),
+        today=date(2026, 12, 30),
+        utilities=utilities,
+    )
+    assert egedal_inv.motivation_bonus is True
+    assert egedal_inv.bonus_temp == 50.0
+    assert egedal_inv.penalty_temp == 50.0
+
+    # Interim v1.9.6/v1.9.7 workaround check: bonus_temp=0 + penalty_temp=99 stays neutral at 50 °C
+    egedal_workaround = resolve_tariff(
+        _entry(
+            data={"utility_id": "egedal-fjernvarme"},
+            options={CONF_BONUS_TEMP: 0.0, CONF_PENALTY_TEMP: 99.0},
+        ),
+        today=date(2026, 12, 30),
+        utilities=utilities,
+    )
+    assert egedal_workaround.motivation_bonus is False
+    assert egedal_workaround.bonus_temp == 0.0
+    assert egedal_workaround.penalty_temp == 99.0
+    assert (
+        motivation_status(
+            50.0,
+            egedal_workaround.bonus_temp,
+            egedal_workaround.penalty_temp,
+            allow_bonus=egedal_workaround.motivation_bonus,
+        )
+        == "neutral"
+    )
+    assert (
+        motivation_dkk_per_kwh(
+            50.0,
+            egedal_workaround.bonus_temp,
+            egedal_workaround.penalty_temp,
+            egedal_workaround.motivation_dkk_per_kwh_per_k,
+            allow_bonus=egedal_workaround.motivation_bonus,
+        )
+        == 0.0
+    )

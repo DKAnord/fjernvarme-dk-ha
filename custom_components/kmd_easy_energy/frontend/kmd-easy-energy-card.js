@@ -355,9 +355,9 @@
       this._setupReturnFocusId = null;
       this._syncSetupEscListener(false);
       [
-        "_wizPortalUrl", "_wizLocation", "_wizBonus", "_wizPenalty", "_wizForward",
+        "_wizPortalUrl", "_wizLocation", "_wizBonus", "_wizPenalty", "_wizForward", "_wizDisableMotiv",
         "_wizPrice", "_wizMotivPct", "_wizFixedM2", "_wizAreaM2", "_wizFixedYear",
-        "_wizAcontoYear", "_wizEfPrice", "_wizEfBonus", "_wizEfPenalty", "_wizEfMotivPct",
+        "_wizAcontoYear", "_wizEfPrice", "_wizEfBonus", "_wizEfPenalty", "_wizEfMotivPct", "_wizEfDisableMotiv",
         "_wizEfForward", "_wizEfFixedM2", "_wizEfAreaM2", "_wizEfFixedYear", "_wizEfAcontoYear",
         "_wizNotify", "_wizNotifyCustom", "_wizMitidUser",
       ].forEach((k) => { this[k] = undefined; });
@@ -766,30 +766,34 @@
       return `<svg viewBox="0 0 ${W} ${H}" class="svg"><defs><linearGradient id="gHeat" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f97316"/><stop offset="100%" stop-color="#ef4444"/></linearGradient></defs>${grid}${bars}${line}</svg>`;
     }
 
-    _renderReturnTempSvg(rtMonthly, bonusT, penaltyT, curYr, expMonthly = {}, allowBonus = true, isEn = false) {
+    _renderReturnTempSvg(rtMonthly, bonusT, penaltyT, curYr, expMonthly = {}, allowBonus = true, isEn = false, noThresholds = false) {
       const _lang = isEn ? "en" : "da";
       const fmtInt = (n) => _fmtInt(n, _lang);
       const fmtDec = (n, d = 1) => _fmtDec(n, d, _lang);
       const W = 540, H = 225, pad = { l: 42, r: 14, t: 28, b: 32 };
       const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
-      const expVals = MONTHS.map((m) => expMonthly?.[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
-      const useExpCurve = expVals.length >= 2;
-      const hasAnyExp = expVals.length >= 1;
+      const expVals = noThresholds ? [] : MONTHS.map((m) => expMonthly?.[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+      const useExpCurve = !noThresholds && expVals.length >= 2;
+      const hasAnyExp = !noThresholds && expVals.length >= 1;
       const barVals = MONTHS.map((m) => rtMonthly?.[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
-      const allVals = [...barVals, ...expVals, ...(allowBonus ? [bonusT] : []), penaltyT].filter((v) => Number.isFinite(v) && v > 0);
+      const allVals = noThresholds
+        ? [...barVals].filter((v) => Number.isFinite(v) && v > 0)
+        : [...barVals, ...expVals, ...(allowBonus ? [bonusT] : []), penaltyT].filter((v) => Number.isFinite(v) && v > 0);
       const minY = Math.min(20, allVals.length ? Math.floor(Math.min(...allVals) - 2) : 20);
       const maxY = Math.max(44, allVals.length ? Math.ceil(Math.max(...allVals) + 3) : 44);
       const yPos = (v) => pad.t + ch - ((v - minY) / (maxY - minY)) * ch;
       const xStep = cw / 12;
 
       let grid = "";
-      const refLines = useExpCurve
-        ? [25, 35]
-        : [25, ...(allowBonus ? [bonusT] : []), 35, penaltyT].filter((v, i, a) => Number.isFinite(v) && v > 0 && a.indexOf(v) === i);
+      const refLines = noThresholds
+        ? [25, 35, 45]
+        : (useExpCurve
+          ? [25, 35]
+          : [25, ...(allowBonus ? [bonusT] : []), 35, penaltyT].filter((v, i, a) => Number.isFinite(v) && v > 0 && a.indexOf(v) === i));
       refLines.forEach((tv) => {
         const y = yPos(tv);
-        const isBonusLine = !useExpCurve && allowBonus && tv === bonusT;
-        const isPenaltyLine = !useExpCurve && tv === penaltyT;
+        const isBonusLine = !noThresholds && !useExpCurve && allowBonus && tv === bonusT;
+        const isPenaltyLine = !noThresholds && !useExpCurve && tv === penaltyT;
         const col = isBonusLine ? "#22c55e" : (isPenaltyLine ? "#ef4444" : "rgba(148,163,184,0.22)");
         const dash = (isBonusLine || isPenaltyLine) ? "5,4" : "3,3";
         const sw = (isBonusLine || isPenaltyLine) ? "1.6" : "1";
@@ -810,25 +814,29 @@
         const effP = mExp !== null ? mExp : penaltyT;
         if (typeof v === "number") {
           const y = yPos(Math.min(maxY, Math.max(minY, v)));
-          const col = !allowBonus
-            ? (v <= effP ? "#22c55e" : "#ef4444")
-            : (v < effB ? "#22c55e" : (v <= effP ? "#f59e0b" : "#ef4444"));
-          const bw = Math.min(24, xStep * 0.58);
-          const tip = mExp !== null
-            ? (!allowBonus
-              ? (isEn
-                ? `${m} ${curYr}: ${fmtDec(v)} °C · limit ≤${fmtDec(mExp)} °C (${v <= effP ? "OK — no surcharge" : "Surcharge!"})`
-                : `${m} ${curYr}: ${fmtDec(v)} °C · krav ≤${fmtDec(mExp)} °C (${v <= effP ? "OK — intet gebyr" : "Gebyr!"})`)
-              : (isEn
-                ? `${m} ${curYr}: ${fmtDec(v)} °C · limit ${fmtDec(mExp)} °C (${v < effB ? "Bonus!" : v <= effP ? "On target" : "Surcharge!"})`
-                : `${m} ${curYr}: ${fmtDec(v)} °C · krav ${fmtDec(mExp)} °C (${v < effB ? "Bonus!" : v <= effP ? "På krav" : "Gebyr!"})`))
+          const col = noThresholds
+            ? "#0ea5e9"
             : (!allowBonus
-              ? (isEn
-                ? `${m} ${curYr}: ${fmtDec(v)} °C · limit ≤${fmtDec(penaltyT)} °C (${v <= penaltyT ? "OK — no surcharge" : "Surcharge!"})`
-                : `${m} ${curYr}: ${fmtDec(v)} °C · krav ≤${fmtDec(penaltyT)} °C (${v <= penaltyT ? "OK — intet gebyr" : "Gebyr!"})`)
-              : (isEn
-                ? `${m} ${curYr}: ${fmtDec(v)} °C (${v < bonusT ? "Bonus!" : v <= penaltyT ? "Neutral" : "Surcharge!"})`
-                : `${m} ${curYr}: ${fmtDec(v)} °C (${v < bonusT ? "Bonus!" : v <= penaltyT ? "Neutral" : "Gebyr!"})`));
+              ? (v <= effP ? "#22c55e" : "#ef4444")
+              : (v < effB ? "#22c55e" : (v <= effP ? "#f59e0b" : "#ef4444")));
+          const bw = Math.min(24, xStep * 0.58);
+          const tip = noThresholds
+            ? `${m} ${curYr}: ${fmtDec(v)} °C`
+            : (mExp !== null
+              ? (!allowBonus
+                ? (isEn
+                  ? `${m} ${curYr}: ${fmtDec(v)} °C · limit ≤${fmtDec(mExp)} °C (${v <= effP ? "OK — no surcharge" : "Surcharge!"})`
+                  : `${m} ${curYr}: ${fmtDec(v)} °C · krav ≤${fmtDec(mExp)} °C (${v <= effP ? "OK — intet gebyr" : "Gebyr!"})`)
+                : (isEn
+                  ? `${m} ${curYr}: ${fmtDec(v)} °C · limit ${fmtDec(mExp)} °C (${v < effB ? "Bonus!" : v <= effP ? "On target" : "Surcharge!"})`
+                  : `${m} ${curYr}: ${fmtDec(v)} °C · krav ${fmtDec(mExp)} °C (${v < effB ? "Bonus!" : v <= effP ? "På krav" : "Gebyr!"})`))
+              : (!allowBonus
+                ? (isEn
+                  ? `${m} ${curYr}: ${fmtDec(v)} °C · limit ≤${fmtDec(penaltyT)} °C (${v <= penaltyT ? "OK — no surcharge" : "Surcharge!"})`
+                  : `${m} ${curYr}: ${fmtDec(v)} °C · krav ≤${fmtDec(penaltyT)} °C (${v <= penaltyT ? "OK — intet gebyr" : "Gebyr!"})`)
+                : (isEn
+                  ? `${m} ${curYr}: ${fmtDec(v)} °C (${v < bonusT ? "Bonus!" : v <= penaltyT ? "Neutral" : "Surcharge!"})`
+                  : `${m} ${curYr}: ${fmtDec(v)} °C (${v < bonusT ? "Bonus!" : v <= penaltyT ? "Neutral" : "Gebyr!"})`)));
           bars += `<rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${Math.max(2, pad.t + ch - y)}" rx="5" fill="${col}" fill-opacity="0.88" tabindex="0" data-tip="${esc(tip)}"/>`;
           bars += `<text x="${cx}" y="${y - 7}" text-anchor="middle" class="val val-sm">${fmtDec(v)}</text>`;
         }
@@ -920,8 +928,9 @@
       const maxK = Math.max(rawMaxK < 1.5 ? 1.5 : 3.2, rawMaxK);
       const validT = rt.filter((v) => typeof v === "number" && Number.isFinite(v));
       const hasTemp = validT.length > 0;
-      const minT = Math.min(25, ...validT, bonusT - 2);
-      const maxT = Math.max(36, ...validT, bonusT + 4);
+      const hasRefT = typeof bonusT === "number" && Number.isFinite(bonusT) && bonusT > 0;
+      const minT = Math.min(25, ...validT, ...(hasRefT ? [bonusT - 2] : []));
+      const maxT = Math.max(36, ...validT, ...(hasRefT ? [bonusT + 4] : []));
       const xStep = cw / 24;
       const yK = (v) => pad.t + ch - (v / maxK) * ch;
       const yT = (t) => pad.t + ch - ((t - minT) / Math.max(1, maxT - minT)) * ch;
@@ -936,12 +945,12 @@
         }
       }
       if (hasTemp) {
-        if (bonusT > 0 && bonusT >= minT && bonusT <= maxT) {
+        if (hasRefT && bonusT >= minT && bonusT <= maxT) {
           grid += `<line x1="${pad.l}" y1="${yT(bonusT)}" x2="${W - pad.r}" y2="${yT(bonusT)}" stroke="rgba(34,197,94,0.65)" stroke-dasharray="4,4"/>`;
           grid += `<text x="${W - pad.r + 6}" y="${yT(bonusT) + 4}" class="ax-bonus">${bonusT}°</text>`;
         }
         [Math.round(minT), Math.round(maxT)].forEach((tv) => {
-          if (bonusT <= 0 || Math.abs(tv - bonusT) >= 3) {
+          if (!hasRefT || Math.abs(tv - bonusT) >= 3) {
             grid += `<text x="${W - pad.r + 6}" y="${yT(tv) + 4}" class="ax-t">${tv}°</text>`;
           }
         });
@@ -1468,9 +1477,21 @@
       const bonusT = Number(cfg.bonus_temp ?? a.bonus_temp ?? 30);
       const penaltyT = Number(cfg.penalty_temp ?? a.penalty_temp ?? 40);
       const tariffObj = a.tariff || {};
-      const allowBonus = (cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)
-        ? true
-        : (tariffObj.motivation_bonus !== false && bonusT > 0);
+      const hasExplicitCfgThresholds = (cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)
+        || (cfg.penalty_temp != null && Number(cfg.penalty_temp) > 0);
+      const motivationDisabled = tariffObj.disable_motivation === true
+        || (
+          !hasExplicitCfgThresholds
+          && Object.prototype.hasOwnProperty.call(tariffObj, "motivation_mode")
+          && tariffObj.motivation_mode == null
+          && a.bonus_temp == null
+          && a.penalty_temp == null
+        );
+      const allowBonus = motivationDisabled
+        ? false
+        : ((cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)
+          ? true
+          : (tariffObj.motivation_bonus !== false && bonusT > 0));
       const hasDynamicCurve = Array.isArray(tariffObj.expected_return_by_forward_temp) && tariffObj.expected_return_by_forward_temp.length >= 2;
       const fwdTemp = typeof a.forward_temp === "number" && a.forward_temp > 0 ? a.forward_temp : null;
       const fwdSrc = a.forward_temp_source || tariffObj.forward_temp_source || null;
@@ -1813,6 +1834,7 @@
       const wizLocation = this._wizLocation ?? locName;
       const wizBonus = this._wizBonus ?? bonusT;
       const wizPenalty = this._wizPenalty ?? penaltyT;
+      const wizDisableMotiv = this._wizDisableMotiv ?? (tariffObj.disable_motivation === true);
       const wizForward = this._wizForward ?? (fwdSrc === "manual" && fwdTemp !== null ? fwdTemp : "");
       const wizPrice = this._wizPrice ?? (curPrice !== "" && curPrice !== null ? curPrice : "");
       const wizMotivPct = this._wizMotivPct ?? (curMotivPct !== "" && curMotivPct !== null ? curMotivPct : "");
@@ -1830,6 +1852,8 @@
       const wizEfBonus = this._wizEfBonus ?? defaultEfBonus;
       const wizEfPenalty = this._wizEfPenalty ?? defaultEfPenalty;
       const wizEfMotivPct = this._wizEfMotivPct ?? wizMotivPct;
+      const wizEfDisableMotiv = this._wizEfDisableMotiv ?? (tariffObj.disable_motivation === true);
+      const efPenaltyOnly = !allowBonus && !autoExpectedRt && !wizEfDisableMotiv;
       const wizEfForward = this._wizEfForward ?? (fwdSrc === "manual" && fwdTemp !== null ? fwdTemp : "");
       const wizEfFixedM2 = this._wizEfFixedM2 ?? wizFixedM2;
       const wizEfAreaM2 = this._wizEfAreaM2 ?? wizAreaM2;
@@ -1969,19 +1993,23 @@
                   ? `Fill in only if you want estimated consumption in <b>DKK</b> or to override ${backend === "eforsyning" ? "utility / E|Forsyning" : "default"} return thresholds (<code>0</code> = automatic).`
                   : `Udfyld kun hvis du vil se estimeret forbrug i <b>kr./øre</b> eller overstyre ${backend === "eforsyning" ? "værkets / E|Forsynings" : "standard"} returgrænser (<code>0</code> = automatisk).`}</div>
                 <div class="ob-grid">
+                  <label class="ob-field" style="grid-column:1 / -1;flex-direction:row;align-items:center;gap:8px;min-height:44px;cursor:pointer">
+                    <input id="efDisableMotivInput" type="checkbox" style="width:20px;height:20px;min-height:20px;flex:0 0 auto" ${wizEfDisableMotiv ? "checked" : ""} />
+                    <span>${esc(isEn ? "No motivation tariff (e.g. Model A / subscription without return-temp fee)" : "Ingen motivationstarif (f.eks. A-model / abonnement uden afkølingskrav)")}</span>
+                  </label>
                   <label class="ob-field">${isEn ? "Heat price incl. VAT (DKK/kWh)" : "Varmepris inkl. moms (kr./kWh)"}
                     <input id="efPriceInput" type="number" step="0.001" value="${esc(wizEfPrice)}" placeholder="${isEn ? "e.g. 0.705" : "f.eks. 0.705"}" />
                   </label>
                   <label class="ob-field">${isEn ? "Motivation (% per °C)" : "Motivation (% pr. °C)"}
-                    <input id="efMotivPctInput" type="number" step="0.1" value="${esc(wizEfMotivPct)}" placeholder="${isEn ? "e.g. 1" : "f.eks. 1"}" />
+                    <input id="efMotivPctInput" type="number" step="0.1" value="${esc(wizEfMotivPct)}" placeholder="${isEn ? "e.g. 1" : "f.eks. 1"}" ${wizEfDisableMotiv ? "disabled" : ""} />
                   </label>
                   <div class="ob-field">
-                    <label for="efBonusInput">${isEn ? "Expected return / Bonus (°C)" : "Forventet retur / Bonus (°C)"}</label>
-                    <input id="efBonusInput" type="number" step="0.5" value="${esc(wizEfBonus)}" placeholder="${autoExpectedRt && efExpectedRt !== null ? `Auto (${fmtDec(efExpectedRt, 1)} °C ${isEn ? "from" : "fra"} ${backend === "eforsyning" ? "E|Forsyning" : (isEn ? "supply" : "fremløb")})` : (backend === "eforsyning" ? (isEn ? "Auto from E|Forsyning" : "Auto fra E|Forsyning") : (isEn ? "e.g. 37" : "f.eks. 37"))}" />
-                    ${(a.expected_return_auto === false && (efExpectedRt !== null || hasDynamicCurve)) ? `<button type="button" class="link-btn" id="resetEfAutoRetBtn" style="align-self:flex-start;font-size:11px">↳ ${isEn ? `Use automatic expected return (${backend === "eforsyning" ? "E|Forsyning" : "supply"}, 0)` : `Brug automatisk forventet retur (${backend === "eforsyning" ? "E|Forsyning" : "fremløb"}, 0)`}</button>` : ""}
+                    <label for="efBonusInput">${efPenaltyOnly ? (isEn ? "Bonus threshold (°C — optional, utility has no bonus)" : "Bonusgrænse (°C — valgfrit, værket giver ikke bonus)") : (isEn ? "Expected return / Bonus (°C)" : "Forventet retur / Bonus (°C)")}</label>
+                    <input id="efBonusInput" type="number" step="0.5" value="${esc(wizEfBonus)}" placeholder="${efPenaltyOnly ? (isEn ? "No bonus (leave empty)" : "Ingen bonus (lad stå tom)") : (autoExpectedRt && efExpectedRt !== null ? `Auto (${fmtDec(efExpectedRt, 1)} °C ${isEn ? "from" : "fra"} ${backend === "eforsyning" ? "E|Forsyning" : (isEn ? "supply" : "fremløb")})` : (backend === "eforsyning" ? (isEn ? "Auto from E|Forsyning" : "Auto fra E|Forsyning") : (isEn ? "e.g. 37" : "f.eks. 37")))}" ${wizEfDisableMotiv ? "disabled" : ""} />
+                    ${(!wizEfDisableMotiv && a.expected_return_auto === false && (efExpectedRt !== null || hasDynamicCurve)) ? `<button type="button" class="link-btn" id="resetEfAutoRetBtn" style="align-self:flex-start;font-size:11px">↳ ${isEn ? `Use automatic expected return (${backend === "eforsyning" ? "E|Forsyning" : "supply"}, 0)` : `Brug automatisk forventet retur (${backend === "eforsyning" ? "E|Forsyning" : "fremløb"}, 0)`}</button>` : ""}
                   </div>
                   <label class="ob-field">${isEn ? "Penalty threshold (°C, empty = same)" : "Gebyrgrænse (°C, tom = samme)"}
-                    <input id="efPenaltyInput" type="number" step="0.5" value="${esc(wizEfPenalty)}" placeholder="${allowBonus ? (isEn ? "Same as expected return" : "Samme som forventet retur") : (isEn ? "Auto from supply" : "Auto fra fremløb")}" />
+                    <input id="efPenaltyInput" type="number" step="0.5" value="${esc(wizEfPenalty)}" placeholder="${allowBonus ? (isEn ? "Same as expected return" : "Samme som forventet retur") : (!hasDynamicCurve && Number.isFinite(penaltyT) && penaltyT > 0 ? `Auto (${penaltyT} °C)` : (isEn ? "Auto from supply" : "Auto fra fremløb"))}" ${wizEfDisableMotiv ? "disabled" : ""} />
                   </label>
                   ${(hasDynamicCurve || fwdTemp !== null) ? `<label class="ob-field">${isEn ? "Supply temperature (°C, 0 = auto)" : "Fremløbstemperatur (°C, 0 = auto)"}
                     <input id="efForwardInput" type="number" step="0.5" value="${esc(wizEfForward)}" placeholder="${fwdTemp !== null && fwdSrc === "meter" ? `Auto (${fmtDec(fwdTemp)} °C ${isEn ? "from meter" : "fra måler"})` : (isEn ? "e.g. 65 (0 = auto)" : "f.eks. 65 (0 = auto)")}" />
@@ -2437,10 +2465,14 @@
                 <label class="ob-field">${isEn ? "City / Location (Open-Meteo weather)" : "By / Lokation (Open-Meteo vejr)"}
                   <input id="locInput" value="${esc(wizLocation)}" />
                 </label>
+                ${(isKmdBackend || has("temperatures")) ? `<label class="ob-field" style="grid-column:1 / -1;flex-direction:row;align-items:center;gap:8px;min-height:44px;cursor:pointer">
+                  <input id="disableMotivInput" type="checkbox" style="width:20px;height:20px;min-height:20px;flex:0 0 auto" ${wizDisableMotiv ? "checked" : ""} />
+                  <span>${esc(isEn ? "No motivation tariff (e.g. Model A / subscription without return-temp fee)" : "Ingen motivationstarif (f.eks. A-model / abonnement uden afkølingskrav)")}</span>
+                </label>` : ""}
                 ${(isKmdBackend || has("temperatures")) ? `<div class="ob-field"><span>${isEn ? "Return Bonus / Penalty (°C)" : "Retur Bonus / Gebyr (°C)"}</span>
                   <div class="ob-pair">
-                    <input id="bonusInput" type="number" step="0.5" value="${esc(wizBonus)}" aria-label="${isEn ? "Return Bonus (°C)" : "Retur Bonus (°C)"}" />
-                    <input id="penaltyInput" type="number" step="0.5" value="${esc(wizPenalty)}" aria-label="${isEn ? "Return Penalty (°C)" : "Retur Gebyr (°C)"}" />
+                    <input id="bonusInput" type="number" step="0.5" value="${esc(wizBonus)}" aria-label="${isEn ? "Return Bonus (°C)" : "Retur Bonus (°C)"}" ${wizDisableMotiv ? "disabled" : ""} />
+                    <input id="penaltyInput" type="number" step="0.5" value="${esc(wizPenalty)}" aria-label="${isEn ? "Return Penalty (°C)" : "Retur Gebyr (°C)"}" ${wizDisableMotiv ? "disabled" : ""} />
                   </div>
                 </div>` : ""}
                 ${(hasDynamicCurve || fwdTemp !== null) ? `<label class="ob-field">${isEn ? "Supply temperature (°C, 0 = auto)" : "Fremløbstemperatur (°C, 0 = auto)"}
@@ -2449,7 +2481,7 @@
                 <div class="ob-field"><span>${isEn ? `Heat price (DKK/kWh)${isKmdBackend || has("temperatures") ? " &amp; Motivation (%/°C)" : ""}` : `Varmepris (kr./kWh)${isKmdBackend || has("temperatures") ? " &amp; Motivation (%/°C)" : ""}`}</span>
                   <div class="ob-pair">
                     <input id="priceInput" type="number" step="0.001" value="${esc(wizPrice)}" placeholder="${isEn ? "DKK/kWh" : "kr./kWh"}" aria-label="${isEn ? "Heat price (DKK/kWh)" : "Varmepris (kr./kWh)"}" />
-                    ${(isKmdBackend || has("temperatures")) ? `<input id="motivPctInput" type="number" step="0.1" value="${esc(wizMotivPct)}" placeholder="%/°C" aria-label="Motivation (%/°C)" />` : ""}
+                    ${(isKmdBackend || has("temperatures")) ? `<input id="motivPctInput" type="number" step="0.1" value="${esc(wizMotivPct)}" placeholder="%/°C" aria-label="Motivation (%/°C)" ${wizDisableMotiv ? "disabled" : ""} />` : ""}
                   </div>
                 </div>
                 <div class="ob-field"><span>${isEn ? "Fixed fee (DKK/m²/yr) &amp; Heated area (m²)" : "Abonnement (kr./m²/år) &amp; Boligareal (m²)"}</span>
@@ -2586,18 +2618,20 @@
             </div>` : ""}
             ${showReturnTempKpi ? `<div class="kpi" data-kpi="return-temp"${rtEnt ? ` data-more-info="${esc(rtEnt)}" role="button" tabindex="0"` : ""}>
               <div class="k-lbl">${esc(t.kpi_ret)} ${rtYr}</div>
-              <div class="k-val ${!allowBonus ? (rtCur <= penaltyT ? "good" : "bad") : (rtCur < bonusT ? "good" : (rtCur <= penaltyT ? "warn" : "bad"))}">${fmtDec(rtCur)} °C</div>
-              <div class="k-sub">${!allowBonus
-                ? `${rtCur <= penaltyT ? `🟢 OK (≤${penaltyT} °C)` : (isEn ? `+${fmtDec(rtCur - penaltyT)} °C over limit (${penaltyT} °C)` : `+${fmtDec(rtCur - penaltyT)} °C over krav (${penaltyT} °C)`)}${fwdTemp !== null ? ` · ${isEn ? "fwd" : "frem"} ${fmtDec(fwdTemp)} °C` : ""}`
-                : (singleReturnTarget
-                  ? (rtCur < bonusT
-                    ? (isEn ? `🟢 Under limit (<${bonusT} °C)` : `🟢 Under krav (<${bonusT} °C)`)
-                    : (rtCur > penaltyT
-                      ? (isEn ? `+${fmtDec(rtCur - penaltyT)} °C over limit (${penaltyT} °C)` : `+${fmtDec(rtCur - penaltyT)} °C over krav (${penaltyT} °C)`)
-                      : (isEn ? `At expected return (${bonusT} °C)` : `På forventet retur (${bonusT} °C)`)))
-                  : (rtCur < bonusT
-                    ? (isEn ? `🟢 Bonus zone (<${bonusT} °C)` : `🟢 Bonus-zone (<${bonusT} °C)`)
-                    : (isEn ? `${fmtDec(rtCur - bonusT)} °C to bonus (<${bonusT} °C)` : `${fmtDec(rtCur - bonusT)} °C til bonus (<${bonusT} °C)`)))}${!isCoolingMotivation ? `${marginTxt}${motivShortTxt}` : ""}</div>
+              <div class="k-val ${motivationDisabled ? "" : (!allowBonus ? (rtCur <= penaltyT ? "good" : "bad") : (rtCur < bonusT ? "good" : (rtCur <= penaltyT ? "warn" : "bad")))}">${fmtDec(rtCur)} °C</div>
+              <div class="k-sub">${motivationDisabled
+                ? `${isEn ? "No return-temp fee" : "Ingen motivationstarif"}${fwdTemp !== null ? ` · ${isEn ? "fwd" : "frem"} ${fmtDec(fwdTemp)} °C` : ""}`
+                : `${!allowBonus
+                  ? `${rtCur <= penaltyT ? `🟢 OK (≤${penaltyT} °C)` : (isEn ? `+${fmtDec(rtCur - penaltyT)} °C over limit (${penaltyT} °C)` : `+${fmtDec(rtCur - penaltyT)} °C over krav (${penaltyT} °C)`)}${fwdTemp !== null ? ` · ${isEn ? "fwd" : "frem"} ${fmtDec(fwdTemp)} °C` : ""}`
+                  : (singleReturnTarget
+                    ? (rtCur < bonusT
+                      ? (isEn ? `🟢 Under limit (<${bonusT} °C)` : `🟢 Under krav (<${bonusT} °C)`)
+                      : (rtCur > penaltyT
+                        ? (isEn ? `+${fmtDec(rtCur - penaltyT)} °C over limit (${penaltyT} °C)` : `+${fmtDec(rtCur - penaltyT)} °C over krav (${penaltyT} °C)`)
+                        : (isEn ? `At expected return (${bonusT} °C)` : `På forventet retur (${bonusT} °C)`)))
+                    : (rtCur < bonusT
+                      ? (isEn ? `🟢 Bonus zone (<${bonusT} °C)` : `🟢 Bonus-zone (<${bonusT} °C)`)
+                      : (isEn ? `${fmtDec(rtCur - bonusT)} °C to bonus (<${bonusT} °C)` : `${fmtDec(rtCur - bonusT)} °C til bonus (<${bonusT} °C)`)))}${!isCoolingMotivation ? `${marginTxt}${motivShortTxt}` : ""}`}</div>
             </div>` : ""}
             ${showCoolingKpi ? (() => {
               const coolCls = (coolLow !== null && coolCur < coolLow)
@@ -2789,7 +2823,7 @@
                   <div class="k-val">${fmtDec(costEst.effective_price_dkk_per_kwh, 3)} kr/kWh</div>
                   <div class="k-sub">${effSub}</div>
                 </div>` : ""}
-                ${estMotivKr !== null ? (() => {
+                ${!motivationDisabled && estMotivKr !== null ? (() => {
                   const motivEnt = this._findRelatedEntity(st, ["motivation_annual_bonus_penalty", "motivation_bonus", "motivation_status"]);
                   const motivCls = estMotivKr < 0 ? "good" : (estMotivKr > 0 ? "bad" : "");
                   const motivVal = estMotivKr < 0
@@ -2827,23 +2861,27 @@
 
             ${showReturnTempChart ? `<div class="panel" data-section="return-temp">
               <div class="p-head">
-                <div class="p-title">${(singleReturnTarget || hasExpMonthly)
-                  ? (isEn
-                    ? `🎯 Return temp ${rtYr} (°C) vs. ${!allowBonus ? "Cooling limit" : "Expected return"} (${expRangeTxt})${hasDynamicCurve ? " · Dynamic (supply)" : (fwdSrc === "manual" ? " · Manual supply" : ((efExpectedRt !== null || hasExpMonthly) ? " · E|Forsyning" : ""))}`
-                    : `🎯 Returtemperatur ${rtYr} (°C) vs. ${!allowBonus ? "Afkølingskrav" : "Forventet retur"} (${expRangeTxt})${hasDynamicCurve ? " · Dynamisk (fremløb)" : (fwdSrc === "manual" ? " · Manuel fremløb" : ((efExpectedRt !== null || hasExpMonthly) ? " · E|Forsyning" : ""))}`)
-                  : (isEn
-                    ? `🎯 Return temp ${rtYr} (°C) vs. Bonus (${bonusT}°) &amp; Penalty (${penaltyT}°)`
-                    : `🎯 Returtemperatur ${rtYr} (°C) vs. Bonus (${bonusT}°) &amp; Gebyr (${penaltyT}°)`)}</div>
+                <div class="p-title">${motivationDisabled
+                  ? `🌡️ ${isEn ? `Return temp ${rtYr} (°C)` : `Returtemperatur ${rtYr} (°C)`}`
+                  : ((singleReturnTarget || hasExpMonthly)
+                    ? (isEn
+                      ? `🎯 Return temp ${rtYr} (°C) vs. ${!allowBonus ? "Cooling limit" : "Expected return"} (${expRangeTxt})${hasDynamicCurve ? " · Dynamic (supply)" : (fwdSrc === "manual" ? " · Manual supply" : ((efExpectedRt !== null || hasExpMonthly) ? " · E|Forsyning" : ""))}`
+                      : `🎯 Returtemperatur ${rtYr} (°C) vs. ${!allowBonus ? "Afkølingskrav" : "Forventet retur"} (${expRangeTxt})${hasDynamicCurve ? " · Dynamisk (fremløb)" : (fwdSrc === "manual" ? " · Manuel fremløb" : ((efExpectedRt !== null || hasExpMonthly) ? " · E|Forsyning" : ""))}`)
+                    : (isEn
+                      ? `🎯 Return temp ${rtYr} (°C) vs. Bonus (${bonusT}°) &amp; Penalty (${penaltyT}°)`
+                      : `🎯 Returtemperatur ${rtYr} (°C) vs. Bonus (${bonusT}°) &amp; Gebyr (${penaltyT}°)`))}</div>
                 <div class="p-leg">
-                  ${!allowBonus
-                    ? (isEn ? `<span><i class="dot" style="background:#22c55e"></i>OK (≤ limit)</span><span><i class="dot" style="background:#ef4444"></i>Surcharge (&gt; limit)</span>` : `<span><i class="dot" style="background:#22c55e"></i>OK (≤ krav)</span><span><i class="dot" style="background:#ef4444"></i>Gebyr (&gt; krav)</span>`)
-                    : ((singleReturnTarget || hasExpMonthly)
-                      ? (isEn ? `<span><i class="dot" style="background:#22c55e"></i>Below limit (bonus)</span><span><i class="dot" style="background:#ef4444"></i>Above limit (surcharge)</span>` : `<span><i class="dot" style="background:#22c55e"></i>Under krav (bonus)</span><span><i class="dot" style="background:#ef4444"></i>Over krav (gebyr)</span>`)
-                      : (isEn ? `<span><i class="dot" style="background:#22c55e"></i>Bonus &lt;${bonusT}°</span><span><i class="dot" style="background:#f59e0b"></i>Neutral</span><span><i class="dot" style="background:#ef4444"></i>Surcharge &gt;${penaltyT}°</span>` : `<span><i class="dot" style="background:#22c55e"></i>Bonus &lt;${bonusT}°</span><span><i class="dot" style="background:#f59e0b"></i>Neutral</span><span><i class="dot" style="background:#ef4444"></i>Gebyr &gt;${penaltyT}°</span>`))}
-                  ${expMList.length >= 2 ? `<span><i class="dot" style="background:#38bdf8"></i>${!allowBonus ? (isEn ? "Cooling limit °C" : "Afkølingskrav °C") : (isEn ? "Expected return °C" : "Forventet retur °C")}</span>` : ""}
+                  ${motivationDisabled
+                    ? `<span><i class="dot" style="background:#0ea5e9"></i>${isEn ? "Return °C" : "Retur °C"}</span>`
+                    : `${!allowBonus
+                      ? (isEn ? `<span><i class="dot" style="background:#22c55e"></i>OK (≤ limit)</span><span><i class="dot" style="background:#ef4444"></i>Surcharge (&gt; limit)</span>` : `<span><i class="dot" style="background:#22c55e"></i>OK (≤ krav)</span><span><i class="dot" style="background:#ef4444"></i>Gebyr (&gt; krav)</span>`)
+                      : ((singleReturnTarget || hasExpMonthly)
+                        ? (isEn ? `<span><i class="dot" style="background:#22c55e"></i>Below limit (bonus)</span><span><i class="dot" style="background:#ef4444"></i>Above limit (surcharge)</span>` : `<span><i class="dot" style="background:#22c55e"></i>Under krav (bonus)</span><span><i class="dot" style="background:#ef4444"></i>Over krav (gebyr)</span>`)
+                        : (isEn ? `<span><i class="dot" style="background:#22c55e"></i>Bonus &lt;${bonusT}°</span><span><i class="dot" style="background:#f59e0b"></i>Neutral</span><span><i class="dot" style="background:#ef4444"></i>Surcharge &gt;${penaltyT}°</span>` : `<span><i class="dot" style="background:#22c55e"></i>Bonus &lt;${bonusT}°</span><span><i class="dot" style="background:#f59e0b"></i>Neutral</span><span><i class="dot" style="background:#ef4444"></i>Gebyr &gt;${penaltyT}°</span>`))}
+                    ${expMList.length >= 2 ? `<span><i class="dot" style="background:#38bdf8"></i>${!allowBonus ? (isEn ? "Cooling limit °C" : "Afkølingskrav °C") : (isEn ? "Expected return °C" : "Forventet retur °C")}</span>` : ""}`}
                 </div>
               </div>
-              ${this._renderReturnTempSvg(rtM, bonusT, penaltyT, rtYr, rtExpM, allowBonus, isEn)}
+              ${this._renderReturnTempSvg(rtM, bonusT, penaltyT, rtYr, motivationDisabled ? {} : rtExpM, allowBonus, isEn, motivationDisabled)}
             </div>` : ""}
 
             ${showCoolingChart ? `<div class="panel" data-section="cooling">
@@ -2885,7 +2923,7 @@
                   ${hasHourlyRetTemp ? `<span><i class="dot" style="background:#38bdf8"></i>${isEn ? "Return °C" : "Retur °C"}</span>` : ""}
                 </div>
               </div>
-              ${this._renderHourlyAvgSvg(hr, allowBonus ? bonusT : penaltyT, peakInfo, isEn)}
+              ${this._renderHourlyAvgSvg(hr, motivationDisabled ? null : (allowBonus ? bonusT : penaltyT), peakInfo, isEn)}
             </div>` : ""}
 
             ${showMtdYtdChart ? `<div class="panel" data-section="mtd-ytd">
@@ -3005,9 +3043,13 @@
               </div>` : ""}
               ${showInsReturnTemp ? `<div class="ins" data-section="ins-temp">
                 <div class="ins-title">⚡ ${isEn ? "Return temperature &amp; Cooling" : "Returtemperatur &amp; Afkøling"}</div>
-                ${isEn
-                  ? `Current annual average is <b>${fmtDec(rtCur)} °C</b>${!allowBonus ? `${rtCur <= penaltyT ? ` (🟢 under limit ≤<b>${penaltyT} °C</b> — no surcharge)` : ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over limit <b>${penaltyT} °C</b>)`}${fwdTemp !== null ? ` at supply <b>${fmtDec(fwdTemp)} °C</b>` : ""}` : (singleReturnTarget ? (rtDist < 0 ? ` (🟢 below expected return <b>${bonusT} °C</b>)` : (rtCur > penaltyT ? ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over expected return <b>${penaltyT} °C</b>)` : ` (at expected return <b>${bonusT} °C</b>)`)) : (rtDist < 0 ? ` (🟢 in bonus zone below <b>${bonusT} °C</b>)` : ` (<b>${fmtDec(rtDist, 1)} °C</b> from bonus below <b>${bonusT} °C</b>, surcharge above <b>${penaltyT} °C</b>)`))}.`
-                  : `Aktuelt års-snit er <b>${fmtDec(rtCur)} °C</b>${!allowBonus ? `${rtCur <= penaltyT ? ` (🟢 under krav ≤<b>${penaltyT} °C</b> — intet gebyr)` : ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over krav <b>${penaltyT} °C</b>)`}${fwdTemp !== null ? ` ved fremløb <b>${fmtDec(fwdTemp)} °C</b>` : ""}` : (singleReturnTarget ? (rtDist < 0 ? ` (🟢 under forventet retur <b>${bonusT} °C</b>)` : (rtCur > penaltyT ? ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over forventet retur <b>${penaltyT} °C</b>)` : ` (på forventet retur <b>${bonusT} °C</b>)`)) : (rtDist < 0 ? ` (🟢 i bonus-zone under <b>${bonusT} °C</b>)` : ` (<b>${fmtDec(rtDist, 1)} °C</b> fra bonus under <b>${bonusT} °C</b>, gebyr over <b>${penaltyT} °C</b>)`))}.`}${(fwdTemp !== null && coolCur > 0) ? (isEn ? ` Forward <b>${fmtDec(fwdTemp)} °C</b> → return <b>${fmtDec(rtCur)} °C</b> = cooling <b>${fmtDec(coolCur)} °C</b>.` : ` Fremløb <b>${fmtDec(fwdTemp)} °C</b> → retur <b>${fmtDec(rtCur)} °C</b> = afkøling <b>${fmtDec(coolCur)} °C</b>.`) : ""}${estMotivKr !== null ? (estMotivKr < 0 ? (isEn ? ` Est. annual motivation bonus: <b class="good">-${fmtInt(Math.abs(estMotivKr))} DKK</b>.` : ` Est. årlig motivationsbonus: <b class="good">-${fmtInt(Math.abs(estMotivKr))} kr.</b>`) : (estMotivKr > 0 ? (isEn ? ` Est. annual motivation surcharge: <b class="bad">+${fmtInt(estMotivKr)} DKK</b>.` : ` Est. årligt motivationstillæg: <b class="bad">+${fmtInt(estMotivKr)} kr.</b>`) : "")) : ""}${(typeof latestReading.expected_kwh === "number" && latestReading.expected_kwh > 0 && typeof latestReading.kwh === "number") ? (isEn ? ` Latest day: <b>${fmtDec(latestReading.kwh, 1)} kWh</b> vs. utility expected <b>${fmtDec(latestReading.expected_kwh, 1)} kWh</b>.` : ` Seneste døgn: <b>${fmtDec(latestReading.kwh, 1)} kWh</b> mod værkets forventning <b>${fmtDec(latestReading.expected_kwh, 1)} kWh</b>.`) : ""}
+                ${motivationDisabled
+                  ? (isEn
+                    ? `Current annual average is <b>${fmtDec(rtCur)} °C</b> (no motivation tariff).`
+                    : `Aktuelt års-snit er <b>${fmtDec(rtCur)} °C</b> (ingen motivationstarif).`)
+                  : (isEn
+                    ? `Current annual average is <b>${fmtDec(rtCur)} °C</b>${!allowBonus ? `${rtCur <= penaltyT ? ` (🟢 under limit ≤<b>${penaltyT} °C</b> — no surcharge)` : ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over limit <b>${penaltyT} °C</b>)`}${fwdTemp !== null ? ` at supply <b>${fmtDec(fwdTemp)} °C</b>` : ""}` : (singleReturnTarget ? (rtDist < 0 ? ` (🟢 below expected return <b>${bonusT} °C</b>)` : (rtCur > penaltyT ? ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over expected return <b>${penaltyT} °C</b>)` : ` (at expected return <b>${bonusT} °C</b>)`)) : (rtDist < 0 ? ` (🟢 in bonus zone below <b>${bonusT} °C</b>)` : ` (<b>${fmtDec(rtDist, 1)} °C</b> from bonus below <b>${bonusT} °C</b>, surcharge above <b>${penaltyT} °C</b>)`))}.`
+                    : `Aktuelt års-snit er <b>${fmtDec(rtCur)} °C</b>${!allowBonus ? `${rtCur <= penaltyT ? ` (🟢 under krav ≤<b>${penaltyT} °C</b> — intet gebyr)` : ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over krav <b>${penaltyT} °C</b>)`}${fwdTemp !== null ? ` ved fremløb <b>${fmtDec(fwdTemp)} °C</b>` : ""}` : (singleReturnTarget ? (rtDist < 0 ? ` (🟢 under forventet retur <b>${bonusT} °C</b>)` : (rtCur > penaltyT ? ` (<b>+${fmtDec(rtCur - penaltyT, 1)} °C</b> over forventet retur <b>${penaltyT} °C</b>)` : ` (på forventet retur <b>${bonusT} °C</b>)`)) : (rtDist < 0 ? ` (🟢 i bonus-zone under <b>${bonusT} °C</b>)` : ` (<b>${fmtDec(rtDist, 1)} °C</b> fra bonus under <b>${bonusT} °C</b>, gebyr over <b>${penaltyT} °C</b>)`))}.`)}${(fwdTemp !== null && coolCur > 0) ? (isEn ? ` Forward <b>${fmtDec(fwdTemp)} °C</b> → return <b>${fmtDec(rtCur)} °C</b> = cooling <b>${fmtDec(coolCur)} °C</b>.` : ` Fremløb <b>${fmtDec(fwdTemp)} °C</b> → retur <b>${fmtDec(rtCur)} °C</b> = afkøling <b>${fmtDec(coolCur)} °C</b>.`) : ""}${!motivationDisabled && estMotivKr !== null ? (estMotivKr < 0 ? (isEn ? ` Est. annual motivation bonus: <b class="good">-${fmtInt(Math.abs(estMotivKr))} DKK</b>.` : ` Est. årlig motivationsbonus: <b class="good">-${fmtInt(Math.abs(estMotivKr))} kr.</b>`) : (estMotivKr > 0 ? (isEn ? ` Est. annual motivation surcharge: <b class="bad">+${fmtInt(estMotivKr)} DKK</b>.` : ` Est. årligt motivationstillæg: <b class="bad">+${fmtInt(estMotivKr)} kr.</b>`) : "")) : ""}${(typeof latestReading.expected_kwh === "number" && latestReading.expected_kwh > 0 && typeof latestReading.kwh === "number") ? (isEn ? ` Latest day: <b>${fmtDec(latestReading.kwh, 1)} kWh</b> vs. utility expected <b>${fmtDec(latestReading.expected_kwh, 1)} kWh</b>.` : ` Seneste døgn: <b>${fmtDec(latestReading.kwh, 1)} kWh</b> mod værkets forventning <b>${fmtDec(latestReading.expected_kwh, 1)} kWh</b>.`) : ""}
               </div>` : ""}
               ${showInsCooling ? `<div class="ins" data-section="ins-cooling">
                 <div class="ins-title">❄️ ${isEn ? "Cooling (ΔT)" : "Afkøling (ΔT)"}</div>
@@ -3154,22 +3196,30 @@
           p.utility_id = this._selectedUtilId || activeUtilId;
           p.portal_url = this.shadowRoot.getElementById("portalUrlInput")?.value?.trim() || wizPortalUrl;
         }
-        const bonusEl = this.shadowRoot.getElementById("bonusInput");
-        if (this._wizBonus !== undefined || (bonusEl && String(bonusEl.value ?? "").trim() !== String(bonusT))) {
-          const bVal = numOrNull("bonusInput");
-          if (bVal !== null) p.bonus_temp = bVal;
+        if (this._wizDisableMotiv !== undefined) {
+          p.disable_motivation = Boolean(this._wizDisableMotiv);
         }
-        const penaltyEl = this.shadowRoot.getElementById("penaltyInput");
-        if (this._wizPenalty !== undefined || (penaltyEl && String(penaltyEl.value ?? "").trim() !== String(penaltyT))) {
-          const penVal = numOrNull("penaltyInput");
-          if (penVal !== null) p.penalty_temp = penVal;
+        const disMotiv = Boolean(p.disable_motivation ?? wizDisableMotiv);
+        if (!disMotiv) {
+          const bonusEl = this.shadowRoot.getElementById("bonusInput");
+          if (this._wizBonus !== undefined || (bonusEl && String(bonusEl.value ?? "").trim() !== String(bonusT))) {
+            const bVal = numOrNull("bonusInput");
+            if (bVal !== null) p.bonus_temp = bVal;
+          }
+          const penaltyEl = this.shadowRoot.getElementById("penaltyInput");
+          if (this._wizPenalty !== undefined || (penaltyEl && String(penaltyEl.value ?? "").trim() !== String(penaltyT))) {
+            const penVal = numOrNull("penaltyInput");
+            if (penVal !== null) p.penalty_temp = penVal;
+          }
         }
         const fwdVal = numOrNull("forwardInput");
         if (fwdVal !== null) p.forward_temp = fwdVal;
         const priceVal = numOrNull("priceInput");
         if (priceVal !== null) p.price_dkk_per_kwh = priceVal;
-        const motivVal = numOrNull("motivPctInput");
-        if (motivVal !== null) p.motivation_pct_per_k = motivVal;
+        if (!disMotiv) {
+          const motivVal = numOrNull("motivPctInput");
+          if (motivVal !== null) p.motivation_pct_per_k = motivVal;
+        }
         const fixedM2Val = numOrNull("fixedM2Input");
         if (fixedM2Val !== null) p.fixed_fee_dkk_per_m2_year = fixedM2Val;
         const areaM2Val = numOrNull("areaM2Input");
@@ -3254,6 +3304,18 @@
           if (pInp) pInp.value = "0";
         });
       }
+      [
+        ["disableMotivInput", "_wizDisableMotiv"],
+        ["efDisableMotivInput", "_wizEfDisableMotiv"],
+      ].forEach(([id, prop]) => {
+        const el = this.shadowRoot.getElementById(id);
+        if (el) {
+          el.addEventListener("change", (ev) => {
+            this[prop] = Boolean(ev.target.checked);
+            this._render();
+          });
+        }
+      });
       const saveTariffBtn = this.shadowRoot.getElementById("saveTariffBtn");
       if (saveTariffBtn && this._hass) {
         saveTariffBtn.addEventListener("click", () => {
@@ -3262,23 +3324,29 @@
           else if (activeUtilId) payload.utility_id = activeUtilId;
           const priceVal = numOrNull("efPriceInput");
           if (priceVal !== null) payload.price_dkk_per_kwh = priceVal;
-          const motivVal = numOrNull("efMotivPctInput");
-          if (motivVal !== null) payload.motivation_pct_per_k = motivVal;
-          const bonusEl = this.shadowRoot.getElementById("efBonusInput");
-          const penaltyEl = this.shadowRoot.getElementById("efPenaltyInput");
-          const bonusChanged = this._wizEfBonus !== undefined || (bonusEl && String(bonusEl.value ?? "").trim() !== String(defaultEfBonus));
-          const penaltyChanged = this._wizEfPenalty !== undefined || (penaltyEl && String(penaltyEl.value ?? "").trim() !== String(defaultEfPenalty));
-          const bonusVal = bonusChanged ? numOrNull("efBonusInput") : null;
-          const penaltyVal = penaltyChanged ? numOrNull("efPenaltyInput") : null;
-          if (bonusVal !== null) payload.bonus_temp = bonusVal;
-          if (penaltyVal !== null && penaltyVal > 0) {
-            payload.penalty_temp = penaltyVal;
-          } else if (bonusVal !== null && bonusVal > 0 && allowBonus) {
-            payload.penalty_temp = bonusVal;
-          } else if (penaltyVal === 0) {
-            payload.penalty_temp = 0;
-          } else if (bonusVal === 0 && (a.expected_return_auto === false || singleReturnTarget)) {
-            payload.penalty_temp = 0;
+          if (this._wizEfDisableMotiv !== undefined) {
+            payload.disable_motivation = Boolean(this._wizEfDisableMotiv);
+          }
+          const disEfMotiv = Boolean(payload.disable_motivation ?? wizEfDisableMotiv);
+          if (!disEfMotiv) {
+            const motivVal = numOrNull("efMotivPctInput");
+            if (motivVal !== null) payload.motivation_pct_per_k = motivVal;
+            const bonusEl = this.shadowRoot.getElementById("efBonusInput");
+            const penaltyEl = this.shadowRoot.getElementById("efPenaltyInput");
+            const bonusChanged = this._wizEfBonus !== undefined || (bonusEl && String(bonusEl.value ?? "").trim() !== String(defaultEfBonus));
+            const penaltyChanged = this._wizEfPenalty !== undefined || (penaltyEl && String(penaltyEl.value ?? "").trim() !== String(defaultEfPenalty));
+            const bonusVal = bonusChanged ? numOrNull("efBonusInput") : null;
+            const penaltyVal = penaltyChanged ? numOrNull("efPenaltyInput") : null;
+            if (bonusVal !== null) payload.bonus_temp = bonusVal;
+            if (penaltyVal !== null && penaltyVal > 0) {
+              payload.penalty_temp = penaltyVal;
+            } else if (bonusVal !== null && bonusVal > 0 && allowBonus) {
+              payload.penalty_temp = bonusVal;
+            } else if (penaltyVal === 0) {
+              payload.penalty_temp = 0;
+            } else if (bonusVal === 0 && (a.expected_return_auto === false || singleReturnTarget)) {
+              payload.penalty_temp = 0;
+            }
           }
           const fwdVal = numOrNull("efForwardInput");
           if (fwdVal !== null) payload.forward_temp = fwdVal;
@@ -3292,6 +3360,7 @@
           if (acontoYearVal !== null) payload.aconto_dkk_per_year = acontoYearVal;
           this._wizEfBonus = undefined;
           this._wizEfPenalty = undefined;
+          this._wizEfDisableMotiv = undefined;
           this._setupOpen = false;
           this._callAdminCommand("configure_utility", payload).catch(() => {});
           this._render();
@@ -3324,8 +3393,10 @@
       const completeNowBtn = this.shadowRoot.getElementById("completeNowBtn");
       if (completeNowBtn && this._hass) {
         completeNowBtn.addEventListener("click", () => {
+          const payload = readWizPayload(false, true);
+          this._wizDisableMotiv = undefined;
           this._setupOpen = false;
-          this._callAdminCommand("configure_utility", readWizPayload(false, true)).catch(() => {});
+          this._callAdminCommand("configure_utility", payload).catch(() => {});
           this._render();
         });
       }
@@ -3446,6 +3517,8 @@
       const closeSetupBtn = this.shadowRoot.getElementById("closeSetupBtn");
       if (closeSetupBtn) {
         closeSetupBtn.addEventListener("click", () => {
+          this._wizDisableMotiv = undefined;
+          this._wizEfDisableMotiv = undefined;
           this._setupOpen = false;
           this._pendingSetupFocus = "return";
           this._syncSetupEscListener(false);
@@ -5195,11 +5268,23 @@
         const vCoolRawHigh = kCool.high_limit ?? ((kTar.motivation_mode === "cooling" && kTar.motivation_bonus !== false) ? kTar.cooling_bonus_temp : null);
         const vCoolLow = Number.isFinite(Number(vCoolRawLow)) && Number(vCoolRawLow) > 0 ? Number(vCoolRawLow) : null;
         const vCoolHigh = Number.isFinite(Number(vCoolRawHigh)) && Number(vCoolRawHigh) > 0 ? Number(vCoolRawHigh) : null;
+        const vHasExplicitCfgThresholds = (cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)
+          || (cfg.penalty_temp != null && Number(cfg.penalty_temp) > 0);
+        const vMotivationDisabled = kTar.disable_motivation === true
+          || (
+            !vHasExplicitCfgThresholds
+            && Object.prototype.hasOwnProperty.call(kTar, "motivation_mode")
+            && kTar.motivation_mode == null
+            && ka.bonus_temp == null
+            && ka.penalty_temp == null
+          );
         const vBonus = Number(cfg.bonus_temp ?? kRet.thresholds?.bonus ?? ka.bonus_temp ?? 30);
         const vPenalty = Number(cfg.penalty_temp ?? kRet.thresholds?.penalty ?? ka.penalty_temp ?? 40);
-        const allowBonus = (cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)
-          ? true
-          : (kTar.motivation_bonus !== false && vBonus > 0);
+        const allowBonus = vMotivationDisabled
+          ? false
+          : ((cfg.bonus_temp != null && Number(cfg.bonus_temp) > 0)
+            ? true
+            : (kTar.motivation_bonus !== false && vBonus > 0));
         const vRetMPick = pickYearMap(kRet, "monthly_", curYrNum);
         const vRetAnnPick = pickYearVal(kRet.annual, vRetMPick.year);
         const vRetTemp = Number(
@@ -5216,7 +5301,7 @@
             : (isEn ? "Unknown" : "Ukendt");
           vHeaderPillHtml = `<button type="button" class="pill pill-btn pill-warn" data-detail="heat">⚠️ ${esc(uLbl)}</button>`;
         } else if (hasTempCap) {
-          const vRetCls = !Number.isFinite(vRetTemp)
+          const vRetCls = !Number.isFinite(vRetTemp) || vMotivationDisabled
             ? "pill-muted"
             : (!allowBonus
               ? (vRetTemp <= vPenalty ? "pill-ok" : "pill-bad")

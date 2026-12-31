@@ -60,6 +60,11 @@ configure_utility:
       required: false
       selector:
         text:
+    disable_motivation:
+      name: No motivation tariff (e.g. Model A / subscription without return-temp fee)
+      required: false
+      selector:
+        boolean:
     bonus_temp:
       name: Expected return / bonus temp (°C, 0 = auto)
       required: false

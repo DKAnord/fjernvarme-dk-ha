@@ -2,6 +2,13 @@
 
 Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD Easy Energy)*) dokumenteres her.
 
+## [Unreleased]
+
+### Tilføjet & rettet — Ingen motivationstarif / A-model (#168)
+- **Valgmulighed `disable_motivation` (`const.py`, `tariff.py`, `derived.py`, `sensor.py`, `coordinator.py`, `config_flow.py`, `__init__.py`, `services.yaml`, `strings.json`, `translations/*.json`):** Ny indstilling **»Ingen motivationstarif (f.eks. A-model / abonnement uden afkølingskrav)«** til aftaler uden individuel returtemperatur-/afkølingsafregning. Når slået til, nulstilles motivationsgrænser og -satser (samt forventede returkurver og afkølingsgrænser), og pris-/omkostningsstatistik genopbygges uden bonus eller tillæg.
+- **Kortvisning uden falske 30/40 °C-grænser (`kmd-easy-energy-card.js`):** Når `disable_motivation` er slået til (eller værket ikke har motivationstarif), vises returtemperatur og `custom:dansk-forbrug-card`-pille neutralt uden bonus/gebyr-farver, skjulte motivations-estimater, ren returtemperaturgraf og neutral timeprofil-akse. Tilføjet afkrydsningsfelt i både E|Forsyning- og KMD-indstillinger, der deaktiverer motivationsfelterne når valgt.
+- **Tydeligere bonusfelt ved tillægs-kun-værker & værksnote (`kmd-easy-energy-card.js`, `utilities.json`):** Ved værker uden bonus (`motivation_bonus: false`) vises nu tydelig label/placeholder om, at bonusfeltet er valgfrit og ikke bør udfyldes for at undgå bonus; omvendte tærskler (`bonus_temp > penalty_temp`) klemmes desuden sikkert i `tariff.py`. Opdateret Egedal Fjernvarmes `source_note` (2026 & 2027) om A-modellen.
+
 ## [1.9.7] - 2026-12-30
 
 ### Tilføjet — Klar til Home Assistant 2027.1 Fjernvarme (Heat) & faste omkostninger

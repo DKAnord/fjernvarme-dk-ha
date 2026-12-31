@@ -292,6 +292,7 @@
         "data": {
           "location_name": "By / Lokationsnavn",
           "notify_service": "Mobil push-service (valgfri, til MitID-kode)",
+          "disable_motivation": "Ingen motivationstarif (f.eks. A-model / abonnement uden afkølingskrav)",
           "bonus_temp": "Forventet retur / bonusgrænse (°C, 0 = fra E|Forsyning / standard)",
           "penalty_temp": "Gebyrgrænse returtemperatur (°C, 0 = samme som forventet / standard)",
           "forward_temp": "Fremløbstemperatur – manuel overstyring (°C, 0 = automatisk fra måler)",
@@ -318,6 +319,7 @@
         },
         "description": "Udetemperatur (graddage/HDD17, kWh pr. graddag og temperaturkurver): En valgfri udetemperatursensor i Home Assistant bruges først (lokalt, fra recorderens langtidsstatistik). Dage uden statistik fra sensoren hentes fra Open-Meteo (ekstern vejrtjeneste) for din Home Assistant-hjemmelokation — eller for koordinaterne herunder, hvis du udfylder dem.",
         "data_description": {
+          "disable_motivation": "Slå til, hvis din aftale/model (f.eks. A-model) er fritaget for returtemperatur-/afkølingsbonus og -tillæg. Skjuler grænseværdier på kortet og sætter motivationsjustering til 0.",
           "outdoor_temp_entity": "Dit eget udetermometer (temperatursensor med langtidsstatistik, state_class measurement). Døgnmiddel læses lokalt fra recorderen. Dage fra før sensoren fandtes, hentes fra Open-Meteo. Lad feltet stå tomt for kun at bruge Open-Meteo.",
           "latitude": "Lad feltet stå tomt for at bruge Home Assistants hjemmelokation (Indstillinger → System → Generelt). Udfyld kun, hvis Open-Meteo skal bruge et andet sted. Værkets placering bruges kun, hvis Home Assistant ikke har en hjemmelokation.",
           "longitude": "Udfyldes sammen med breddegrad – eller lad begge stå tomme.",
@@ -517,6 +519,9 @@
         },
         "location_name": {
           "name": "Lokationsnavn"
+        },
+        "disable_motivation": {
+          "name": "Ingen motivationstarif (f.eks. A-model / abonnement uden afkølingskrav)"
         },
         "bonus_temp": {
           "name": "Forventet retur / bonusgrænse (°C, 0 = auto)"

@@ -21,6 +21,7 @@ from .const import (
     CONF_ACCESS_TOKEN,
     CONF_ACONTO_DKK_PER_YEAR,
     CONF_BONUS_TEMP,
+    CONF_DISABLE_MOTIVATION,
     CONF_FIXED_FEE_DKK_PER_M2_YEAR,
     CONF_FIXED_FEE_DKK_PER_YEAR,
     CONF_FORWARD_TEMP,
@@ -95,6 +96,7 @@ _CONFIGURE_FIELDS: dict[Any, Any] = {
     vol.Optional("notify_service"): cv.string,
     vol.Optional(CONF_BONUS_TEMP): vol.Coerce(float),
     vol.Optional(CONF_PENALTY_TEMP): vol.Coerce(float),
+    vol.Optional(CONF_DISABLE_MOTIVATION): cv.boolean,
     vol.Optional(CONF_FORWARD_TEMP): vol.Coerce(float),
     vol.Optional(CONF_PRICE_DKK_PER_KWH): vol.Coerce(float),
     vol.Optional(CONF_MOTIVATION_PCT_PER_K): vol.Coerce(float),
@@ -299,11 +301,19 @@ async def _async_apply_configure_utility(
     for key in _TARIFF_OPTION_KEYS:
         if payload.get(key) is not None:
             tariff_updates[key] = float(payload[key])
+    if payload.get(CONF_DISABLE_MOTIVATION) is not None:
+        tariff_updates[CONF_DISABLE_MOTIVATION] = bool(payload[CONF_DISABLE_MOTIVATION])
     cur_penalty = entry.options.get(CONF_PENALTY_TEMP)
     if cur_penalty is None:
         cur_penalty = entry.data.get(CONF_PENALTY_TEMP)
+    effective_disable_motiv = (
+        tariff_updates[CONF_DISABLE_MOTIVATION]
+        if CONF_DISABLE_MOTIVATION in tariff_updates
+        else bool(entry.options.get(CONF_DISABLE_MOTIVATION, entry.data.get(CONF_DISABLE_MOTIVATION, False)))
+    )
     if (
-        CONF_BONUS_TEMP in tariff_updates
+        not effective_disable_motiv
+        and CONF_BONUS_TEMP in tariff_updates
         and tariff_updates[CONF_BONUS_TEMP] > 0
         and (
             (CONF_PENALTY_TEMP in tariff_updates and tariff_updates[CONF_PENALTY_TEMP] <= 0)

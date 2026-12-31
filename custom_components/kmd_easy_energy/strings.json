@@ -292,6 +292,7 @@
         "data": {
           "location_name": "City / Location label",
           "notify_service": "Mobile push notify service (optional)",
+          "disable_motivation": "No motivation tariff (e.g. Model A / subscription without return-temp fee)",
           "bonus_temp": "Expected return / bonus threshold (°C, 0 = from E|Forsyning / default)",
           "penalty_temp": "Return temp penalty threshold (°C, 0 = same as expected / default)",
           "forward_temp": "Supply/forward temperature override (°C, 0 = automatic from meter)",
@@ -318,6 +319,7 @@
         },
         "description": "Outdoor temperature (graddage/HDD17, kWh per degree day, temperature lines): an optional Home Assistant outdoor sensor is used first (local, from the recorder's long-term statistics). Days without sensor statistics use Open-Meteo (external weather service) at your Home Assistant home location, or at the coordinates below if you fill them in.",
         "data_description": {
+          "disable_motivation": "Enable if your contract/model (e.g. Model A) is exempt from return-temperature/cooling bonus and penalty fees. Hides return-temp threshold badges and sets motivation adjustment to 0.",
           "outdoor_temp_entity": "Your own outdoor thermometer (temperature sensor with long-term statistics, state_class measurement). Daily means are read locally from the recorder. Days from before the sensor existed fall back to Open-Meteo. Leave empty to use Open-Meteo only.",
           "latitude": "Leave empty to use the Home Assistant home location (Settings → System → General). Only fill in to use another place for Open-Meteo. The utility's location is only used if Home Assistant has no home location.",
           "longitude": "Fill in together with latitude, or leave both empty.",
@@ -517,6 +519,9 @@
         },
         "location_name": {
           "name": "Location name"
+        },
+        "disable_motivation": {
+          "name": "No motivation tariff (e.g. Model A / subscription without return-temp fee)"
         },
         "bonus_temp": {
           "name": "Expected return / bonus temp (°C, 0 = auto)"

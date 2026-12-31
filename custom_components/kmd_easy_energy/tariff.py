@@ -18,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from .const import (
     CONF_ACONTO_DKK_PER_YEAR,
     CONF_BONUS_TEMP,
+    CONF_DISABLE_MOTIVATION,
     CONF_EF_SUPPLIER_ID,
     CONF_FIXED_FEE_DKK_PER_M2_YEAR,
     CONF_FIXED_FEE_DKK_PER_YEAR,
@@ -81,6 +82,7 @@ class ResolvedTariff:
     neutral_band_above_k: float = 0.0
     neutral_band_below_k: float = 0.0
     monthly_prices_dkk_per_kwh: dict[str, float] | None = None
+    disable_motivation: bool = False
 
 
 _MONTH_KEY_ALIASES: dict[str, str] = {
@@ -384,6 +386,21 @@ def _opt_float(entry: ConfigEntry, key: str, default: float | None = None) -> fl
     return value
 
 
+def _opt_bool(entry: ConfigEntry, key: str, default: bool = False) -> bool:
+    raw = entry.options.get(key)
+    if raw is None:
+        raw = entry.data.get(key)
+    if raw is None or raw == "":
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    if isinstance(raw, str):
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    return default
+
+
 def resolve_tariff(
     entry: ConfigEntry,
     *,
@@ -543,12 +560,31 @@ def resolve_tariff(
         r is not None and r > 0 for r in (motivation_rate, bonus_rate, penalty_rate)
     )
 
+    disable_motivation = _opt_bool(entry, CONF_DISABLE_MOTIVATION, False)
     published_bonus = bool((published or {}).get("motivation_bonus", True))
-    if has_published_cooling and not has_user_rt_opts and not has_published_rt_thresholds:
-        motivation_mode: str | None = "cooling"
-        motivation_bonus = published_bonus and (cooling_bonus_temp is not None)
+    if disable_motivation:
+        motivation_mode: str | None = None
+        motivation_bonus = False
         bonus: float | None = None
         penalty: float | None = None
+        motivation_rate = None
+        motivation_pct = None
+        motivation_max_pct = None
+        bonus_rate = None
+        penalty_rate = None
+        bonus_pct = None
+        penalty_pct = None
+        cooling_min_temp = None
+        cooling_bonus_temp = None
+        cooling_tiers = None
+        curve = None
+        neutral_above = 0.0
+        neutral_below = 0.0
+    elif has_published_cooling and not has_user_rt_opts and not has_published_rt_thresholds:
+        motivation_mode = "cooling"
+        motivation_bonus = published_bonus and (cooling_bonus_temp is not None)
+        bonus = None
+        penalty = None
     elif (
         has_user_rt_opts
         or has_published_rt_thresholds
@@ -580,6 +616,9 @@ def resolve_tariff(
             penalty = float(published["penalty_temp"])
         else:
             penalty = 40.0
+
+        if motivation_bonus and bonus is not None and penalty is not None and bonus > penalty:
+            penalty = bonus
     else:
         # Utility has no published or user-configured motivation tariff: never
         # fabricate Kredsløb's 30/40 °C thresholds.
@@ -730,4 +769,5 @@ def resolve_tariff(
         neutral_band_above_k=neutral_above,
         neutral_band_below_k=neutral_below,
         monthly_prices_dkk_per_kwh=monthly_prices,
+        disable_motivation=disable_motivation,
     )

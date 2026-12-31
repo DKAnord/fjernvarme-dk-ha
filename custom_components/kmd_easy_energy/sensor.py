@@ -349,6 +349,21 @@ def effective_motivation_info(data: Mapping[str, Any] | None) -> dict[str, Any]:
     est = d.get("cost_estimate") if isinstance(d.get("cost_estimate"), Mapping) else {}
     cool = d.get("cooling") if isinstance(d.get("cooling"), Mapping) else {}
 
+    if tariff.get("disable_motivation") or (
+        "motivation_mode" in tariff and tariff.get("motivation_mode") is None
+    ):
+        return {
+            "mode": None,
+            "status": None,
+            "adjustment_dkk_per_kwh": None,
+            "margin_to_threshold_c": None,
+            "est_annual_bonus_penalty_kr": None,
+            "cooling_min_temp": None,
+            "cooling_bonus_temp": None,
+            "ref_temp": None,
+            "basis": None,
+        }
+
     mode = tariff.get("motivation_mode")
     if mode is None and cool.get("penalty_type") == "cooling" and (
         tariff.get("cooling_min_temp")

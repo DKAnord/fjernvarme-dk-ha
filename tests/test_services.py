@@ -423,3 +423,39 @@ async def test_update_token_error_drops_raw_cause() -> None:
         )
     assert exc_info.value.__cause__ is None
     assert secret not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_configure_utility_disable_motivation_persists_and_skips_autopair() -> None:
+    from kmd_easy_energy.const import CONF_BONUS_TEMP, CONF_DISABLE_MOTIVATION, CONF_PENALTY_TEMP
+
+    hass, entry, _ = _build_hass()
+    await _async_setup_services(hass)
+    admin_ctx = Context(user_id="admin-user")
+
+    await hass.services.async_call(
+        DOMAIN,
+        "configure_utility",
+        {
+            "entry_id": "entry-1",
+            CONF_DISABLE_MOTIVATION: True,
+            CONF_BONUS_TEMP: 50.0,
+        },
+        blocking=True,
+        context=admin_ctx,
+    )
+    assert entry.options[CONF_DISABLE_MOTIVATION] is True
+    assert entry.options[CONF_BONUS_TEMP] == 50.0
+    assert CONF_PENALTY_TEMP not in entry.options
+
+    await hass.services.async_call(
+        DOMAIN,
+        "configure_utility",
+        {
+            "entry_id": "entry-1",
+            CONF_DISABLE_MOTIVATION: False,
+        },
+        blocking=True,
+        context=admin_ctx,
+    )
+    assert entry.options[CONF_DISABLE_MOTIVATION] is False

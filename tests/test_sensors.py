@@ -629,3 +629,64 @@ def test_fixed_fee_sensors_and_energy_statistic_ids() -> None:
     assert "energy_statistic_id" in KMDOverviewSensor._unrecorded_attributes
     assert "cost_statistic_id" in KMDOverviewSensor._unrecorded_attributes
     assert "volume_statistic_id" in KMDOverviewSensor._unrecorded_attributes
+
+
+def test_disable_motivation_derived_and_effective_motivation_info() -> None:
+    import datetime as dt_mod
+    from types import SimpleNamespace
+
+    from kmd_easy_energy.const import CONF_DISABLE_MOTIVATION, CONF_UTILITY_ID
+    from kmd_easy_energy.derived import enrich_derived
+    from kmd_easy_energy.sensor import effective_motivation_info
+    from kmd_easy_energy.tariff import load_utilities
+
+    entry = SimpleNamespace(
+        entry_id="egedal_a",
+        data={CONF_UTILITY_ID: "egedal-fjernvarme"},
+        options={CONF_DISABLE_MOTIVATION: True},
+    )
+    state: dict = {
+        "annual": {"2026": 12000.0},
+        "monthly": {"2026": {"Jan": 2000.0, "Feb": 1800.0}},
+        "return_temp": {
+            "annual": {"2026": 45.0},
+            "monthly_2026": {"Jan": 45.0, "Feb": 44.0},
+            "expected_monthly_2026": {"Jan": 37.0, "Feb": 37.0},
+            "thresholds": {"bonus": 30.0, "penalty": 37.0},
+        },
+        "cooling": {"low_limit": 25.0, "high_limit": 30.0, "penalty_type": "cooling"},
+        "daily_kwh_history": {},
+    }
+    enrich_derived(
+        state,
+        entry=entry,
+        backend="eforsyning",
+        today=dt_mod.date(2026, 12, 30),
+        opt_fn=lambda k, d=None: entry.options.get(k, entry.data.get(k, d)),
+        outdoor_temp_summary_fn=lambda _s: {},
+        entity_capabilities_fn=lambda _s: frozenset(),
+        effective_capabilities_fn=lambda _s: ["cost", "monthly", "temperatures"],
+        utilities=load_utilities(),
+    )
+    assert state["tariff"]["disable_motivation"] is True
+    assert state["tariff"]["motivation_mode"] is None
+    assert state["bonus_temp"] is None
+    assert state["penalty_temp"] is None
+    assert state["expected_return_temp"] is None
+    assert state["expected_return_auto"] is False
+    assert "expected_monthly_2026" not in state["return_temp"]
+    assert "thresholds" not in state["return_temp"]
+    assert "low_limit" not in state["cooling"]
+    assert "high_limit" not in state["cooling"]
+    assert "penalty_type" not in state["cooling"]
+    assert state["motivation_status"] is None
+    assert state["motivation_dkk_per_kwh"] is None
+    assert state["cost_estimate"]["adjustment_pct"] == 0.0
+    assert state["cost_estimate"]["est_annual_bonus_penalty_kr"] is None
+
+    info = effective_motivation_info(state)
+    assert info["mode"] is None
+    assert info["status"] is None
+    assert info["adjustment_dkk_per_kwh"] is None
+    assert info["margin_to_threshold_c"] is None
+    assert info["est_annual_bonus_penalty_kr"] is None

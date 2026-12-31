@@ -1663,4 +1663,125 @@ assert.ok(!minimalNo124Html.includes('data-kpi="cooling"'), "no cooling KPI with
   assert.ok(!noCostHtml.includes("udfyld boligareal / abonnement ovenfor"), "positive fixed fee hides inline hint");
 }
 
+// 34) Egedal Model A (#168): disable_motivation toggle, neutral return-temp rendering, penalty-only clarity, and DanskForbrugCard pill.
+{
+  calls = [];
+  const egedalDisabled = render({
+    backend: "eforsyning",
+    utility: "Egedal Fjernvarme A/S",
+    utility_id: "egedal-fjernvarme",
+    portal_url: "https://www.egedalfjernvarme.dk/eforsyning/",
+    initial_setup_complete: true,
+    bonus_temp: null,
+    penalty_temp: null,
+    tariff: {
+      price_dkk_per_kwh: 0.54625,
+      motivation_mode: null,
+      motivation_bonus: false,
+      disable_motivation: true,
+    },
+    capabilities: ["cost", "daily", "monthly", "temperatures", "hourly"],
+    annual: { "2026": 12000 },
+    monthly: { "2026": { Jan: 2000, Feb: 1800 } },
+    daily: { days: { "1": 40 }, month: "Dec 2026", total: 40, gennemsnit: 40 },
+    hourly: { period: "Dec 2026", kwh: Array(24).fill(1.2), ret_temp: Array(24).fill(45) },
+    return_temp: { annual: { "2026": 45.0 }, monthly_2026: { Jan: 45.0, Feb: 44.0 } },
+    cost_estimate: { effective_price_dkk_per_kwh: 0.5463, est_annual_bonus_penalty_kr: null, excludes_fixed_fees: true },
+  }, calls);
+  const disHtml = egedalDisabled.shadowRoot.innerHTML;
+  assert.ok(disHtml.includes("Ingen motivationstarif"), "disabled motivation KPI shows neutral subtitle");
+  assert.ok(!disHtml.includes("≤40 °C") && !disHtml.includes("over krav"), "disabled motivation omits fake penalty text");
+  assert.ok(!disHtml.includes("Afkølingskrav") && !disHtml.includes("Gebyr (&gt; krav)"), "disabled motivation return-temp chart omits threshold legends");
+  assert.ok(!disHtml.includes('data-kpi="motivation-estimate"'), "disabled motivation hides motivation-estimate KPI");
+  assert.ok(disHtml.includes('fill="#0ea5e9"'), "disabled motivation return-temp bars use neutral blue");
+  assert.ok(!disHtml.includes("Bonus-zone") && !disHtml.includes("til bonus"), "disabled motivation omits bonus wording");
+  assert.ok(disHtml.includes("(ingen motivationstarif)"), "disabled motivation insight shows neutral wording");
+  assert.ok(!disHtml.includes("-2°"), "hourly chart does not stretch axis down for null ref temp");
+
+  egedalDisabled.shadowRoot.getElementById("openSetupBtn").listeners.click();
+  const disSetHtml = egedalDisabled.shadowRoot.innerHTML;
+  const disChk = egedalDisabled.shadowRoot.getElementById("efDisableMotivInput");
+  assert.ok(disChk && disSetHtml.includes('id="efDisableMotivInput" type="checkbox"') && disSetHtml.includes("checked"), "settings drawer renders checked efDisableMotivInput");
+  assert.ok(disSetHtml.includes('id="efBonusInput"') && /id="efBonusInput"[^>]*disabled/.test(disSetHtml), "efBonusInput disabled when disable_motivation is checked");
+  assert.ok(/id="efPenaltyInput"[^>]*disabled/.test(disSetHtml), "efPenaltyInput disabled when disable_motivation is checked");
+  assert.ok(/id="efMotivPctInput"[^>]*disabled/.test(disSetHtml), "efMotivPctInput disabled when disable_motivation is checked");
+
+  // Toggle off and save sends disable_motivation: false
+  disChk.listeners.change({ target: { checked: false } });
+  egedalDisabled.shadowRoot.getElementById("saveTariffBtn").listeners.click();
+  const toggledPayload = calls.pop()[2];
+  assert.strictEqual(toggledPayload.disable_motivation, false, "unchecking sends disable_motivation: false");
+
+  // Egedal Model B (penalty-only, disable_motivation=false) clarifies optional Bonus field
+  calls = [];
+  const egedalModelB = render({
+    backend: "eforsyning",
+    utility: "Egedal Fjernvarme A/S",
+    utility_id: "egedal-fjernvarme",
+    portal_url: "https://www.egedalfjernvarme.dk/eforsyning/",
+    initial_setup_complete: true,
+    bonus_temp: 0,
+    penalty_temp: 37,
+    tariff: {
+      price_dkk_per_kwh: 0.54625,
+      motivation_mode: "return_temp",
+      motivation_bonus: false,
+      disable_motivation: false,
+      bonus_temp: 0,
+      penalty_temp: 37,
+    },
+    capabilities: ["cost", "daily", "monthly", "temperatures"],
+    annual: { "2026": 12000 },
+    monthly: { "2026": { Jan: 2000 } },
+    daily: { days: { "1": 40 }, month: "Dec 2026", total: 40, gennemsnit: 40 },
+    return_temp: { annual: { "2026": 40.0 }, monthly_2026: { Jan: 40.0 } },
+    cost_estimate: { effective_price_dkk_per_kwh: 0.577, excludes_fixed_fees: true },
+  }, calls);
+  egedalModelB.shadowRoot.getElementById("openSetupBtn").listeners.click();
+  const bHtml = egedalModelB.shadowRoot.innerHTML;
+  assert.ok(bHtml.includes("Bonusgrænse (°C — valgfrit, værket giver ikke bonus)"), "Model B labels Bonus field clearly");
+  assert.ok(bHtml.includes('placeholder="Ingen bonus (lad stå tom)"'), "Model B uses clear no-bonus placeholder");
+  assert.ok(bHtml.includes('placeholder="Auto (37 °C)"'), "Model B penalty placeholder shows static threshold instead of Auto fra fremløb");
+  egedalModelB.shadowRoot.getElementById("efDisableMotivInput").listeners.change({ target: { checked: true } });
+  egedalModelB.shadowRoot.getElementById("saveTariffBtn").listeners.click();
+  const enableDisPayload = calls.pop()[2];
+  assert.strictEqual(enableDisPayload.disable_motivation, true, "checking sends disable_motivation: true");
+  assert.strictEqual(enableDisPayload.bonus_temp, undefined, "checking disable_motivation skips bonus_temp overwrite");
+
+  // DanskForbrugCard uses pill-muted when disable_motivation is true
+  const dfDis = new DanskForbrugCard();
+  dfDis.setConfig({ heat_entity: "sensor.egedal_overview" });
+  dfDis.hass = {
+    states: {
+      "sensor.egedal_overview": {
+        entity_id: "sensor.egedal_overview",
+        state: "12000",
+        attributes: {
+          data_source: "E|Forsyning",
+          utility: "Egedal Fjernvarme A/S",
+          utility_id: "egedal-fjernvarme",
+          capabilities: ["cost", "daily", "monthly", "temperatures"],
+          bonus_temp: null,
+          penalty_temp: null,
+          tariff: {
+            price_dkk_per_kwh: 0.54625,
+            motivation_mode: null,
+            motivation_bonus: false,
+            disable_motivation: true,
+          },
+          annual: { "2026": 12000 },
+          daily: { days: { "1": 40 }, month: "Dec 2026", gennemsnit: 40 },
+          return_temp: { annual: { "2026": 45.0 }, monthly_2026: { Dec: 45.0 } },
+          cost_estimate: { current_return_temp: 45.0 },
+        },
+      },
+    },
+    callWS: () => Promise.resolve({}),
+  };
+  const dfDisHtml = dfDis.shadowRoot.innerHTML;
+  const dfDisBody = dfDisHtml.replace(/<style>[\s\S]*?<\/style>/g, "");
+  assert.ok(dfDisBody.includes('class="pill pill-btn pill-muted" data-detail="heat"'), "DanskForbrugCard uses pill-muted when motivation disabled");
+  assert.ok(!dfDisBody.includes('data-detail="heat"') || !/pill-(?:ok|bad)[^"]*data-detail="heat"/.test(dfDisBody), "DanskForbrugCard omits ok/bad coloring on heat pill when motivation disabled");
+}
+
 console.log("card_capabilities.test.js: OK");

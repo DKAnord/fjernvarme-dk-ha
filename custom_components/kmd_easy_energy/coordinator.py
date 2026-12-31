@@ -1170,6 +1170,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "motivation_penalty_dkk_per_kwh_per_k",
                     "motivation_max_pct",
                     "motivation_bonus",
+                    "disable_motivation",
                 )
             },
             "count": len(buckets),

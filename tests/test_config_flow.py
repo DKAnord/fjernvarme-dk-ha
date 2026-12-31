@@ -733,3 +733,42 @@ async def test_reconfigure_updates_unique_id_and_aborts_on_collision() -> None:
         }
     )
     assert vd_dup == {"type": "abort", "reason": "already_configured"}
+
+
+@pytest.mark.asyncio
+async def test_options_flow_disable_motivation_skips_autopair() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from kmd_easy_energy.config_flow import KMDEasyEnergyOptionsFlow
+    from kmd_easy_energy.const import (
+        BACKEND_EFORSYNING,
+        CONF_BACKEND,
+        CONF_BONUS_TEMP,
+        CONF_DISABLE_MOTIVATION,
+        CONF_PENALTY_TEMP,
+        CONF_UTILITY_ID,
+    )
+
+    flow = KMDEasyEnergyOptionsFlow()
+    flow.hass = SimpleNamespace(
+        states=SimpleNamespace(async_all=lambda _domain=None: []),
+        config=SimpleNamespace(latitude=55.79, longitude=12.15),
+    )
+    entry = SimpleNamespace(
+        entry_id="egedal-entry",
+        data={CONF_BACKEND: BACKEND_EFORSYNING, CONF_UTILITY_ID: "egedal-fjernvarme"},
+        options={},
+    )
+    with patch.object(KMDEasyEnergyOptionsFlow, "config_entry", new=property(lambda _self: entry)):
+        res = await flow.async_step_init(
+            {
+                CONF_DISABLE_MOTIVATION: True,
+                CONF_BONUS_TEMP: 50.0,
+                CONF_PENALTY_TEMP: 0.0,
+            }
+        )
+    assert res["type"] == "create_entry"
+    assert res["data"][CONF_DISABLE_MOTIVATION] is True
+    assert res["data"][CONF_BONUS_TEMP] == 50.0
+    assert res["data"][CONF_PENALTY_TEMP] == 0.0

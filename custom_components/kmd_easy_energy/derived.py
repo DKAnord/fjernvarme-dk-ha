@@ -1261,51 +1261,68 @@ def enrich_derived(
         except (TypeError, ValueError):
             pass
 
-    dyn_expected_rt: float | None = None
-    if tariff.expected_return_by_forward_temp and tariff.forward_temp is not None:
-        dyn_expected_rt = expected_return_from_forward_temp(
-            tariff.forward_temp, tariff.expected_return_by_forward_temp
-        )
-    expected_rt = (
-        dyn_expected_rt
-        if (tariff.forward_temp_source == "manual" and dyn_expected_rt is not None)
-        else (ef_expected_rt if ef_expected_rt is not None else dyn_expected_rt)
-    )
-    state["expected_return_temp"] = expected_rt
-    expected_return_auto = bool(
-        expected_rt is not None
-        and not user_overrode_rt
-        and tariff.forward_temp_source != "manual"
-    )
-    state["expected_return_auto"] = expected_return_auto
-
-    if (
-        ef_expected_rt is None
-        and tariff.expected_return_by_forward_temp
-        and tariff.forward_temp_source == "meter"
-        and meter_fwd_monthly
-        and not user_overrode_rt
-    ):
-        dyn_monthly: dict[str, float] = {}
-        for m_lbl, m_fwd in meter_fwd_monthly.items():
-            val = expected_return_from_forward_temp(
-                m_fwd, tariff.expected_return_by_forward_temp
-            )
-            if val is not None:
-                dyn_monthly[m_lbl] = val
-        if dyn_monthly:
-            rt_dict = dict(state.get("return_temp") or {})
-            rt_dict[f"expected_monthly_{today.year}"] = dyn_monthly
+    if tariff.disable_motivation:
+        expected_rt: float | None = None
+        expected_return_auto = False
+        state["expected_return_temp"] = None
+        state["expected_return_auto"] = False
+        if isinstance(state.get("return_temp"), dict):
+            rt_dict = dict(state["return_temp"])
+            rt_dict.pop(f"expected_monthly_{today.year}", None)
+            rt_dict.pop("thresholds", None)
             state["return_temp"] = rt_dict
-    elif (
-        ef_expected_rt is None
-        and not state.get("daily_expected_return_temp")
-        and isinstance(state.get("return_temp"), dict)
-        and (tariff.forward_temp_source == "manual" or user_overrode_rt)
-    ):
-        rt_dict = dict(state.get("return_temp") or {})
-        rt_dict.pop(f"expected_monthly_{today.year}", None)
-        state["return_temp"] = rt_dict
+        if isinstance(state.get("cooling"), dict):
+            cool_copy = dict(state["cooling"])
+            cool_copy.pop("low_limit", None)
+            cool_copy.pop("high_limit", None)
+            cool_copy.pop("penalty_type", None)
+            state["cooling"] = cool_copy
+    else:
+        dyn_expected_rt: float | None = None
+        if tariff.expected_return_by_forward_temp and tariff.forward_temp is not None:
+            dyn_expected_rt = expected_return_from_forward_temp(
+                tariff.forward_temp, tariff.expected_return_by_forward_temp
+            )
+        expected_rt = (
+            dyn_expected_rt
+            if (tariff.forward_temp_source == "manual" and dyn_expected_rt is not None)
+            else (ef_expected_rt if ef_expected_rt is not None else dyn_expected_rt)
+        )
+        state["expected_return_temp"] = expected_rt
+        expected_return_auto = bool(
+            expected_rt is not None
+            and not user_overrode_rt
+            and tariff.forward_temp_source != "manual"
+        )
+        state["expected_return_auto"] = expected_return_auto
+
+        if (
+            ef_expected_rt is None
+            and tariff.expected_return_by_forward_temp
+            and tariff.forward_temp_source == "meter"
+            and meter_fwd_monthly
+            and not user_overrode_rt
+        ):
+            dyn_monthly: dict[str, float] = {}
+            for m_lbl, m_fwd in meter_fwd_monthly.items():
+                val = expected_return_from_forward_temp(
+                    m_fwd, tariff.expected_return_by_forward_temp
+                )
+                if val is not None:
+                    dyn_monthly[m_lbl] = val
+            if dyn_monthly:
+                rt_dict = dict(state.get("return_temp") or {})
+                rt_dict[f"expected_monthly_{today.year}"] = dyn_monthly
+                state["return_temp"] = rt_dict
+        elif (
+            ef_expected_rt is None
+            and not state.get("daily_expected_return_temp")
+            and isinstance(state.get("return_temp"), dict)
+            and (tariff.forward_temp_source == "manual" or user_overrode_rt)
+        ):
+            rt_dict = dict(state.get("return_temp") or {})
+            rt_dict.pop(f"expected_monthly_{today.year}", None)
+            state["return_temp"] = rt_dict
 
     exp_monthly = (
         (state.get("return_temp") or {}).get(f"expected_monthly_{today.year}")
@@ -1423,6 +1440,9 @@ def enrich_derived(
             tiers=tariff.cooling_tiers,
             base_price=tariff.price_dkk_per_kwh,
         )
+    elif tariff.motivation_mode is None:
+        state["motivation_status"] = None
+        state["motivation_dkk_per_kwh"] = None
     else:
         state["motivation_status"] = motivation_status(
             motivation_ref_temp,
@@ -1585,40 +1605,40 @@ def enrich_derived(
 
     state["cost_estimate"] = estimate_variable_costs(
         price_dkk_per_kwh=tariff.price_dkk_per_kwh,
-        bonus_temp=tariff.bonus_temp,
-        penalty_temp=tariff.penalty_temp,
-        motivation_rate=tariff.motivation_dkk_per_kwh_per_k,
+        bonus_temp=None if tariff.disable_motivation else tariff.bonus_temp,
+        penalty_temp=None if tariff.disable_motivation else tariff.penalty_temp,
+        motivation_rate=None if tariff.disable_motivation else tariff.motivation_dkk_per_kwh_per_k,
         current_return_temp=return_temp,
         daily=state.get("daily"),
         monthly_cur_year=(state.get("monthly") or {}).get(str(today.year)),
         return_temp_monthly=(state.get("return_temp") or {}).get(f"monthly_{today.year}"),
         today=today,
-        max_pct=tariff.motivation_max_pct,
-        expected_return_monthly=exp_monthly,
-        allow_bonus=tariff.motivation_bonus,
+        max_pct=None if tariff.disable_motivation else tariff.motivation_max_pct,
+        expected_return_monthly=None if tariff.disable_motivation else exp_monthly,
+        allow_bonus=False if tariff.disable_motivation else tariff.motivation_bonus,
         annual_fixed_fee_dkk=tariff.annual_fixed_fee_dkk,
         forecast_annual_kwh=forecast_kwh,
-        bonus_rate=tariff.motivation_bonus_dkk_per_kwh_per_k,
-        penalty_rate=tariff.motivation_penalty_dkk_per_kwh_per_k,
+        bonus_rate=None if tariff.disable_motivation else tariff.motivation_bonus_dkk_per_kwh_per_k,
+        penalty_rate=None if tariff.disable_motivation else tariff.motivation_penalty_dkk_per_kwh_per_k,
         annual_return_temp=annual_return_temp,
         daily_return_temp=state.get("daily_return_temp"),
-        expected_return_daily=exp_daily,
+        expected_return_daily=None if tariff.disable_motivation else exp_daily,
         price_dkk_per_m3=tariff.price_dkk_per_m3,
         daily_m3_by_iso=daily_m3_by_iso or None,
         monthly_m3_cur_year=monthly_m3_cur or None,
         current_month_m3=current_month_m3,
         monthly_base_prices=monthly_base_prices or None,
         fixed_fees_complete=tariff.fixed_fees_complete,
-        motivation_mode=tariff.motivation_mode,
+        motivation_mode=None if tariff.disable_motivation else tariff.motivation_mode,
         current_cooling_c=current_cooling_c,
         annual_cooling_c=annual_cooling_c,
         cooling_monthly=(state.get("cooling") or {}).get(f"monthly_{today.year}"),
         daily_cooling=state.get("daily_cooling"),
-        cooling_min_temp=tariff.cooling_min_temp,
-        cooling_bonus_temp=tariff.cooling_bonus_temp,
-        cooling_tiers=tariff.cooling_tiers,
-        neutral_band_above_k=tariff.neutral_band_above_k,
-        neutral_band_below_k=tariff.neutral_band_below_k,
+        cooling_min_temp=None if tariff.disable_motivation else tariff.cooling_min_temp,
+        cooling_bonus_temp=None if tariff.disable_motivation else tariff.cooling_bonus_temp,
+        cooling_tiers=None if tariff.disable_motivation else tariff.cooling_tiers,
+        neutral_band_above_k=0.0 if tariff.disable_motivation else tariff.neutral_band_above_k,
+        neutral_band_below_k=0.0 if tariff.disable_motivation else tariff.neutral_band_below_k,
     )
     if state["cost_estimate"].get("forecast_annual_dkk") is not None:
         state["degree_day"]["forecast_annual_dkk"] = float(

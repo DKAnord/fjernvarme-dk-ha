@@ -68,6 +68,10 @@ configure_utility:
     bonus_temp:
       name: Expected return / bonus temp (°C, 0 = auto)
       required: false
+      visible:
+        field: disable_motivation
+        operator: not_eq
+        value: true
       selector:
         number:
           min: 0
@@ -76,6 +80,10 @@ configure_utility:
     penalty_temp:
       name: Return temp penalty (°C, 0 = same as expected / auto)
       required: false
+      visible:
+        field: disable_motivation
+        operator: not_eq
+        value: true
       selector:
         number:
           min: 0

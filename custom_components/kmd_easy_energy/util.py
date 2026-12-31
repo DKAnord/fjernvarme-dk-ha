@@ -417,9 +417,15 @@ def unique_id_for(utility_id: str | None, portal_url: str | None = None) -> str:
     return f"custom:{host}" if host else "custom"
 
 
-def store_for(hass: HomeAssistant, entry_id: str) -> Store:
+def store_for(hass: HomeAssistant, entry_id: str, owner: Any = None) -> Store:
     """Private .storage store for one config entry."""
-    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}")
+    key = f"{DOMAIN}.{entry_id}"
+    if owner is not None:
+        try:
+            return Store(hass, STORAGE_VERSION, key, owner=owner)
+        except TypeError:
+            pass
+    return Store(hass, STORAGE_VERSION, key)
 
 
 def legacy_www_cache_paths(hass: HomeAssistant, utility_id: str | None) -> list[Path]:

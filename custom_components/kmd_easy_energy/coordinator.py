@@ -392,7 +392,7 @@ class KMDEasyEnergyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reminder_sig: tuple[Any, ...] | None = None
         utility_id = str(entry.data.get(CONF_UTILITY_ID, "kredslob")).strip() or "kredslob"
         self._utility_id = utility_id
-        self._store = store_for(hass, entry.entry_id)
+        self._store = store_for(hass, entry.entry_id, owner=entry)
         self._legacy_paths = legacy_www_cache_paths(hass, utility_id)
         self._initial_setup_complete: bool | None = None
         self.sync_state: str = "idle"

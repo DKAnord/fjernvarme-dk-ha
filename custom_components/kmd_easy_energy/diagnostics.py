@@ -18,6 +18,9 @@ from .util import redact_secret
 
 REDACTED = "**REDACTED**"
 
+# Keys redacted from repair issue placeholders/data (HA 2027.1+).
+ISSUE_KEYS_TO_REDACT = {"utility_name"}
+
 # Keys that must never appear in a diagnostics download (tokens, MitID user,
 # meter/customer identifiers, addresses, cookies, emails and other personal data).
 # Matching in _redact_data() is case- and separator-insensitive; exact variants

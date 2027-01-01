@@ -1385,7 +1385,8 @@ def test_wattson_intraday_partial_today_and_volume_sensor_current_month() -> Non
     entry = SimpleNamespace(entry_id="e1", title="Aalborg Forsyning")
     assert KMDVolumeSensor(coord, entry).native_value == pytest.approx(5.7)
     assert KMDEnergySensor(coord, entry).native_value == 114
-    assert KMDOverviewSensor(coord, entry).native_value == 258
+    with patch("kmd_easy_energy.sensor.copenhagen_today", return_value=TODAY):
+        assert KMDOverviewSensor(coord, entry).native_value == 258
 
 
 @pytest.mark.asyncio

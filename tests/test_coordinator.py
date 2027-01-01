@@ -844,29 +844,36 @@ async def test_hillerod_coordinator_dynamic_forward_temp_from_cache_and_manual_o
         portal_url="https://hfors.dk/selvbetjening/se-forbrug-regninger/watts-on-din-forbrugsapp-til-vand-varme",
     )
 
-    state = await coord._async_update_data()
-    # Energy-weighted annual forward temp (Hillerød tariff uses kWh): (70*1000 + 55*200) / 1200 = 67.5 °C -> expected 37.5 °C
-    assert state["forward_temp"] == 67.5
-    assert state["forward_temp_source"] == "meter"
-    assert state["expected_return_temp"] == 37.5
-    assert state["expected_return_auto"] is True
-    assert state["bonus_temp"] == 0.0
-    assert state["penalty_temp"] == 37.5
-    assert state["motivation_status"] == "penalty"  # 38.0 > 37.5, +0.5 °C
-    assert state["motivation_dkk_per_kwh"] == 0.00335
-    assert state["return_temp"]["forward_monthly_2026"] == {"Jan": 70.0, "Jul": 55.0}
-    assert state["return_temp"]["expected_monthly_2026"] == {"Jan": 37.0, "Jul": 47.0}
+    from datetime import date
 
-    # Manual forward_temp override (80 °C -> 37.0 °C) clears auto monthly curve.
-    coord.entry.options = {"forward_temp": 80.0}
-    state_manual = await coord._async_update_data()
-    assert state_manual["forward_temp"] == 80.0
-    assert state_manual["forward_temp_source"] == "manual"
-    assert state_manual["expected_return_temp"] == 37.0
-    assert state_manual["expected_return_auto"] is False
-    assert state_manual["penalty_temp"] == 37.0
-    assert state_manual["motivation_status"] == "penalty"  # 38.0 > 37.0
-    assert "expected_monthly_2026" not in state_manual["return_temp"]
+    with (
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=date(2026, 11, 24)),
+        patch("kmd_easy_energy.tariff.copenhagen_today", return_value=date(2026, 11, 24)),
+        patch("kmd_easy_energy.insights.copenhagen_today", return_value=date(2026, 11, 24)),
+    ):
+        state = await coord._async_update_data()
+        # Energy-weighted annual forward temp (Hillerød tariff uses kWh): (70*1000 + 55*200) / 1200 = 67.5 °C -> expected 37.5 °C
+        assert state["forward_temp"] == 67.5
+        assert state["forward_temp_source"] == "meter"
+        assert state["expected_return_temp"] == 37.5
+        assert state["expected_return_auto"] is True
+        assert state["bonus_temp"] == 0.0
+        assert state["penalty_temp"] == 37.5
+        assert state["motivation_status"] == "penalty"  # 38.0 > 37.5, +0.5 °C
+        assert state["motivation_dkk_per_kwh"] == 0.00335
+        assert state["return_temp"]["forward_monthly_2026"] == {"Jan": 70.0, "Jul": 55.0}
+        assert state["return_temp"]["expected_monthly_2026"] == {"Jan": 37.0, "Jul": 47.0}
+
+        # Manual forward_temp override (80 °C -> 37.0 °C) clears auto monthly curve.
+        coord.entry.options = {"forward_temp": 80.0}
+        state_manual = await coord._async_update_data()
+        assert state_manual["forward_temp"] == 80.0
+        assert state_manual["forward_temp_source"] == "manual"
+        assert state_manual["expected_return_temp"] == 37.0
+        assert state_manual["expected_return_auto"] is False
+        assert state_manual["penalty_temp"] == 37.0
+        assert state_manual["motivation_status"] == "penalty"  # 38.0 > 37.0
+        assert "expected_monthly_2026" not in state_manual["return_temp"]
 
 
 @pytest.mark.asyncio
@@ -905,33 +912,40 @@ async def test_hedensted_coordinator_fixed_fee_and_annual_forecast_cost(
         utility_id="hedensted-fjernvarme",
         portal_url="https://eforsyning.dk/hedenstedfjernvarme/",
     )
+    from datetime import date
+
     coord.entry.options = {"heated_area_m2": 162.0}
-    state = await coord._async_update_data()
+    with (
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=date(2026, 11, 24)),
+        patch("kmd_easy_energy.tariff.copenhagen_today", return_value=date(2026, 11, 24)),
+        patch("kmd_easy_energy.insights.copenhagen_today", return_value=date(2026, 11, 24)),
+    ):
+        state = await coord._async_update_data()
 
-    # Partial fixed fee (area fee only; Hedensted meter fee 787.50 not entered yet)
-    assert state["tariff"]["fixed_fee_dkk_per_m2_year"] == 33.75
-    assert state["tariff"]["annual_fixed_fee_dkk"] == 5467.5
-    assert state["tariff"]["fixed_fees_complete"] is False
-    assert state["cost_estimate"]["excludes_fixed_fees"] is True
-    assert state["cost_estimate"]["annual_fixed_fee_dkk"] == 5467.5
-    assert state["cost_estimate"]["forecast_annual_kwh"] == state["degree_day"]["forecast_annual_kwh"]
-    expected_total = int(
-        round(
-            state["cost_estimate"]["forecast_annual_kwh"]
-            * state["cost_estimate"]["effective_price_dkk_per_kwh"]
-            + 5467.5
+        # Partial fixed fee (area fee only; Hedensted meter fee 787.50 not entered yet)
+        assert state["tariff"]["fixed_fee_dkk_per_m2_year"] == 33.75
+        assert state["tariff"]["annual_fixed_fee_dkk"] == 5467.5
+        assert state["tariff"]["fixed_fees_complete"] is False
+        assert state["cost_estimate"]["excludes_fixed_fees"] is True
+        assert state["cost_estimate"]["annual_fixed_fee_dkk"] == 5467.5
+        assert state["cost_estimate"]["forecast_annual_kwh"] == state["degree_day"]["forecast_annual_kwh"]
+        expected_total = int(
+            round(
+                state["cost_estimate"]["forecast_annual_kwh"]
+                * state["cost_estimate"]["effective_price_dkk_per_kwh"]
+                + 5467.5
+            )
         )
-    )
-    assert state["cost_estimate"]["forecast_annual_dkk"] == expected_total
-    assert state["degree_day"]["forecast_annual_dkk"] == float(expected_total)
+        assert state["cost_estimate"]["forecast_annual_dkk"] == expected_total
+        assert state["degree_day"]["forecast_annual_dkk"] == float(expected_total)
 
-    # Full fixed fees (area + Hedensted meter subscription) mark excludes_fixed_fees=False
-    coord.entry.options = {"heated_area_m2": 162.0, "fixed_fee_dkk_per_year": 787.5}
-    state_full = await coord._async_update_data()
-    assert state_full["tariff"]["fixed_fees_complete"] is True
-    assert state_full["tariff"]["annual_fixed_fee_dkk"] == 6255.0
-    assert state_full["cost_estimate"]["excludes_fixed_fees"] is False
-    assert state_full["cost_estimate"]["annual_fixed_fee_dkk"] == 6255.0
+        # Full fixed fees (area + Hedensted meter subscription) mark excludes_fixed_fees=False
+        coord.entry.options = {"heated_area_m2": 162.0, "fixed_fee_dkk_per_year": 787.5}
+        state_full = await coord._async_update_data()
+        assert state_full["tariff"]["fixed_fees_complete"] is True
+        assert state_full["tariff"]["annual_fixed_fee_dkk"] == 6255.0
+        assert state_full["cost_estimate"]["excludes_fixed_fees"] is False
+        assert state_full["cost_estimate"]["annual_fixed_fee_dkk"] == 6255.0
 
 
 def _make_ikast_kmd_client(*, extra_units=None, cooling_side_effect=None, balance_val=None):
@@ -2302,17 +2316,24 @@ def test_portal_fixed_inputs_from_state_and_manual_precedence(tmp_path: Path) ->
             "billing_summary": {"fixed_ex_vat_dkk": 2400.0},
         },
     }
-    coord._enrich_derived(state_auto)
-    assert state_auto["tariff"]["annual_fixed_fee_dkk"] == 3000.0
-    assert state_auto["tariff"]["fixed_fee_source"] == "portal"
-    assert state_auto["cost_estimate"]["excludes_fixed_fees"] is False
-    assert state_auto["cost_estimate"]["annual_fixed_fee_dkk"] == 3000.0
+    from datetime import date
 
-    coord.entry.options["heated_area_m2"] = 160.0
-    coord.entry.options["fixed_fee_dkk_per_year"] = 1060.0
-    coord._enrich_derived(state_auto)
-    assert state_auto["tariff"]["fixed_fee_source"] == "manual"
-    assert state_auto["tariff"]["annual_fixed_fee_dkk"] == round(23.75 * 160.0 + 1060.0, 2)
+    with (
+        patch("kmd_easy_energy.coordinator.copenhagen_today", return_value=date(2026, 12, 15)),
+        patch("kmd_easy_energy.tariff.copenhagen_today", return_value=date(2026, 12, 15)),
+        patch("kmd_easy_energy.insights.copenhagen_today", return_value=date(2026, 12, 15)),
+    ):
+        coord._enrich_derived(state_auto)
+        assert state_auto["tariff"]["annual_fixed_fee_dkk"] == 3000.0
+        assert state_auto["tariff"]["fixed_fee_source"] == "portal"
+        assert state_auto["cost_estimate"]["excludes_fixed_fees"] is False
+        assert state_auto["cost_estimate"]["annual_fixed_fee_dkk"] == 3000.0
+
+        coord.entry.options["heated_area_m2"] = 160.0
+        coord.entry.options["fixed_fee_dkk_per_year"] = 1060.0
+        coord._enrich_derived(state_auto)
+        assert state_auto["tariff"]["fixed_fee_source"] == "manual"
+        assert state_auto["tariff"]["annual_fixed_fee_dkk"] == round(23.75 * 160.0 + 1060.0, 2)
 
 
 @pytest.mark.asyncio

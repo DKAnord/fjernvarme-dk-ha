@@ -43,6 +43,9 @@ def _entry():
 
 
 def test_energy_and_overview_classes() -> None:
+    from datetime import date
+    from unittest.mock import patch
+
     entry = _entry()
     coord = _coord()
     energy = KMDEnergySensor(coord, entry)
@@ -53,7 +56,8 @@ def test_energy_and_overview_classes() -> None:
     assert energy.native_value == 210.5
     assert overview.device_class == SensorDeviceClass.ENERGY
     assert overview.state_class == SensorStateClass.TOTAL
-    assert overview.native_value == 1234.0
+    with patch("kmd_easy_energy.sensor.copenhagen_today", return_value=date(2026, 11, 21)):
+        assert overview.native_value == 1234.0
     assert overview.unique_id == "test-entry_overview"
     assert energy.unique_id == "test-entry_energy"
     assert energy.translation_key == "energy"

@@ -4,6 +4,10 @@ Alle væsentlige ændringer i **Dansk Fjernvarme** (tidligere *Fjernvarme (KMD E
 
 ## [Unreleased]
 
+### Rettet — Årsskifte-robusthed (1.–2. januar)
+- **Rolig visning ved `unknown` årsskifte-state, `null`-værdier og forrige måneds etiketter i `custom:dansk-forbrug-card` (`kmd-easy-energy-card.js`, `dist/`):** Bevarer `KMDOverviewSensor`s Tier-0-kontrakt (ingen falske forrige-års kWh som det nye års sensorværdi), men viser cached forrige års ÅTD-data med en rolig `afventer <år>-data`-note i stedet for `⚠️ Ukendt`, undgår `Number(null) === 0`-fejl på måned/ÅTD-omkostninger (viser `–` i stedet for `~0 kr.`/`0 kWh`), lækker ikke forrige måneds `daily.total` ind i »Denne måned«, bruger faktisk måned fra `daily.latest_date`/`daily.month` til døgn-snit og søjler, og undgår 12 måneder gammel returtemperatur ved årsskifte.
+- **Respektér periodeår i Webtools overview-temperatur (`webtools_mapping.py`):** Bruger slutåret fra `overview.period` (inden for `[today.year - 1, today.year]`) i stedet for altid at skrive `ov_temp` under `today.year` d. 1.–2. januar.
+
 ### Tilføjet & rettet — Ingen motivationstarif / A-model (#168)
 - **Valgmulighed `disable_motivation` (`const.py`, `tariff.py`, `derived.py`, `sensor.py`, `coordinator.py`, `config_flow.py`, `__init__.py`, `services.yaml`, `strings.json`, `translations/*.json`):** Ny indstilling **»Ingen motivationstarif (f.eks. A-model / abonnement uden afkølingskrav)«** til aftaler uden individuel returtemperatur-/afkølingsafregning. Når slået til, nulstilles motivationsgrænser og -satser (samt forventede returkurver og afkølingsgrænser), og pris-/omkostningsstatistik genopbygges uden bonus eller tillæg.
 - **Kortvisning uden falske 30/40 °C-grænser (`kmd-easy-energy-card.js`):** Når `disable_motivation` er slået til (eller værket ikke har motivationstarif), vises returtemperatur og `custom:dansk-forbrug-card`-pille neutralt uden bonus/gebyr-farver, skjulte motivations-estimater, ren returtemperaturgraf og neutral timeprofil-akse. Tilføjet afkrydsningsfelt i både E|Forsyning- og KMD-indstillinger, der deaktiverer motivationsfelterne når valgt.

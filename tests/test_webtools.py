@@ -943,3 +943,36 @@ async def test_webtools_explicit_copenhagen_date_conversion_under_utc() -> None:
     assert by_day["2026-11-01"]["kwh"] == 42.0  # 0.042 MWh (mega@energy_watt) -> 42.0 kWh
     assert by_day["2026-11-01"]["m3"] == 1.4
     assert fetched["daily_cooling"]["2026-11-01"] == 28.5
+
+
+def test_webtools_overview_temp_respects_prior_year_period_on_jan1() -> None:
+    jan1 = date(2027, 1, 1)
+    rt_state = apply_webtools_data(
+        {},
+        {
+            "daily_rows": [],
+            "penalty_type": "ReturnTemperature",
+            "overview": {
+                "period": "01.01.2026 - 31.12.2026",
+                "temperature_value": 31.2,
+            },
+        },
+        jan1,
+    )
+    assert rt_state["return_temp"]["annual"]["2026"] == 31.2
+    assert "2027" not in rt_state["return_temp"]["annual"]
+
+    cool_state = apply_webtools_data(
+        {},
+        {
+            "daily_rows": [],
+            "penalty_type": "Cooling",
+            "overview": {
+                "period": "01.01.2026 - 31.12.2026",
+                "temperature_value": 31.2,
+            },
+        },
+        jan1,
+    )
+    assert cool_state["cooling"]["annual"]["2026"] == 31.2
+    assert "2027" not in cool_state["cooling"]["annual"]

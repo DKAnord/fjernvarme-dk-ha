@@ -532,6 +532,129 @@ async function run() {
   );
   assert.ok(whEdHtml.includes("(kWh / Wh)"), "editor labels reflect kWh / Wh support");
 
+  // 8) Year/month rollover (VM 100 Jan 1 shape)
+  const prevYrStr = String(Number(curYr) - 1);
+  const prevMoIdx = curMoKey === "Dec" ? 10 : 11;
+  const prevMoKey = MONTHS[prevMoIdx];
+  const prevMoFull = curMoKey === "Dec" ? "November" : "December";
+  const prevMoNum = String(prevMoIdx + 1).padStart(2, "0");
+  const rolloverStates = {
+    "sensor.kredslob_overview": {
+      entity_id: "sensor.kredslob_overview",
+      state: "unknown",
+      attributes: {
+        utility: "Kredsløb",
+        utility_id: "kredslob",
+        capabilities: ["cost", "daily", "monthly", "temperatures", "volume"],
+        annual: { [prevYrStr]: 13400 },
+        daily: {
+          month: `${prevMoFull} ${prevYrStr}`,
+          latest_date: `${prevYrStr}-${prevMoNum}-18`,
+          total: 1172,
+          days: { "15": 50, "16": 55, "17": 51.5 },
+          gennemsnit: 52.2,
+        },
+        return_temp: {
+          [`monthly_${prevYrStr}`]: { [curMoKey]: 39.9, [prevMoKey]: 30.8 },
+          annual: { [prevYrStr]: 32.6 },
+        },
+        cost_estimate: {
+          year: Number(curYr),
+          current_month_kwh: null,
+          current_month_dkk: null,
+          ytd_dkk: null,
+          latest_day_kwh: 51.5,
+          latest_day_dkk: 37,
+          latest_day_label: `17. ${prevMoFull} ${prevYrStr}`,
+          effective_price_dkk_per_kwh: 0.668,
+        },
+      },
+    },
+  };
+  const cardRoll = new Card();
+  cardRoll.setConfig({ entity: "sensor.kredslob_overview", language: "da" });
+  cardRoll.hass = {
+    states: rolloverStates,
+    language: "da",
+    themes: { darkMode: false },
+    callWS: async () => ({}),
+  };
+  await flush();
+  const rollHtml = cardRoll.shadowRoot.innerHTML;
+  assert.ok(rollHtml.includes("30,8 °C"), "rollover uses previous month's return temp (30,8 °C)");
+  assert.ok(!rollHtml.includes("39,9 °C"), "rollover never shows year-old same-month return temp");
+  assert.ok(!rollHtml.includes("⚠️ Ukendt"), "rollover overview state is not marked unknown");
+  assert.ok(rollHtml.includes(`${prevYrStr} ÅTD 13.400 kWh`), "rollover shows prior-year YTD kWh");
+  assert.ok(rollHtml.includes(`afventer ${curYr}-data`), "rollover shows calm awaiting new-year note");
+  assert.ok(!rollHtml.includes("Sensor ukendt"), "rollover does not say Sensor ukendt");
+  assert.ok(!rollHtml.includes("1.172 kWh"), "rollover does not leak prior month daily.total into Denne måned");
+  assert.match(
+    rollHtml,
+    /<div class="kpi-lbl">Denne måned<\/div>\s*<div class="kpi-main">–<\/div>\s*<div class="kpi-sub">–<\/div>/,
+    "rollover renders dash instead of coercing null current_month_kwh to 0 kWh"
+  );
+  assert.ok(
+    !rollHtml.includes(`${prevYrStr} variabelt:</strong> ~0 kr.`),
+    "rollover does not coerce null ytd_dkk to ~0 kr."
+  );
+  assert.ok(
+    rollHtml.includes(`Døgn-snit (${prevMoKey})`),
+    `rollover labels daily avg with ${prevMoKey}`
+  );
+  assert.ok(
+    rollHtml.includes(`Seneste 7 komplette dage (${prevMoKey}, kWh)`),
+    `rollover labels chart title with ${prevMoKey}`
+  );
+  assert.ok(
+    rollHtml.includes(`17. ${prevMoKey.toLowerCase()}`),
+    `rollover labels bar tooltip with 17. ${prevMoKey.toLowerCase()}`
+  );
+  assert.ok(
+    !rollHtml.includes(`Døgn-snit (${curMoKey})`),
+    `rollover does not mislabel daily avg with ${curMoKey}`
+  );
+
+  // Genuine unavailable/unknown states without prior-year cache still warn visibly.
+  const cardGenuineUnavail = new Card();
+  cardGenuineUnavail.setConfig({ entity: "sensor.kredslob_overview", language: "da" });
+  cardGenuineUnavail.hass = {
+    states: {
+      "sensor.kredslob_overview": {
+        entity_id: "sensor.kredslob_overview",
+        state: "unavailable",
+        attributes: rolloverStates["sensor.kredslob_overview"].attributes,
+      },
+    },
+    language: "da",
+    themes: { darkMode: false },
+    callWS: async () => ({}),
+  };
+  await flush();
+  assert.ok(
+    cardGenuineUnavail.shadowRoot.innerHTML.includes("⚠️ Utilgængelig"),
+    "genuine unavailable sensor still shows warning pill"
+  );
+
+  const cardGenuineUnknown = new Card();
+  cardGenuineUnknown.setConfig({ entity: "sensor.kredslob_overview", language: "da" });
+  cardGenuineUnknown.hass = {
+    states: {
+      "sensor.kredslob_overview": {
+        entity_id: "sensor.kredslob_overview",
+        state: "unknown",
+        attributes: { utility: "Kredsløb", annual: {} },
+      },
+    },
+    language: "da",
+    themes: { darkMode: false },
+    callWS: async () => ({}),
+  };
+  await flush();
+  assert.ok(
+    cardGenuineUnknown.shadowRoot.innerHTML.includes("⚠️ Ukendt"),
+    "genuine unknown sensor with empty annual still shows warning pill"
+  );
+
   console.log("card_dansk_forbrug.test.js: OK");
 }
 

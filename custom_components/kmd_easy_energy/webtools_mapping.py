@@ -38,6 +38,19 @@ def _hourly_profile(store: dict[str, float], today: date) -> dict[str, Any]:
     )
 
 
+def _overview_year(ov: dict[str, Any], today: date) -> str:
+    """Return the overview period end year when within [today.year - 1, today.year]."""
+    period = str(ov.get("period") or "").strip()
+    if " - " in period:
+        end_part = period.split(" - ")[-1].strip()
+        parts = end_part.split(".")
+        if len(parts) == 3 and len(parts[2]) == 4 and parts[2].isdigit():
+            yr = int(parts[2])
+            if today.year - 1 <= yr <= today.year:
+                return str(yr)
+    return str(today.year)
+
+
 def apply_webtools_data(
     state: dict[str, Any],
     fetched: dict[str, Any],
@@ -48,6 +61,7 @@ def apply_webtools_data(
     apply_daily_readings(state, rows, today)
 
     ov = fetched.get("overview") if isinstance(fetched.get("overview"), dict) else {}
+    ov_yr = _overview_year(ov, today)
     penalty_type = str(fetched.get("penalty_type") or ov.get("penalty_type") or "").strip()
     is_cooling_penalty = penalty_type.lower() == "cooling"
     is_return_penalty = penalty_type.lower() == "returntemperature"
@@ -63,8 +77,8 @@ def apply_webtools_data(
     ):
         rt = state.setdefault("return_temp", {})
         rt_ann = rt.setdefault("annual", {})
-        if str(today.year) not in rt_ann:
-            rt_ann[str(today.year)] = round(float(ov_temp), 1)
+        if ov_yr not in rt_ann:
+            rt_ann[ov_yr] = round(float(ov_temp), 1)
         if not state.get("latest_reading"):
             state["latest_reading"] = {
                 "date": today.isoformat(),
@@ -111,7 +125,7 @@ def apply_webtools_data(
         and not isinstance(ov_temp, bool)
         and 0 < float(ov_temp) < 150
     ):
-        cool_annual[str(today.year)] = round(float(ov_temp), 1)
+        cool_annual[ov_yr] = round(float(ov_temp), 1)
 
     if cool_annual:
         cooling_state["annual"] = cool_annual

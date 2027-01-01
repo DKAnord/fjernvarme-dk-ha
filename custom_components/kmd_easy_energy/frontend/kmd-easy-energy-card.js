@@ -5223,18 +5223,43 @@
       const kBill = ka.billing || {};
       const kStl = ka.settlement || {};
 
+      const optNum = (v) => (v !== null && v !== undefined && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v))) ? Number(v) : null;
+      const kDailyYrMo = (() => {
+        const ld = String(kDaily.latest_date || "");
+        if (/^\d{4}-\d{2}-\d{2}/.test(ld)) {
+          const moIdx = parseInt(ld.slice(5, 7), 10) - 1;
+          if (moIdx >= 0 && moIdx < 12) return { yr: ld.slice(0, 4), moKey: MONTHS[moIdx] };
+        }
+        const rawMo = String(kDaily.month || "").trim();
+        if (rawMo) {
+          const parts = rawMo.split(/\s+/);
+          const p0 = parts[0].toLowerCase();
+          const moIdx = DF_FULL_MO_DA.findIndex((m, idx) =>
+            m.toLowerCase() === p0 || MONTHS[idx].toLowerCase() === p0.slice(0, 3)
+          );
+          const yrStr = /^\d{4}$/.test(parts[parts.length - 1] || "") ? parts[parts.length - 1] : "";
+          if (moIdx >= 0) return { yr: yrStr, moKey: MONTHS[moIdx] };
+        }
+        return { yr: curYr, moKey: curMoKey };
+      })();
+      const vDailyMoKey = kDailyYrMo.moKey;
+      const kDailyIsCurMonth = kDailyYrMo.moKey === curMoKey && (!kDailyYrMo.yr || kDailyYrMo.yr === curYr);
+
       const curYrNum = Number(curYr);
       const vAnnPick = pickYearVal(ka.annual, curYrNum);
       const vHeatYr = String(vAnnPick.year);
       const vRawState = parseFloat(heatSt?.state);
-      const vAnnCur = Number(vAnnPick.value);
+      const vAnnCur = optNum(vAnnPick.value) ?? NaN;
       const vYtdKwh = Number.isFinite(vRawState) ? vRawState : (Number.isFinite(vAnnCur) ? vAnnCur : NaN);
       const vPriceKwh = Number(kCost.effective_price_dkk_per_kwh || kTar.price_dkk_per_kwh || ka.energy_price_dkk_per_kwh || 0);
-      const vMtdKwh = Number.isFinite(Number(kCost.current_month_kwh))
-        ? Number(kCost.current_month_kwh)
-        : (Number.isFinite(Number(kDaily.total)) ? Number(kDaily.total) : null);
-      const vMtdKr = Number.isFinite(Number(kCost.current_month_dkk))
-        ? Number(kCost.current_month_dkk)
+      const kCostMtdKwh = optNum(kCost.current_month_kwh);
+      const kCostMtdKr = optNum(kCost.current_month_dkk);
+      const hasExplicitCostMtd = Object.prototype.hasOwnProperty.call(kCost, "current_month_kwh");
+      const vMtdKwh = kCostMtdKwh !== null
+        ? kCostMtdKwh
+        : (!hasExplicitCostMtd && kDailyIsCurMonth ? optNum(kDaily.total) : null);
+      const vMtdKr = kCostMtdKr !== null
+        ? kCostMtdKr
         : (vMtdKwh !== null && vPriceKwh > 0 ? vMtdKwh * vPriceKwh : 0);
 
       const vDaysObj = kDaily.days || {};
@@ -5251,19 +5276,19 @@
       let heatHtml = "";
       if (hasHeat) {
         const vUtilName = ka.utility || "Dansk Fjernvarme";
-        const vLatestKwh = Number.isFinite(Number(kCost.latest_day_kwh)) ? Number(kCost.latest_day_kwh) : null;
-        const vLatestKr = Number.isFinite(Number(kCost.latest_day_dkk)) ? Number(kCost.latest_day_dkk) : null;
+        const vLatestKwh = optNum(kCost.latest_day_kwh);
+        const vLatestKr = optNum(kCost.latest_day_dkk);
         const vLatestLbl = kCost.latest_day_label
           ? String(kCost.latest_day_label).replace(/ \d{4}$/, "")
           : (isEn ? "Latest day" : "Seneste dag");
-        const vAvgKwh = Number.isFinite(Number(kDaily.gennemsnit)) ? Number(kDaily.gennemsnit) : null;
+        const vAvgKwh = optNum(kDaily.gennemsnit);
         const vAvgKr = vAvgKwh !== null && vPriceKwh > 0 ? vAvgKwh * vPriceKwh : null;
 
         const hasTempCap = kCaps.has("temperatures");
         const hasCoolingCap = !hasTempCap && kCaps.has("cooling");
         const kCool = ka.cooling || {};
         const vCoolAnnPick = pickYearVal(kCool.annual, curYrNum);
-        const vCool = Number(kCool.latest ?? vCoolAnnPick.value);
+        const vCool = optNum(kCool.latest ?? vCoolAnnPick.value) ?? NaN;
         const vCoolRawLow = kCool.low_limit ?? (kTar.motivation_mode === "cooling" ? kTar.cooling_min_temp : null);
         const vCoolRawHigh = kCool.high_limit ?? ((kTar.motivation_mode === "cooling" && kTar.motivation_bonus !== false) ? kTar.cooling_bonus_temp : null);
         const vCoolLow = Number.isFinite(Number(vCoolRawLow)) && Number(vCoolRawLow) > 0 ? Number(vCoolRawLow) : null;
@@ -5287,13 +5312,21 @@
             : (kTar.motivation_bonus !== false && vBonus > 0));
         const vRetMPick = pickYearMap(kRet, "monthly_", curYrNum);
         const vRetAnnPick = pickYearVal(kRet.annual, vRetMPick.year);
-        const vRetTemp = Number(
-          vRetMPick.map?.[curMoKey] ??
+        const vRetMoLookup = vRetMPick.year === curYrNum ? curMoKey : vDailyMoKey;
+        const vRetTemp = optNum(
+          vRetMPick.map?.[vRetMoLookup] ??
           kCost.current_return_temp ??
           vRetAnnPick.value
-        );
+        ) ?? NaN;
 
-        const heatUnavail = Boolean(heatSt && (heatSt.state === "unavailable" || heatSt.state === "unknown"));
+        const isRolloverUnknown = Boolean(
+          heatSt && heatSt.state === "unknown"
+          && Number.isFinite(vAnnCur) && vAnnCur > 0
+          && vHeatYr !== curYr
+        );
+        const heatUnavail = Boolean(
+          heatSt && (heatSt.state === "unavailable" || (heatSt.state === "unknown" && !isRolloverUnknown))
+        );
         let vHeaderPillHtml = "";
         if (heatUnavail) {
           const uLbl = heatSt.state === "unavailable"
@@ -5321,7 +5354,7 @@
         const vBars = vDayNums.map((dayNum) => {
           const kwh = Number(vDaysObj[String(dayNum)]) || 0;
           return {
-            lbl: `${dayNum}. ${curMoKey.toLowerCase()}`,
+            lbl: `${dayNum}. ${vDailyMoKey.toLowerCase()}`,
             shortLbl: `${dayNum}.`,
             val: kwh,
             sub: vPriceKwh > 0 ? `${fmtNum(kwh * vPriceKwh, 0)} kr.` : "",
@@ -5339,7 +5372,9 @@
         const billYrStr = String(vBillPick.year);
         const hasBillingCap = kCaps.has("billing") && billTotal !== null && billTotal !== undefined && Number.isFinite(Number(billTotal));
         const fixedFee = Number(kTar.annual_fixed_fee_dkk || 0);
-        const ytdCost = Number(kCost.ytd_dkk);
+        const rawYtdCost = optNum(kCost.ytd_dkk);
+        const ytdCostMatchesYr = kCost.year == null || String(kCost.year) === vHeatYr;
+        const ytdCost = (rawYtdCost !== null && ytdCostMatchesYr) ? rawYtdCost : NaN;
         const billYrSuffix = billYrStr !== vHeatYr ? ` (${billYrStr})` : "";
         const billingSuffix = hasBillingCap
           ? ` · ${isEn ? "billed" : "opkrævet"}${billYrSuffix} ${fmtNum(billTotal, 0)} kr.`
@@ -5375,7 +5410,7 @@
             <div class="uhead">
               <div>
                 <div class="utitle">🔥 ${isEn ? "District heating" : "Fjernvarme"}</div>
-                <div class="usub">${esc(vUtilName)} · ${Number.isFinite(vYtdKwh) ? `${esc(vHeatYr)} ${isEn ? "YTD" : "ÅTD"} ${esc(fmtNum(vYtdKwh, 0))} kWh` : esc(ka.data_source || "Fjernvarme")}${heatUnavail ? ` · ${heatSt.state === "unavailable" ? (isEn ? "Sensor unavailable (cached)" : "Sensor utilgængelig (seneste data)") : (isEn ? "Sensor unknown (cached)" : "Sensor ukendt (seneste data)")}` : ""}</div>
+                <div class="usub">${esc(vUtilName)} · ${Number.isFinite(vYtdKwh) ? `${esc(vHeatYr)} ${isEn ? "YTD" : "ÅTD"} ${esc(fmtNum(vYtdKwh, 0))} kWh` : esc(ka.data_source || "Fjernvarme")}${heatUnavail ? ` · ${heatSt.state === "unavailable" ? (isEn ? "Sensor unavailable (cached)" : "Sensor utilgængelig (seneste data)") : (isEn ? "Sensor unknown (cached)" : "Sensor ukendt (seneste data)")}` : (isRolloverUnknown ? ` · ${isEn ? `awaiting ${curYr} data` : `afventer ${curYr}-data`}` : "")}</div>
               </div>
               ${vHeaderPillHtml}
             </div>
@@ -5392,14 +5427,14 @@
                 <div class="kpi-sub">${vMtdKwh !== null ? "~" + esc(fmtNum(vMtdKr, 0)) + " kr." : "–"}</div>
               </div>
               <div class="kpi" data-more="${esc(heatSt.entity_id)}" role="button" tabindex="0">
-                <div class="kpi-lbl">${isEn ? `Daily avg (${curMoKey})` : `Døgn-snit (${curMoKey})`}</div>
+                <div class="kpi-lbl">${isEn ? `Daily avg (${vDailyMoKey})` : `Døgn-snit (${vDailyMoKey})`}</div>
                 <div class="kpi-main">${vAvgKwh !== null ? esc(fmtNum(vAvgKwh, 1)) + " kWh" : "–"}</div>
                 <div class="kpi-sub">${vAvgKr !== null ? "~" + esc(fmtNum(vAvgKr, 0)) + (isEn ? " kr./day" : " kr./dag") : "–"}</div>
               </div>
             </div>
 
             <div class="chart-box">
-              <div class="chart-title">${isEn ? `Last 7 complete days (${curMoKey}, kWh)` : `Seneste 7 komplette dage (${curMoKey}, kWh)`}</div>
+              <div class="chart-title">${isEn ? `Last 7 complete days (${vDailyMoKey}, kWh)` : `Seneste 7 komplette dage (${vDailyMoKey}, kWh)`}</div>
               ${renderBars(vBars, "fill-varme", "kWh", 1)}
             </div>
 
